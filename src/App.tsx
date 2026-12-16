@@ -1,0 +1,548 @@
+import React, { Suspense } from 'react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { where } from 'firebase/firestore';
+import { useTranslation } from 'react-i18next';
+import { auth, testFirestoreConnection } from './firebase';
+import {
+  buildDeptConstraints,
+  ensureUserProfileAndSeedOrg,
+  subscribeScopedCollection,
+  updateScopedDoc,
+  writeAuditLog
+} from './services/firestoreService';
+import { AppShell } from './layouts/AppShell';
+import { LoginPage } from './features/auth/LoginPage';
+import { Button, ErrorState, LoadingSkeleton } from './components/ui';
+import type {
+  AssetRecord,
+  AttendanceCorrectionRecord,
+  AttendanceDeviceRecord,
+  AttendanceEventRecord,
+  AuditLogRecord,
+  BenefitRequestRecord,
+  BusinessTripRecord,
+  ContractRecord,
+  DepartmentBudgetRecord,
+  DeviceSyncLogRecord,
+  DocumentRecord,
+  EmployeeAppointment,
+  EmployeeRecord,
+  EmployeeSkillRecord,
+  EmployeeStatusHistory,
+  EmployeeTransfer,
+  EmploymentContract,
+  GeofenceRecord,
+  HolidayRecord,
+  HrmSubmoduleId,
+  ImportJobRecord,
+  IntegrationEventRecord,
+  JobPosition,
+  KpiEvaluationRecord,
+  LanguageCode,
+  LeaveBalanceRecord,
+  LeaveRequestRecord,
+  LeaveTypeRecord,
+  MainModuleId,
+  NotificationRecord,
+  OfficeRecord,
+  OrganizationalUnit,
+  OvertimeRequestRecord,
+  PayrollPolicyRecord,
+  PayrollRecordItem,
+  PurchaseRequestRecord,
+  ReportingRelationship,
+  ShiftTemplateRecord,
+  SupplierRecord,
+  SystemSettingRecord,
+  ThemeMode,
+  TrainingEnrollmentRecord,
+  UserProfile,
+  VehicleBookingRecord,
+  VehicleRecord
+} from './types/enterprise';
+
+// Lazy-loaded enterprise modules for fast initial paint & clean bundle splitting
+const ExecutiveDashboard = React.lazy(() =>
+  import('./features/dashboard/ExecutiveDashboard').then((m) => ({ default: m.ExecutiveDashboard }))
+);
+const HrmModule = React.lazy(() => import('./features/hrm/HrmModule').then((m) => ({ default: m.HrmModule })));
+const OpsModules = React.lazy(() => import('./features/enterprise/OpsModules').then((m) => ({ default: m.OpsModules })));
+const DataImportCenter = React.lazy(() =>
+  import('./features/imports/DataImportCenter').then((m) => ({ default: m.DataImportCenter }))
+);
+const ReportsModule = React.lazy(() =>
+  import('./features/reports/ReportsModule').then((m) => ({ default: m.ReportsModule }))
+);
+const SystemAdminModule = React.lazy(() =>
+  import('./features/admin/SystemAdminModule').then((m) => ({ default: m.SystemAdminModule }))
+);
+const AuditLogModule = React.lazy(() =>
+  import('./features/audit/AuditLogModule').then((m) => ({ default: m.AuditLogModule }))
+);
+const UnifiedPortalAndInbox = React.lazy(() =>
+  import('./features/portal/UnifiedPortalAndInbox').then((m) => ({ default: m.UnifiedPortalAndInbox }))
+);
+
+export default function App() {
+  const { i18n, t } = useTranslation();
+  const [lang, setLang] = React.useState<LanguageCode>('lo');
+  const [theme, setTheme] = React.useState<ThemeMode>('light');
+  const [authReady, setAuthReady] = React.useState(false);
+  const [profile, setProfile] = React.useState<UserProfile | null>(null);
+  const [authError, setAuthError] = React.useState<string | null>(null);
+
+  const [activeModule, setActiveModule] = React.useState<MainModuleId>('dashboard');
+  const [activeHrmSub, setActiveHrmSub] = React.useState<HrmSubmoduleId>('hr-overview');
+  const [selectedDepartment, setSelectedDepartment] = React.useState<string>('ALL');
+  const [globalSearch, setGlobalSearch] = React.useState('');
+
+  // Live Scoped Firestore Collections
+  const [units, setUnits] = React.useState<OrganizationalUnit[]>([]);
+  const [offices, setOffices] = React.useState<OfficeRecord[]>([]);
+  const [positions, setPositions] = React.useState<JobPosition[]>([]);
+  const [relationships, setRelationships] = React.useState<ReportingRelationship[]>([]);
+  const [employees, setEmployees] = React.useState<EmployeeRecord[]>([]);
+  const [importJobs, setImportJobs] = React.useState<ImportJobRecord[]>([]);
+  const [employmentContracts, setEmploymentContracts] = React.useState<EmploymentContract[]>([]);
+  const [transfers, setTransfers] = React.useState<EmployeeTransfer[]>([]);
+  const [appointments, setAppointments] = React.useState<EmployeeAppointment[]>([]);
+  const [statusHistory, setStatusHistory] = React.useState<EmployeeStatusHistory[]>([]);
+  const [attendanceEvents, setAttendanceEvents] = React.useState<AttendanceEventRecord[]>([]);
+  const [corrections, setCorrections] = React.useState<AttendanceCorrectionRecord[]>([]);
+  const [devices, setDevices] = React.useState<AttendanceDeviceRecord[]>([]);
+  const [deviceSyncLogs, setDeviceSyncLogs] = React.useState<DeviceSyncLogRecord[]>([]);
+  const [geofences, setGeofences] = React.useState<GeofenceRecord[]>([]);
+  const [shifts, setShifts] = React.useState<ShiftTemplateRecord[]>([]);
+  const [holidays, setHolidays] = React.useState<HolidayRecord[]>([]);
+  const [leaveTypes, setLeaveTypes] = React.useState<LeaveTypeRecord[]>([]);
+  const [leaveRequests, setLeaveRequests] = React.useState<LeaveRequestRecord[]>([]);
+  const [leaveBalances, setLeaveBalances] = React.useState<LeaveBalanceRecord[]>([]);
+  const [overtimeRequests, setOvertimeRequests] = React.useState<OvertimeRequestRecord[]>([]);
+  const [payrollPolicies, setPayrollPolicies] = React.useState<PayrollPolicyRecord[]>([]);
+  const [payrollRecords, setPayrollRecords] = React.useState<PayrollRecordItem[]>([]);
+  const [kpiEvaluations, setKpiEvaluations] = React.useState<KpiEvaluationRecord[]>([]);
+  const [trainingEnrollments, setTrainingEnrollments] = React.useState<TrainingEnrollmentRecord[]>([]);
+  const [employeeSkills, setEmployeeSkills] = React.useState<EmployeeSkillRecord[]>([]);
+  const [benefitRequests, setBenefitRequests] = React.useState<BenefitRequestRecord[]>([]);
+  const [businessTrips, setBusinessTrips] = React.useState<BusinessTripRecord[]>([]);
+  const [documents, setDocuments] = React.useState<DocumentRecord[]>([]);
+  const [purchaseRequests, setPurchaseRequests] = React.useState<PurchaseRequestRecord[]>([]);
+  const [departmentBudgets, setDepartmentBudgets] = React.useState<DepartmentBudgetRecord[]>([]);
+  const [suppliers, setSuppliers] = React.useState<SupplierRecord[]>([]);
+  const [contracts, setContracts] = React.useState<ContractRecord[]>([]);
+  const [assets, setAssets] = React.useState<AssetRecord[]>([]);
+  const [vehicles, setVehicles] = React.useState<VehicleRecord[]>([]);
+  const [vehicleBookings, setVehicleBookings] = React.useState<VehicleBookingRecord[]>([]);
+  const [notifications, setNotifications] = React.useState<NotificationRecord[]>([]);
+  const [users, setUsers] = React.useState<UserProfile[]>([]);
+  const [auditLogs, setAuditLogs] = React.useState<AuditLogRecord[]>([]);
+  const [integrationEvents, setIntegrationEvents] = React.useState<IntegrationEventRecord[]>([]);
+  const [systemSettings, setSystemSettings] = React.useState<SystemSettingRecord[]>([]);
+
+  React.useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
+  React.useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setProfile(null);
+        setAuthError(null);
+        setAuthReady(true);
+        return;
+      }
+      if (!fbUser.emailVerified) {
+        setProfile(null);
+        setAuthError('Verified Google email is required to access LHSE Enterprise System.');
+        setAuthReady(true);
+        return;
+      }
+      try {
+        const conn = await testFirestoreConnection();
+        if (!conn.connected) {
+          setAuthError(conn.message || 'Firestore connection unavailable');
+          setAuthReady(true);
+          return;
+        }
+        const loadedProfile = await ensureUserProfileAndSeedOrg();
+        setProfile(loadedProfile);
+        const isCross = ['SUPER_ADMIN', 'HR_ADMIN', 'EXECUTIVE_USER', 'AUDITOR'].includes(loadedProfile.roleTemplate);
+        setSelectedDepartment(isCross ? 'ALL' : loadedProfile.departmentId);
+        setAuthError(null);
+      } catch (err) {
+        setAuthError(err instanceof Error ? err.message : 'Unable to load enterprise profile');
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Real-time permission-scoped Firestore subscriptions
+  React.useEffect(() => {
+    if (!profile || profile.status !== 'ACTIVE') return;
+
+    const orgScope = [where('organizationId', '==', 'LHSE')];
+    const deptScope = buildDeptConstraints(profile, selectedDepartment);
+    const isSuper = profile.roleTemplate === 'SUPER_ADMIN';
+    const isHr = isSuper || profile.roleTemplate === 'HR_ADMIN';
+    const isCross = isHr || ['EXECUTIVE_USER', 'AUDITOR'].includes(profile.roleTemplate);
+    const isPayrollAuth = isSuper || ['PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(profile.roleTemplate);
+
+    const unsubs: Array<() => void> = [
+      subscribeScopedCollection<OrganizationalUnit>('organizational_units', orgScope, setUnits),
+      subscribeScopedCollection<OfficeRecord>('offices', orgScope, setOffices),
+      subscribeScopedCollection<JobPosition>('job_positions', orgScope, setPositions),
+      subscribeScopedCollection<ReportingRelationship>('reporting_relationships', orgScope, setRelationships),
+      subscribeScopedCollection<AttendanceDeviceRecord>('devices', orgScope, setDevices),
+      subscribeScopedCollection<GeofenceRecord>('geofences', orgScope, setGeofences),
+      subscribeScopedCollection<ShiftTemplateRecord>('shift_templates', orgScope, setShifts),
+      subscribeScopedCollection<HolidayRecord>('holidays', orgScope, setHolidays),
+      subscribeScopedCollection<LeaveTypeRecord>('leave_types', orgScope, setLeaveTypes),
+      subscribeScopedCollection<PayrollPolicyRecord>('payroll_policies', orgScope, setPayrollPolicies),
+      subscribeScopedCollection<SupplierRecord>('suppliers', orgScope, setSuppliers),
+      subscribeScopedCollection<VehicleRecord>('vehicles', orgScope, setVehicles),
+      subscribeScopedCollection<SystemSettingRecord>('system_settings', orgScope, setSystemSettings),
+      subscribeScopedCollection<NotificationRecord>('notifications', [where('recipientUid', '==', profile.uid)], setNotifications),
+
+      // Employees scoped strictly by role & department
+      subscribeScopedCollection<EmployeeRecord>(
+        'employees',
+        isCross
+          ? selectedDepartment === 'ALL'
+            ? orgScope
+            : [where('departmentId', '==', selectedDepartment)]
+          : profile.category === 'ADMIN'
+          ? [where('departmentId', '==', profile.departmentId)]
+          : [where('linkedUserId', '==', profile.uid)],
+        setEmployees
+      ),
+
+      subscribeScopedCollection<EmploymentContract>(
+        'employment_contracts',
+        isHr ? orgScope : [where('createdBy', '==', profile.uid)],
+        setEmploymentContracts
+      ),
+      subscribeScopedCollection<EmployeeTransfer>('employee_transfers', deptScope, setTransfers),
+      subscribeScopedCollection<EmployeeAppointment>('employee_appointments', deptScope, setAppointments),
+      subscribeScopedCollection<EmployeeStatusHistory>('employee_status_history', deptScope, setStatusHistory),
+      subscribeScopedCollection<AttendanceEventRecord>('attendance_events', deptScope, setAttendanceEvents),
+      subscribeScopedCollection<AttendanceCorrectionRecord>('attendance_corrections', deptScope, setCorrections),
+      subscribeScopedCollection<DeviceSyncLogRecord>('device_sync_logs', deptScope, setDeviceSyncLogs),
+      subscribeScopedCollection<LeaveRequestRecord>('leave_requests', deptScope, setLeaveRequests),
+      subscribeScopedCollection<LeaveBalanceRecord>('leave_balances', deptScope, setLeaveBalances),
+      subscribeScopedCollection<OvertimeRequestRecord>('overtime_requests', deptScope, setOvertimeRequests),
+
+      subscribeScopedCollection<PayrollRecordItem>(
+        'payroll_records',
+        isPayrollAuth ? orgScope : [where('linkedUserId', '==', profile.uid)],
+        setPayrollRecords
+      ),
+      subscribeScopedCollection<KpiEvaluationRecord>(
+        'kpi_evaluations',
+        isCross
+          ? orgScope
+          : profile.category === 'ADMIN'
+          ? [where('departmentId', '==', profile.departmentId)]
+          : [where('linkedUserId', '==', profile.uid)],
+        setKpiEvaluations
+      ),
+      subscribeScopedCollection<TrainingEnrollmentRecord>('training_enrollments', deptScope, setTrainingEnrollments),
+      subscribeScopedCollection<EmployeeSkillRecord>(
+        'employee_skills',
+        isCross
+          ? selectedDepartment === 'ALL'
+            ? orgScope
+            : [where('departmentId', '==', selectedDepartment)]
+          : profile.category === 'ADMIN'
+          ? [where('departmentId', '==', profile.departmentId)]
+          : [where('linkedUserId', '==', profile.uid)],
+        setEmployeeSkills
+      ),
+      subscribeScopedCollection<BenefitRequestRecord>('benefit_requests', deptScope, setBenefitRequests),
+      subscribeScopedCollection<BusinessTripRecord>('business_trips', deptScope, setBusinessTrips),
+
+      subscribeScopedCollection<DocumentRecord>(
+        'documents',
+        isCross || profile.roleTemplate === 'DOCUMENT_ADMIN'
+          ? orgScope
+          : profile.category === 'ADMIN'
+          ? [where('departmentId', '==', profile.departmentId)]
+          : [where('createdBy', '==', profile.uid)],
+        setDocuments
+      ),
+      subscribeScopedCollection<PurchaseRequestRecord>(
+        'purchase_requests',
+        isCross || ['PROCUREMENT_ADMIN', 'FINANCE_REVIEWER'].includes(profile.roleTemplate) ? orgScope : deptScope,
+        setPurchaseRequests
+      ),
+      subscribeScopedCollection<DepartmentBudgetRecord>(
+        'department_budgets',
+        isCross || ['FINANCE_REVIEWER', 'PAYROLL_ADMIN', 'PROCUREMENT_ADMIN'].includes(profile.roleTemplate)
+          ? orgScope
+          : deptScope,
+        setDepartmentBudgets
+      ),
+      subscribeScopedCollection<ContractRecord>(
+        'contracts',
+        isCross || profile.roleTemplate === 'CONTRACT_ADMIN' ? orgScope : deptScope,
+        setContracts
+      ),
+      subscribeScopedCollection<AssetRecord>(
+        'assets',
+        isCross || profile.roleTemplate === 'ASSET_ADMIN' ? orgScope : deptScope,
+        setAssets
+      ),
+      subscribeScopedCollection<VehicleBookingRecord>(
+        'vehicle_bookings',
+        isCross || profile.roleTemplate === 'FLEET_ADMIN' ? orgScope : deptScope,
+        setVehicleBookings
+      )
+    ];
+
+    if (isHr) {
+      unsubs.push(subscribeScopedCollection<ImportJobRecord>('import_jobs', orgScope, setImportJobs));
+      unsubs.push(subscribeScopedCollection<UserProfile>('users', orgScope, setUsers));
+    } else {
+      unsubs.push(subscribeScopedCollection<UserProfile>('users', [where('uid', '==', profile.uid)], setUsers));
+    }
+
+    if (isHr || profile.roleTemplate === 'AUDITOR') {
+      unsubs.push(subscribeScopedCollection<AuditLogRecord>('audit_logs', orgScope, setAuditLogs));
+    }
+
+    if (isHr || profile.category === 'ADMIN') {
+      unsubs.push(subscribeScopedCollection<IntegrationEventRecord>('integration_events', orgScope, setIntegrationEvents));
+    }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [profile, selectedDepartment]);
+
+  const toggleLanguage = () => {
+    const next: LanguageCode = lang === 'lo' ? 'en' : 'lo';
+    setLang(next);
+    void i18n.changeLanguage(next);
+  };
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  };
+
+  const handleNavigate = (mod: MainModuleId, sub?: HrmSubmoduleId) => {
+    setActiveModule(mod);
+    if (sub) setActiveHrmSub(sub);
+  };
+
+  const handleSignOut = async () => {
+    if (profile) {
+      await writeAuditLog(profile, 'AUTH_SIGNOUT', 'SESSION', profile.uid, 'SUCCESS', profile.email).catch(() => {});
+    }
+    await signOut(auth);
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 p-8 max-w-4xl mx-auto">
+        <LoadingSkeleton rows={6} />
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return <LoginPage lang={lang} onToggleLang={toggleLanguage} theme={theme} onToggleTheme={toggleTheme} errorMsg={authError} />;
+  }
+
+  if (profile.status === 'DISABLED') {
+    return (
+      <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="max-w-md w-full space-y-4">
+          <ErrorState title="Account Disabled" message={t('auth.disabledNotice')} />
+          <Button variant="outline" onClick={handleSignOut}>
+            {t('auth.signOut')}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <AppShell
+      profile={profile}
+      units={units}
+      activeModule={activeModule}
+      activeHrmSub={activeHrmSub}
+      onNavigate={handleNavigate}
+      selectedDepartment={selectedDepartment}
+      onDepartmentChange={setSelectedDepartment}
+      globalSearch={globalSearch}
+      onGlobalSearchChange={setGlobalSearch}
+      lang={lang}
+      onToggleLang={toggleLanguage}
+      theme={theme}
+      onToggleTheme={toggleTheme}
+      notifications={notifications}
+      onMarkNotificationRead={(id) => void updateScopedDoc('notifications', id, { isRead: true })}
+      onSignOut={handleSignOut}
+    >
+      <Suspense fallback={<LoadingSkeleton rows={6} />}>
+        {activeModule === 'dashboard' && (
+          <ExecutiveDashboard
+            profile={profile}
+            lang={lang}
+            units={units}
+            employees={employees}
+            attendanceEvents={attendanceEvents}
+            leaveRequests={leaveRequests}
+            overtimeRequests={overtimeRequests}
+            payrollRecords={payrollRecords}
+            documents={documents}
+            purchaseRequests={purchaseRequests}
+            contracts={contracts}
+            assets={assets}
+            vehicles={vehicles}
+            departmentBudgets={departmentBudgets}
+            businessTrips={businessTrips}
+            trainingEnrollments={trainingEnrollments}
+            benefitRequests={benefitRequests}
+            kpiEvaluations={kpiEvaluations}
+            selectedDepartment={selectedDepartment}
+          />
+        )}
+
+        {activeModule === 'hrm' && (
+          <HrmModule
+            subRoute={activeHrmSub}
+            onNavigateHrm={(sub) => setActiveHrmSub(sub)}
+            profile={profile}
+            lang={lang}
+            selectedDepartment={selectedDepartment}
+            units={units}
+            offices={offices}
+            positions={positions}
+            relationships={relationships}
+            employees={employees}
+            importJobs={importJobs}
+            employmentContracts={employmentContracts}
+            transfers={transfers}
+            appointments={appointments}
+            statusHistory={statusHistory}
+            attendanceEvents={attendanceEvents}
+            corrections={corrections}
+            devices={devices}
+            deviceSyncLogs={deviceSyncLogs}
+            geofences={geofences}
+            shifts={shifts}
+            holidays={holidays}
+            leaveTypes={leaveTypes}
+            leaveRequests={leaveRequests}
+            leaveBalances={leaveBalances}
+            overtimeRequests={overtimeRequests}
+            payrollPolicies={payrollPolicies}
+            payrollRecords={payrollRecords}
+            kpiEvaluations={kpiEvaluations}
+            trainingEnrollments={trainingEnrollments}
+            employeeSkills={employeeSkills}
+            benefitRequests={benefitRequests}
+            businessTrips={businessTrips}
+          />
+        )}
+
+        {(activeModule === 'documents' ||
+          activeModule === 'procurement' ||
+          activeModule === 'contracts' ||
+          activeModule === 'assets' ||
+          activeModule === 'fleet') && (
+          <OpsModules
+            activeModule={activeModule}
+            profile={profile}
+            lang={lang}
+            units={units}
+            employees={employees}
+            documents={documents}
+            purchaseRequests={purchaseRequests}
+            suppliers={suppliers}
+            contracts={contracts}
+            assets={assets}
+            vehicles={vehicles}
+            vehicleBookings={vehicleBookings}
+            selectedDepartment={selectedDepartment}
+          />
+        )}
+
+        {activeModule === 'imports' && (
+          <DataImportCenter
+            profile={profile}
+            lang={lang}
+            existingEmployees={employees}
+            importJobs={importJobs}
+          />
+        )}
+
+        {activeModule === 'reports' && (
+          <ReportsModule
+            profile={profile}
+            lang={lang}
+            selectedDepartment={selectedDepartment}
+            employees={employees}
+            attendanceEvents={attendanceEvents}
+            leaveRequests={leaveRequests}
+            overtimeRequests={overtimeRequests}
+            payrollRecords={payrollRecords}
+            kpiEvaluations={kpiEvaluations}
+            documents={documents}
+            purchaseRequests={purchaseRequests}
+            contracts={contracts}
+            assets={assets}
+            vehicles={vehicles}
+          />
+        )}
+
+        {activeModule === 'admin' && (
+          <SystemAdminModule
+            profile={profile}
+            lang={lang}
+            units={units}
+            users={users}
+            auditLogs={auditLogs}
+            integrationEvents={integrationEvents}
+            systemSettings={systemSettings}
+          />
+        )}
+
+        {activeModule === 'audit' && (
+          <AuditLogModule
+            profile={profile}
+            lang={lang}
+            units={units}
+            auditLogs={auditLogs}
+            selectedDepartment={selectedDepartment}
+          />
+        )}
+
+        {(activeModule === 'approvals' || activeModule === 'portal') && (
+          <UnifiedPortalAndInbox
+            mode={activeModule}
+            profile={profile}
+            lang={lang}
+            onNavigate={(m) => setActiveModule(m)}
+            employees={employees}
+            transfers={transfers}
+            leaveRequests={leaveRequests}
+            overtimeRequests={overtimeRequests}
+            payrollRecords={payrollRecords}
+            kpiEvaluations={kpiEvaluations}
+            businessTrips={businessTrips}
+            documents={documents}
+            purchaseRequests={purchaseRequests}
+            contracts={contracts}
+            assets={assets}
+            vehicleBookings={vehicleBookings}
+            attendanceEvents={attendanceEvents}
+          />
+        )}
+      </Suspense>
+    </AppShell>
+  );
+}

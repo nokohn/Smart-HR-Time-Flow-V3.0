@@ -1,0 +1,1048 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Cpu,
+  Eye,
+  Fingerprint,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  ScanFace,
+  Settings2,
+  ShieldCheck,
+  Upload
+} from 'lucide-react';
+import {
+  Button,
+  EmptyState,
+  Input,
+  Modal,
+  SearchBox,
+  Select,
+  StatusBadge
+} from '../ui';
+import {
+  apiFetch,
+  formatVientianeDateTime,
+  saveScopedDoc,
+  updateScopedDoc,
+  writeAuditLog
+} from '../../services/firestoreService';
+import type {
+  AttendanceDeviceRecord,
+  AttendanceEventRecord,
+  BiometricModality,
+  DeviceSyncLogRecord,
+  EmployeeRecord,
+  LanguageCode,
+  OrganizationalUnit,
+  UserProfile
+} from '../../types/enterprise';
+import { useToast } from '../../hooks/useToast';
+
+interface SyncApiResponse {
+  status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
+  recordsFetched: number;
+  recordsCommitted: number;
+  duplicatesSkipped: number;
+  nextRetryCount: number;
+  biometricTemplatesCollected: number;
+  errorCode?: string;
+  errorMessage?: string;
+  parsedEvents: Array<{
+    devicePin: string;
+    timestampIso: string;
+    workDate: string;
+    eventType: 'CHECK_IN' | 'CHECK_OUT';
+  }>;
+  startedAt: string;
+  completedAt: string;
+  latencyMs: number;
+}
+
+const MODALITY_LABELS: Record<BiometricModality, { lo: string; en: string }> = {
+  FINGERPRINT: { lo: 'ສະແກນລາຍນິ້ວມື', en: 'Fingerprint' },
+  FACE_RECOGNITION: { lo: 'ສະແກນໃບໜ້າ', en: 'Face Recognition' },
+  MULTI_BIOMETRIC: { lo: 'ນິ້ວມື + ໃບໜ້າ', en: 'Multi-Biometric' },
+  USB_FALLBACK: { lo: 'USB Fallback', en: 'USB Fallback' }
+};
+
+function ModalityIcon({ modality }: { modality?: BiometricModality }) {
+  switch (modality) {
+    case 'FACE_RECOGNITION':
+      return <ScanFace className="w-4 h-4 text-[#4338CA] dark:text-indigo-400 shrink-0" />;
+    case 'MULTI_BIOMETRIC':
+      return <Cpu className="w-4 h-4 text-[#0F766E] dark:text-teal-400 shrink-0" />;
+    case 'USB_FALLBACK':
+      return <Upload className="w-4 h-4 text-[#D97706] dark:text-amber-400 shrink-0" />;
+    case 'FINGERPRINT':
+    default:
+      return <Fingerprint className="w-4 h-4 text-[#0755AD] dark:text-sky-400 shrink-0" />;
+  }
+}
+
+export const DeviceSyncLogViewer: React.FC<{
+  id?: string;
+  profile: UserProfile;
+  lang: LanguageCode;
+  devices: AttendanceDeviceRecord[];
+  deviceSyncLogs: DeviceSyncLogRecord[];
+  attendanceEvents: AttendanceEventRecord[];
+  employees: EmployeeRecord[];
+  units: OrganizationalUnit[];
+  canManageHr: boolean;
+}> = ({
+  id = 'biometric-sync-viewer',
+  profile,
+  lang,
+  devices,
+  deviceSyncLogs,
+  attendanceEvents,
+  employees,
+  units,
+  canManageHr
+}) => {
+  const { pushToast } = useToast();
+
+  // Filter state
+  const [search, setSearch] = React.useState('');
+  const [modalityFilter, setModalityFilter] = React.useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = React.useState<string>('ALL');
+  const [deviceFilter, setDeviceFilter] = React.useState<string>('ALL');
+
+  // Active async operation IDs
+  const [busyKey, setBusyKey] = React.useState<string | null>(null);
+  const [batchRetrying, setBatchRetrying] = React.useState(false);
+
+  // Inspect / Manual Batch Retry Modal
+  const [inspectedLog, setInspectedLog] = React.useState<DeviceSyncLogRecord | null>(null);
+  const [retryBatchText, setRetryBatchText] = React.useState('');
+
+  // Terminal Register / Configure Modal
+  const [devModalOpen, setDevModalOpen] = React.useState(false);
+  const [editingDevice, setEditingDevice] = React.useState<AttendanceDeviceRecord | null>(null);
+  const [devIdentifier, setDevIdentifier] = React.useState('');
+  const [devModel, setDevModel] = React.useState('ZKTeco SpeedFace V5L');
+  const [devModality, setDevModality] = React.useState<BiometricModality>('FACE_RECOGNITION');
+  const [devDeptId, setDevDeptId] = React.useState(profile.departmentId || 'ADM-FIN');
+  const [devProtocol, setDevProtocol] = React.useState('ADMS Push / LAN Gateway');
+  const [devEndpoint, setDevEndpoint] = React.useState('');
+  const [devStatus, setDevStatus] = React.useState<AttendanceDeviceRecord['connectionStatus']>('NOT_CONFIGURED');
+  const [devSchedule, setDevSchedule] = React.useState('Every 15m');
+
+  const sortedLogs = React.useMemo(
+    () =>
+      [...deviceSyncLogs].sort((a, b) =>
+        (b.startedAt || b.createdAt).localeCompare(a.startedAt || a.createdAt)
+      ),
+    [deviceSyncLogs]
+  );
+
+  const filteredLogs = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return sortedLogs.filter((log) => {
+      if (modalityFilter !== 'ALL' && log.modality !== modalityFilter) return false;
+      if (statusFilter !== 'ALL' && log.status !== statusFilter) return false;
+      if (deviceFilter !== 'ALL' && log.deviceId !== deviceFilter) return false;
+      if (!q) return true;
+      return (
+        (log.deviceIdentifier || '').toLowerCase().includes(q) ||
+        (log.deviceModel || '').toLowerCase().includes(q) ||
+        (log.errorCode || '').toLowerCase().includes(q) ||
+        (log.errorMessage || '').toLowerCase().includes(q) ||
+        (log.syncTrigger || '').toLowerCase().includes(q)
+      );
+    });
+  }, [sortedLogs, modalityFilter, statusFilter, deviceFilter, search]);
+
+  const metrics = React.useMemo(() => {
+    const total = sortedLogs.length;
+    const success = sortedLogs.filter((l) => l.status === 'SUCCESS').length;
+    const failed = sortedLogs.filter((l) => l.status === 'FAILED' || l.status === 'PARTIAL').length;
+    const committed = sortedLogs.reduce((sum, l) => sum + (l.recordsCommitted || 0), 0);
+    return { total, success, failed, committed };
+  }, [sortedLogs]);
+
+  const failedLogs = React.useMemo(
+    () => sortedLogs.filter((l) => l.status === 'FAILED' || l.status === 'PARTIAL'),
+    [sortedLogs]
+  );
+
+  const existingEventKeys = React.useMemo(
+    () => attendanceEvents.map((e) => e.idempotencyKey).filter(Boolean),
+    [attendanceEvents]
+  );
+
+  const openRegisterDevice = (dev?: AttendanceDeviceRecord) => {
+    if (dev) {
+      setEditingDevice(dev);
+      setDevIdentifier(dev.deviceIdentifier);
+      setDevModel(dev.model);
+      setDevModality(dev.modality || (dev.model.toLowerCase().includes('face') ? 'FACE_RECOGNITION' : 'FINGERPRINT'));
+      setDevDeptId(dev.departmentId || profile.departmentId || 'ADM-FIN');
+      setDevProtocol(dev.protocol || 'ADMS Push / LAN Gateway');
+      setDevEndpoint(dev.gatewayEndpoint || '');
+      setDevStatus(dev.connectionStatus);
+      setDevSchedule(dev.syncSchedule || 'Every 15m');
+    } else {
+      setEditingDevice(null);
+      setDevIdentifier(`ZK-FACE-LHSE-${String(devices.length + 1).padStart(2, '0')}`);
+      setDevModel('ZKTeco SpeedFace V5L');
+      setDevModality('FACE_RECOGNITION');
+      setDevDeptId(profile.departmentId || 'ADM-FIN');
+      setDevProtocol('ADMS Push / LAN Gateway');
+      setDevEndpoint('');
+      setDevStatus('NOT_CONFIGURED');
+      setDevSchedule('Every 15m');
+    }
+    setDevModalOpen(true);
+  };
+
+  const handleSaveDevice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canManageHr || !devIdentifier.trim() || !devModel.trim()) return;
+    const now = new Date().toISOString();
+    const idSlug =
+      editingDevice?.id ||
+      `dev-${devIdentifier.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${Date.now().toString().slice(-4)}`;
+
+    const payload: Record<string, unknown> = {
+      id: idSlug,
+      organizationId: 'LHSE',
+      departmentId: devDeptId,
+      deviceIdentifier: devIdentifier.trim(),
+      model: devModel.trim(),
+      modality: devModality,
+      gatewayEndpoint: devEndpoint.trim(),
+      firmwareVersion: editingDevice?.firmwareVersion || 'ZKTeco Push SDK v2.4',
+      protocol: devProtocol.trim() || 'LAN Gateway',
+      connectionStatus: devStatus,
+      syncSchedule: devSchedule.trim() || 'Manual',
+      lastSyncStatus: editingDevice?.lastSyncStatus || (devStatus === 'NOT_CONFIGURED' ? 'NOT_CONFIGURED' : 'PENDING'),
+      createdAt: editingDevice?.createdAt || now,
+      createdBy: editingDevice?.createdBy || profile.uid,
+      version: (editingDevice?.version || 0) + 1
+    };
+    if (editingDevice?.lastSyncAt) payload.lastSyncAt = editingDevice.lastSyncAt;
+    if (editingDevice?.lastSyncError) payload.lastSyncError = editingDevice.lastSyncError;
+
+    await saveScopedDoc('devices', idSlug, payload);
+    await writeAuditLog(
+      profile,
+      editingDevice ? 'DEVICE_UPDATED' : 'DEVICE_REGISTERED',
+      'ATTENDANCE_DEVICE',
+      idSlug,
+      'SUCCESS',
+      `${devIdentifier.trim()} (${devModality}) — ${devStatus}`,
+      devDeptId
+    );
+    pushToast(
+      'success',
+      editingDevice
+        ? lang === 'lo'
+          ? 'ອັບເດດຂໍ້ມູນອຸປະກອນແລ້ວ'
+          : 'Terminal configuration updated'
+        : lang === 'lo'
+        ? 'ລົງທະບຽນອຸປະກອນໃໝ່ແລ້ວ'
+        : 'Biometric terminal registered'
+    );
+    setDevModalOpen(false);
+  };
+
+  const executeDeviceSync = async (opts: {
+    device: AttendanceDeviceRecord;
+    syncTrigger: 'MANUAL_SYNC' | 'MANUAL_RETRY';
+    parentLog?: DeviceSyncLogRecord;
+    rawBatchText?: string;
+    forceOverride?: boolean;
+  }) => {
+    const { device, syncTrigger, parentLog, rawBatchText, forceOverride } = opts;
+    const key = parentLog ? `retry-${parentLog.id}` : `sync-${device.id}`;
+    setBusyKey(key);
+
+    try {
+      const modality: BiometricModality =
+        device.modality ||
+        parentLog?.modality ||
+        (device.model.toLowerCase().includes('face') ? 'FACE_RECOGNITION' : 'FINGERPRINT');
+
+      const res = await apiFetch<SyncApiResponse>('/api/v1/attendance/devices/sync', profile, {
+        method: 'POST',
+        body: JSON.stringify({
+          deviceId: device.id,
+          departmentId: device.departmentId || profile.departmentId || 'ADM-FIN',
+          deviceIdentifier: device.deviceIdentifier,
+          deviceModel: device.model,
+          modality,
+          connectionStatus: device.connectionStatus,
+          gatewayEndpoint: device.gatewayEndpoint || '',
+          syncTrigger,
+          retryCount: parentLog?.retryCount || 0,
+          maxRetries: parentLog?.maxRetries || 3,
+          forceOverride: Boolean(forceOverride),
+          rawBatchText: rawBatchText?.trim() || undefined,
+          existingIdempotencyKeys: existingEventKeys.slice(0, 2000)
+        })
+      });
+
+      const now = new Date().toISOString();
+
+      // Commit any newly parsed punch events from gateway/buffered batch (zero biometric templates!)
+      if (res.parsedEvents && res.parsedEvents.length > 0) {
+        for (const evt of res.parsedEvents) {
+          const matchedEmp =
+            employees.find((e) => e.employeeCode === evt.devicePin || e.sourceRefNo === evt.devicePin || e.id === evt.devicePin);
+          const empId = matchedEmp?.id || `pin-${evt.devicePin}`;
+          const idempKey = `${evt.devicePin}_${evt.workDate}_${evt.eventType}_${evt.timestampIso}`;
+          const attId = `att-${idempKey.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 56)}`;
+          await saveScopedDoc('attendance_events', attId, {
+            id: attId,
+            organizationId: 'LHSE',
+            departmentId: matchedEmp?.departmentId || device.departmentId || profile.departmentId,
+            employeeId: empId,
+            eventType: evt.eventType,
+            sourceMethod: 'ZKTECO_K50',
+            eventTimestamp: evt.timestampIso,
+            workDate: evt.workDate,
+            attendanceStatus: 'PRESENT',
+            deviceId: device.id,
+            idempotencyKey: idempKey,
+            createdAt: now,
+            createdBy: profile.uid
+          });
+        }
+      }
+
+      // Create new real-time sync log document in Firestore
+      const newLogId = `dsync-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const newLog: Record<string, unknown> = {
+        id: newLogId,
+        organizationId: 'LHSE',
+        departmentId: device.departmentId || profile.departmentId || 'ADM-FIN',
+        deviceId: device.id,
+        deviceIdentifier: device.deviceIdentifier,
+        deviceModel: device.model,
+        modality,
+        syncTrigger,
+        status: res.status,
+        recordsFetched: res.recordsFetched,
+        recordsCommitted: res.recordsCommitted,
+        duplicatesSkipped: res.duplicatesSkipped,
+        retryCount: res.nextRetryCount,
+        maxRetries: parentLog?.maxRetries || 3,
+        latencyMs: res.latencyMs,
+        biometricTemplatesCollected: 0,
+        startedAt: res.startedAt,
+        completedAt: res.completedAt,
+        createdAt: now,
+        createdBy: profile.uid
+      };
+      if (res.errorCode) newLog.errorCode = res.errorCode;
+      if (res.errorMessage) newLog.errorMessage = res.errorMessage;
+      if (parentLog) {
+        newLog.parentLogId = parentLog.id;
+        newLog.retriedByUid = profile.uid;
+        newLog.retriedAt = now;
+      }
+
+      await saveScopedDoc('device_sync_logs', newLogId, newLog);
+
+      // Update parent log retry metadata if this was a retry of an existing failed log
+      if (parentLog) {
+        const parentUpdate: Record<string, unknown> = {
+          status: res.status === 'SUCCESS' ? 'SUCCESS' : res.status,
+          retryCount: res.nextRetryCount,
+          retriedByUid: profile.uid,
+          retriedAt: now,
+          completedAt: res.completedAt,
+          latencyMs: res.latencyMs
+        };
+        if (res.status === 'SUCCESS') {
+          parentUpdate.recordsFetched = Math.max(parentLog.recordsFetched || 0, res.recordsFetched);
+          parentUpdate.recordsCommitted = (parentLog.recordsCommitted || 0) + res.recordsCommitted;
+          parentUpdate.duplicatesSkipped = (parentLog.duplicatesSkipped || 0) + res.duplicatesSkipped;
+        } else if (res.errorCode) {
+          parentUpdate.errorCode = res.errorCode;
+          parentUpdate.errorMessage = res.errorMessage || '';
+        }
+        await updateScopedDoc('device_sync_logs', parentLog.id, parentUpdate);
+      }
+
+      // Update terminal heartbeat & last sync telemetry
+      await updateScopedDoc('devices', device.id, {
+        lastSyncAt: now,
+        lastSyncStatus: res.status === 'FAILED' ? 'FAILED' : 'SUCCESS',
+        lastSyncError: res.errorMessage || '',
+        version: (device.version || 1) + 1
+      });
+
+      await writeAuditLog(
+        profile,
+        syncTrigger === 'MANUAL_RETRY' ? 'DEVICE_SYNC_RETRY' : 'DEVICE_MANUAL_SYNC',
+        'DEVICE_SYNC_LOG',
+        newLogId,
+        res.status === 'FAILED' ? 'FAILED' : 'SUCCESS',
+        `${device.deviceIdentifier} (${modality}) -> ${res.status} (${res.recordsCommitted} committed, ${res.latencyMs}ms)`,
+        device.departmentId
+      );
+
+      if (res.status === 'FAILED') {
+        pushToast('error', res.errorMessage || `Sync failed (${res.errorCode})`);
+      } else {
+        pushToast(
+          'success',
+          `${device.deviceIdentifier}: ${res.status} (${res.recordsCommitted} committed, ${res.latencyMs}ms)`
+        );
+      }
+
+      if (inspectedLog && parentLog?.id === inspectedLog.id) {
+        setInspectedLog(null);
+        setRetryBatchText('');
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Device sync request failed');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const resolveDeviceForLog = (log: DeviceSyncLogRecord): AttendanceDeviceRecord => {
+    const found = devices.find((d) => d.id === log.deviceId || d.deviceIdentifier === log.deviceIdentifier);
+    if (found) return found;
+    return {
+      id: log.deviceId,
+      organizationId: 'LHSE',
+      departmentId: log.departmentId,
+      deviceIdentifier: log.deviceIdentifier,
+      model: log.deviceModel,
+      modality: log.modality,
+      connectionStatus: 'NOT_CONFIGURED',
+      createdAt: log.createdAt,
+      createdBy: log.createdBy,
+      version: 1
+    };
+  };
+
+  const handleBatchRetryFailed = async () => {
+    if (!canManageHr || failedLogs.length === 0) return;
+    setBatchRetrying(true);
+    try {
+      for (const log of failedLogs.slice(0, 10)) {
+        const dev = resolveDeviceForLog(log);
+        await executeDeviceSync({
+          device: dev,
+          syncTrigger: 'MANUAL_RETRY',
+          parentLog: log,
+          forceOverride: log.retryCount >= log.maxRetries
+        });
+      }
+    } finally {
+      setBatchRetrying(false);
+    }
+  };
+
+  return (
+    <section
+      id={id}
+      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 border-t-2 border-t-[#0F766E] dark:border-t-teal-400 rounded-lg p-5 space-y-5"
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <ScanFace className="w-5 h-5 text-[#0F766E] dark:text-teal-400" />
+            <h3 className="text-base font-bold text-[#0B2447] dark:text-slate-100">
+              {lang === 'lo'
+                ? 'ບັນທຶກການຊິງຄ໌ເຄື່ອງສະແກນນິ້ວມື ແລະ ໃບໜ້າແບບ Real-Time'
+                : 'Biometric & Face-Recognition Device Sync Log Viewer'}
+            </h3>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-[#15966B] dark:text-emerald-400 font-medium">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {lang === 'lo'
+                ? 'ເຊື່ອມຕໍ່ Firestore Real-Time · ບໍ່ເກັບຂໍ້ມູນຊີວະມິຕິ/ຮູບໃບໜ້າ (0 templates)'
+                : 'Live Firestore stream · Metadata-only (0 biometric/face templates stored)'}
+            </span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {canManageHr && failedLogs.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={batchRetrying || busyKey !== null}
+              onClick={handleBatchRetryFailed}
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${batchRetrying ? 'animate-spin' : ''}`} />
+              <span>
+                {lang === 'lo'
+                  ? `ລອງຊິງຄ໌ທີ່ຜິດພາດຄືນ (${failedLogs.length})`
+                  : `Retry Failed (${failedLogs.length})`}
+              </span>
+            </Button>
+          )}
+          {canManageHr && (
+            <Button size="sm" onClick={() => openRegisterDevice()}>
+              <Plus className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'lo' ? 'ເພີ່ມເຄື່ອງສະແກນ' : 'Register Terminal'}
+              </span>
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Registered Biometric & Face-Recognition Terminals */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
+          <span>
+            {lang === 'lo'
+              ? `ອຸປະກອນທີ່ລົງທະບຽນ (${devices.length})`
+              : `Registered Biometric & Face Terminals (${devices.length})`}
+          </span>
+        </div>
+
+        {devices.length === 0 ? (
+          <div className="p-4 rounded-md border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {lang === 'lo'
+                ? 'ຍັງບໍ່ມີອຸປະກອນສະແກນລາຍນິ້ວມື ຫຼື ໃບໜ້າທີ່ລົງທະບຽນ.'
+                : 'No biometric or face-recognition terminals registered yet.'}
+            </span>
+            {canManageHr && (
+              <Button size="sm" variant="outline" onClick={() => openRegisterDevice()}>
+                <Plus className="w-3.5 h-3.5" /> Register Terminal
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {devices.map((dev) => {
+              const modality: BiometricModality =
+                dev.modality ||
+                (dev.model.toLowerCase().includes('face') ? 'FACE_RECOGNITION' : 'FINGERPRINT');
+              const isBusy = busyKey === `sync-${dev.id}`;
+              return (
+                <div
+                  key={dev.id}
+                  className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/35 p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ModalityIcon modality={modality} />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate font-mono-tabular">
+                          {dev.deviceIdentifier}
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                          {dev.model} · {MODALITY_LABELS[modality][lang]}
+                        </div>
+                      </div>
+                    </div>
+                    <StatusBadge status={dev.connectionStatus} />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600 dark:text-slate-400 font-mono-tabular">
+                    <div className="truncate" title={dev.gatewayEndpoint || 'Not configured'}>
+                      GW: {dev.gatewayEndpoint || 'Not configured'}
+                    </div>
+                    <div className="text-right truncate">
+                      {dev.lastSyncAt
+                        ? `Sync: ${formatVientianeDateTime(dev.lastSyncAt)}`
+                        : `Sched: ${dev.syncSchedule || 'Manual'}`}
+                    </div>
+                  </div>
+
+                  {dev.lastSyncError && (
+                    <div className="text-[11px] text-[#D64545] dark:text-rose-400 bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 rounded px-2 py-1 truncate" title={dev.lastSyncError}>
+                      {dev.lastSyncError}
+                    </div>
+                  )}
+
+                  {canManageHr && (
+                    <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openRegisterDevice(dev)}
+                      >
+                        <Settings2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'lo' ? 'ຕັ້ງຄ່າ' : 'Configure'}</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={isBusy || batchRetrying}
+                        onClick={() =>
+                          executeDeviceSync({
+                            device: dev,
+                            syncTrigger: 'MANUAL_SYNC'
+                          })
+                        }
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
+                        <span>{lang === 'lo' ? 'ຊິງຄ໌ດຽວນີ້' : 'Sync Now'}</span>
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Sync Stream Metrics & Filters */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+        <div className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/30">
+          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            {lang === 'lo' ? 'ບັນທຶກ Sync ທັງໝົດ' : 'Total Sync Runs'}
+          </div>
+          <div className="text-lg font-bold font-mono-tabular text-[#0B2447] dark:text-slate-100">
+            {metrics.total}
+          </div>
+        </div>
+        <div className="p-3 rounded-md border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20">
+          <div className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+            {lang === 'lo' ? 'ສຳເລັດ' : 'Succeeded'}
+          </div>
+          <div className="text-lg font-bold font-mono-tabular text-[#15966B] dark:text-emerald-300">
+            {metrics.success}
+          </div>
+        </div>
+        <div className="p-3 rounded-md border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20">
+          <div className="text-[11px] font-semibold text-rose-800 dark:text-rose-300">
+            {lang === 'lo' ? 'ຜິດພາດ / ລໍຖ້າ Retry' : 'Failed / Needs Retry'}
+          </div>
+          <div className="text-lg font-bold font-mono-tabular text-[#D64545] dark:text-rose-300">
+            {metrics.failed}
+          </div>
+        </div>
+        <div className="p-3 rounded-md border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20">
+          <div className="text-[11px] font-semibold text-blue-800 dark:text-blue-300">
+            {lang === 'lo' ? 'ບັນທຶກເວລາທີ່ Sync ແລ້ວ' : 'Punches Committed'}
+          </div>
+          <div className="text-lg font-bold font-mono-tabular text-[#0755AD] dark:text-sky-300">
+            {metrics.committed}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+        <div className="md:col-span-4">
+          <SearchBox
+            value={search}
+            onChange={setSearch}
+            placeholder={
+              lang === 'lo'
+                ? 'ຄົ້ນຫາລະຫັດອຸປະກອນ, Error code...'
+                : 'Search terminal ID, error code...'
+            }
+          />
+        </div>
+        <div className="md:col-span-3">
+          <Select
+            label={lang === 'lo' ? 'ອຸປະກອນ' : 'Terminal'}
+            value={deviceFilter}
+            onChange={(e) => setDeviceFilter(e.target.value)}
+            options={[
+              { value: 'ALL', label: lang === 'lo' ? 'ທຸກອຸປະກອນ' : 'All Terminals' },
+              ...devices.map((d) => ({
+                value: d.id,
+                label: `${d.deviceIdentifier} (${d.model})`
+              }))
+            ]}
+          />
+        </div>
+        <div className="md:col-span-3">
+          <Select
+            label={lang === 'lo' ? 'ປະເພດຊີວະມິຕິ' : 'Modality'}
+            value={modalityFilter}
+            onChange={(e) => setModalityFilter(e.target.value)}
+            options={[
+              { value: 'ALL', label: lang === 'lo' ? 'ທຸກປະເພດ' : 'All Modalities' },
+              { value: 'FINGERPRINT', label: MODALITY_LABELS.FINGERPRINT[lang] },
+              { value: 'FACE_RECOGNITION', label: MODALITY_LABELS.FACE_RECOGNITION[lang] },
+              { value: 'MULTI_BIOMETRIC', label: MODALITY_LABELS.MULTI_BIOMETRIC[lang] },
+              { value: 'USB_FALLBACK', label: MODALITY_LABELS.USB_FALLBACK[lang] }
+            ]}
+          />
+        </div>
+        <div className="md:col-span-2">
+          <Select
+            label={lang === 'lo' ? 'ສະຖານະ' : 'Status'}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            options={[
+              { value: 'ALL', label: lang === 'lo' ? 'ທຸກສະຖານະ' : 'All Statuses' },
+              { value: 'SUCCESS', label: 'SUCCESS' },
+              { value: 'PARTIAL', label: 'PARTIAL' },
+              { value: 'FAILED', label: 'FAILED' },
+              { value: 'RETRYING', label: 'RETRYING' }
+            ]}
+          />
+        </div>
+      </div>
+
+      {/* Real-Time Sync Logs Table */}
+      {filteredLogs.length === 0 ? (
+        <EmptyState
+          title={
+            lang === 'lo'
+              ? 'ຍັງບໍ່ມີປະຫວັດການຊິງຄ໌ອຸປະກອນ'
+              : 'No device synchronization logs recorded yet'
+          }
+          description={
+            lang === 'lo'
+              ? 'ກົດ "ຊິງຄ໌ດຽວນີ້" ຢູ່ອຸປະກອນຂ້າງເທິງ ຫຼື ນຳເຂົ້າໄຟລ໌ USB ZKTeco ເພື່ອບັນທຶກ ແລະ ຕິດຕາມສະຖານະ Real-Time.'
+              : 'Trigger "Sync Now" on any terminal above or upload a ZKTeco USB attendance log to stream real-time sync diagnostics and retry history.'
+          }
+        />
+      ) : (
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+                  <th className="px-3 py-2.5 font-semibold">{lang === 'lo' ? 'ເວລາ' : 'Timestamp'}</th>
+                  <th className="px-3 py-2.5 font-semibold">{lang === 'lo' ? 'ອຸປະກອນ / ປະເພດ' : 'Terminal & Modality'}</th>
+                  <th className="px-3 py-2.5 font-semibold">{lang === 'lo' ? 'ທຣິກເກີ' : 'Trigger'}</th>
+                  <th className="px-3 py-2.5 font-semibold text-right">{lang === 'lo' ? 'ດຶງ / ບັນທຶກ / ຊ້ຳ' : 'Fetched / Saved / Dup'}</th>
+                  <th className="px-3 py-2.5 font-semibold text-right">{lang === 'lo' ? 'ຄວາມໄວ / Retry' : 'Latency / Retries'}</th>
+                  <th className="px-3 py-2.5 font-semibold">{lang === 'lo' ? 'ສະຖານະ ແລະ ຂໍ້ຜິດພາດ' : 'Status & Diagnostics'}</th>
+                  <th className="px-3 py-2.5 font-semibold text-right">{lang === 'lo' ? 'ຈັດການ' : 'Actions'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {filteredLogs.map((log) => {
+                  const isRetryable = log.status === 'FAILED' || log.status === 'PARTIAL';
+                  const isBusy = busyKey === `retry-${log.id}`;
+                  const hitMax = log.retryCount >= log.maxRetries;
+
+                  return (
+                    <tr
+                      key={log.id}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/35 transition-colors"
+                    >
+                      <td className="px-3 py-2.5 font-mono-tabular whitespace-nowrap text-slate-700 dark:text-slate-300">
+                        {formatVientianeDateTime(log.startedAt)}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <ModalityIcon modality={log.modality} />
+                          <div>
+                            <div className="font-mono-tabular font-semibold text-slate-900 dark:text-slate-100">
+                              {log.deviceIdentifier}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {log.deviceModel} · {MODALITY_LABELS[log.modality]?.[lang] || log.modality}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <div className="font-mono-tabular font-medium text-slate-700 dark:text-slate-300">
+                          {log.syncTrigger}
+                        </div>
+                        {log.parentLogId && (
+                          <div className="text-[10px] font-mono-tabular text-slate-400">
+                            ↳ {log.parentLogId.slice(0, 14)}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-tabular whitespace-nowrap">
+                        <span className="text-slate-800 dark:text-slate-200 font-semibold">
+                          {log.recordsFetched}
+                        </span>
+                        {' / '}
+                        <span className="text-[#15966B] dark:text-emerald-400 font-semibold">
+                          {log.recordsCommitted}
+                        </span>
+                        {' / '}
+                        <span className="text-slate-500">{log.duplicatesSkipped}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-tabular whitespace-nowrap text-slate-600 dark:text-slate-300">
+                        <div>{log.latencyMs}ms</div>
+                        <div className="text-[10px] text-slate-500">
+                          {log.retryCount}/{log.maxRetries} retries
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 max-w-[260px]">
+                        <div className="space-y-0.5">
+                          <StatusBadge status={log.status} />
+                          {(log.errorCode || log.errorMessage) && (
+                            <div
+                              className="text-[11px] text-slate-600 dark:text-slate-400 truncate"
+                              title={log.errorMessage || log.errorCode}
+                            >
+                              {log.errorCode ? `${log.errorCode}: ` : ''}
+                              {log.errorMessage || ''}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          {canManageHr && isRetryable && (
+                            <Button
+                              size="sm"
+                              variant={hitMax ? 'outline' : 'primary'}
+                              disabled={isBusy || batchRetrying}
+                              onClick={() =>
+                                executeDeviceSync({
+                                  device: resolveDeviceForLog(log),
+                                  syncTrigger: 'MANUAL_RETRY',
+                                  parentLog: log,
+                                  forceOverride: hitMax
+                                })
+                              }
+                            >
+                              <RotateCcw className={`w-3 h-3 ${isBusy ? 'animate-spin' : ''}`} />
+                              <span>
+                                {hitMax
+                                  ? lang === 'lo'
+                                    ? 'ບັງຄັບ Retry'
+                                    : 'Force Retry'
+                                  : lang === 'lo'
+                                  ? 'ລອງຄືນ'
+                                  : 'Retry'}
+                              </span>
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setInspectedLog(log);
+                              setRetryBatchText('');
+                            }}
+                            aria-label="Inspect sync log"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Register / Configure Biometric or Face-Recognition Terminal Modal */}
+      <Modal
+        open={devModalOpen}
+        onClose={() => setDevModalOpen(false)}
+        title={
+          editingDevice
+            ? lang === 'lo'
+              ? 'ຕັ້ງຄ່າອຸປະກອນສະແກນ'
+              : 'Configure Biometric / Face Terminal'
+            : lang === 'lo'
+            ? 'ລົງທະບຽນອຸປະກອນສະແກນໃໝ່'
+            : 'Register Biometric / Face Terminal'
+        }
+      >
+        <form onSubmit={handleSaveDevice} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label={lang === 'lo' ? 'ລະຫັດອຸປະກອນ' : 'Device Identifier'}
+              value={devIdentifier}
+              onChange={(e) => setDevIdentifier(e.target.value)}
+              placeholder="ZK-FACE-LHSE-01"
+              required
+            />
+            <Input
+              label={lang === 'lo' ? 'ລຸ້ນອຸປະກອນ' : 'Hardware Model'}
+              value={devModel}
+              onChange={(e) => setDevModel(e.target.value)}
+              placeholder="ZKTeco SpeedFace V5L"
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select
+              label={lang === 'lo' ? 'ປະເພດຊີວະມິຕິ' : 'Biometric Modality'}
+              value={devModality}
+              onChange={(e) => setDevModality(e.target.value as BiometricModality)}
+              options={[
+                { value: 'FACE_RECOGNITION', label: MODALITY_LABELS.FACE_RECOGNITION[lang] },
+                { value: 'FINGERPRINT', label: MODALITY_LABELS.FINGERPRINT[lang] },
+                { value: 'MULTI_BIOMETRIC', label: MODALITY_LABELS.MULTI_BIOMETRIC[lang] }
+              ]}
+            />
+            <Select
+              label={lang === 'lo' ? 'ພະແນກຮັບຜິດຊອບ' : 'Department Scope'}
+              value={devDeptId}
+              onChange={(e) => setDevDeptId(e.target.value)}
+              options={
+                units.length > 0
+                  ? units.map((u) => ({
+                      value: u.departmentId || u.id,
+                      label: `${u.code} — ${lang === 'en' ? u.nameEn || u.nameLo : u.nameLo}`
+                    }))
+                  : [{ value: profile.departmentId || 'ADM-FIN', label: profile.departmentId || 'ADM-FIN' }]
+              }
+            />
+          </div>
+
+          <Input
+            label={lang === 'lo' ? 'Gateway Endpoint / LAN Bridge' : 'Gateway Endpoint / LAN Bridge'}
+            value={devEndpoint}
+            onChange={(e) => setDevEndpoint(e.target.value)}
+            placeholder="adms://lhse-hq-gateway:4370 or https://gateway.internal/sync"
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select
+              label={lang === 'lo' ? 'ສະຖານະການເຊື່ອມຕໍ່' : 'Connection Status'}
+              value={devStatus}
+              onChange={(e) =>
+                setDevStatus(e.target.value as AttendanceDeviceRecord['connectionStatus'])
+              }
+              options={[
+                { value: 'NOT_CONFIGURED', label: 'NOT_CONFIGURED' },
+                { value: 'ONLINE', label: 'ONLINE' },
+                { value: 'DISCONNECTED', label: 'DISCONNECTED' }
+              ]}
+            />
+            <Input
+              label={lang === 'lo' ? 'ຮອບການຊິງຄ໌' : 'Sync Schedule'}
+              value={devSchedule}
+              onChange={(e) => setDevSchedule(e.target.value)}
+              placeholder="Every 15m"
+            />
+          </div>
+
+          <Input
+            label={lang === 'lo' ? 'ໂປຣໂຕຄໍ' : 'Protocol'}
+            value={devProtocol}
+            onChange={(e) => setDevProtocol(e.target.value)}
+            placeholder="ADMS Push / LAN Gateway"
+          />
+
+          <div className="p-2.5 rounded bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-[11px] text-emerald-900 dark:text-emerald-200 flex items-start gap-2">
+            <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#15966B]" />
+            <span>
+              {lang === 'lo'
+                ? 'ມາດຕະການຄວາມປອດໄພ: ອຸປະກອນຈະສົ່ງສະເພາະ PIN ແລະ ເວລາເຂົ້າ-ອອກວຽກເທົ່ານັ້ນ (ບໍ່ເກັບລາຍນິ້ວມື ຫຼື ຮູບໃບໜ້າ).'
+                : 'Privacy guard: Only device PINs and punch timestamps are transmitted; biometric & facial templates are never collected or stored.'}
+            </span>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setDevModalOpen(false)}>
+              {lang === 'lo' ? 'ຍົກເລີກ' : 'Cancel'}
+            </Button>
+            <Button type="submit">{lang === 'lo' ? 'ບັນທຶກ' : 'Save Terminal'}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Diagnostic & Buffered Retry Inspection Modal */}
+      <Modal
+        open={Boolean(inspectedLog)}
+        onClose={() => setInspectedLog(null)}
+        title={
+          inspectedLog
+            ? `${inspectedLog.deviceIdentifier} — ${lang === 'lo' ? 'ລາຍລະອຽດການຊິງຄ໌' : 'Sync Log Diagnostics'}`
+            : ''
+        }
+        maxWidth="max-w-2xl"
+      >
+        {inspectedLog && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-md border border-slate-200 dark:border-slate-700 font-mono-tabular">
+              <div>
+                <div className="text-[10px] text-slate-500">Status</div>
+                <StatusBadge status={inspectedLog.status} />
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">Modality</div>
+                <div className="font-semibold">{inspectedLog.modality}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">Biometric Templates</div>
+                <div className="font-semibold text-[#15966B] flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{inspectedLog.biometricTemplatesCollected} stored</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">Started</div>
+                <div>{formatVientianeDateTime(inspectedLog.startedAt)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">Latency</div>
+                <div>{inspectedLog.latencyMs} ms</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">Retries</div>
+                <div>
+                  {inspectedLog.retryCount} / {inspectedLog.maxRetries}
+                </div>
+              </div>
+            </div>
+
+            {(inspectedLog.errorCode || inspectedLog.errorMessage) && (
+              <div className="p-3 rounded-md border border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200 space-y-1">
+                <div className="font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-[#D64545]" />
+                  <span>{inspectedLog.errorCode || 'SYNC_ERROR'}</span>
+                </div>
+                <p>{inspectedLog.errorMessage}</p>
+              </div>
+            )}
+
+            {canManageHr && (
+              <div className="space-y-2">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  {lang === 'lo'
+                    ? 'ແນບຂໍ້ມູນເຂົ້າ-ອອກສຳຮອງຈາກເຄື່ອງເພື່ອ Retry (ທາງເລືອກ: PIN, YYYY-MM-DD HH:MM:SS, 0/1)'
+                    : 'Optional Buffered Punch Batch for Manual Retry (PIN<tab>YYYY-MM-DD HH:MM:SS<tab>1<tab>0/1)'}
+                </label>
+                <textarea
+                  rows={4}
+                  value={retryBatchText}
+                  onChange={(e) => setRetryBatchText(e.target.value)}
+                  placeholder={'101\t2026-12-10 07:58:12\t1\t0\n101\t2026-12-10 17:02:40\t1\t1'}
+                  className="w-full p-2.5 text-xs font-mono-tabular rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#2196D3]/30 focus:border-[#0755AD]"
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <Button variant="outline" onClick={() => setInspectedLog(null)}>
+                {lang === 'lo' ? 'ປິດ' : 'Close'}
+              </Button>
+              {canManageHr && (
+                <Button
+                  disabled={busyKey !== null}
+                  onClick={() =>
+                    executeDeviceSync({
+                      device: resolveDeviceForLog(inspectedLog),
+                      syncTrigger: 'MANUAL_RETRY',
+                      parentLog: inspectedLog,
+                      rawBatchText: retryBatchText,
+                      forceOverride: inspectedLog.retryCount >= inspectedLog.maxRetries
+                    })
+                  }
+                >
+                  <RotateCcw className={`w-3.5 h-3.5 ${busyKey ? 'animate-spin' : ''}`} />
+                  <span>
+                    {lang === 'lo' ? 'ດຳເນີນການ Retry ດຽວນີ້' : 'Execute Manual Retry'}
+                  </span>
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+    </section>
+  );
+};

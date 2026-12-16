@@ -1,0 +1,1298 @@
+import React from 'react';
+import { useTranslation } from 'react-i18next';
+import { ArrowRightLeft, Banknote, Briefcase, CheckCircle2, Clock, Download, FileSignature, Plus, ShieldCheck, UserCheck, Users } from 'lucide-react';
+import {
+  Button,
+  DataTable,
+  DatePicker,
+  FilterPanel,
+  Input,
+  KpiCard,
+  Modal,
+  ModuleBanner,
+  SearchBox,
+  Select,
+  StatusBadge,
+  Tabs,
+  type ColumnDef
+} from '../../components/ui';
+import {
+  ModuleBarChartCard,
+  ModulePieChartCard,
+  aggregateCounts
+} from '../../components/charts/ModuleAnalyticsSection';
+import { EmployeeSkillsMatrix } from '../../components/hrm/EmployeeSkillsMatrix';
+import { useToast } from '../../hooks/useToast';
+import {
+  exportRowsToCsv,
+  formatLak,
+  formatVientianeDate,
+  saveScopedDoc,
+  updateScopedDoc,
+  writeAuditLog
+} from '../../services/firestoreService';
+import {
+  categorizeEducationLevel,
+  computeAgeYears,
+  formatEmployeeEducation,
+  formatGenderLabel
+} from '../../utils/demographics';
+import type {
+  AttendanceEventRecord,
+  BenefitRequestRecord,
+  EmployeeAppointment,
+  EmployeeRecord,
+  EmployeeSkillRecord,
+  EmployeeStatusHistory,
+  EmployeeTransfer,
+  EmploymentContract,
+  EmploymentStatus,
+  JobPosition,
+  KpiEvaluationRecord,
+  LanguageCode,
+  LeaveRequestRecord,
+  OrganizationalUnit,
+  OvertimeRequestRecord,
+  PayrollRecordItem,
+  TrainingEnrollmentRecord,
+  UserProfile
+} from '../../types/enterprise';
+
+const EMPLOYMENT_STATUS_OPTIONS: Array<{ value: EmploymentStatus; label: string }> = [
+  { value: 'ACTIVE', label: 'ACTIVE' },
+  { value: 'ON_LEAVE', label: 'ON_LEAVE' },
+  { value: 'SUSPENDED', label: 'SUSPENDED' },
+  { value: 'RESIGNED', label: 'RESIGNED' },
+  { value: 'RETIRED', label: 'RETIRED' },
+  { value: 'TERMINATED', label: 'TERMINATED' }
+];
+
+export const EmployeeLifecycleModule: React.FC<{
+  subTab: 'employees' | 'employment-contracts' | 'transfers-appointments';
+  profile: UserProfile;
+  lang: LanguageCode;
+  units: OrganizationalUnit[];
+  positions: JobPosition[];
+  employees: EmployeeRecord[];
+  contracts: EmploymentContract[];
+  transfers: EmployeeTransfer[];
+  appointments: EmployeeAppointment[];
+  statusHistory: EmployeeStatusHistory[];
+  attendanceEvents: AttendanceEventRecord[];
+  leaveRequests: LeaveRequestRecord[];
+  overtimeRequests: OvertimeRequestRecord[];
+  payrollRecords: PayrollRecordItem[];
+  kpiEvaluations: KpiEvaluationRecord[];
+  trainingEnrollments: TrainingEnrollmentRecord[];
+  employeeSkills?: EmployeeSkillRecord[];
+  benefitRequests: BenefitRequestRecord[];
+  selectedDepartment: string;
+}> = ({
+  subTab,
+  profile,
+  lang,
+  units,
+  positions,
+  employees,
+  contracts,
+  transfers,
+  appointments,
+  statusHistory,
+  attendanceEvents,
+  leaveRequests,
+  overtimeRequests,
+  payrollRecords,
+  kpiEvaluations,
+  trainingEnrollments,
+  employeeSkills = [],
+  benefitRequests,
+  selectedDepartment
+}) => {
+  const { t } = useTranslation();
+  const { pushToast } = useToast();
+
+  const canManageHr = ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate);
+  const canApproveHr = ['SUPER_ADMIN', 'HR_ADMIN'].includes(profile.roleTemplate);
+
+  const [search, setSearch] = React.useState('');
+  const [statusFilter, setStatusFilter] = React.useState('ALL');
+  const [genderFilter, setGenderFilter] = React.useState('ALL');
+  const [empModalOpen, setEmpModalOpen] = React.useState(false);
+  const [editingEmp, setEditingEmp] = React.useState<EmployeeRecord | null>(null);
+  const [detailEmp, setDetailEmp] = React.useState<EmployeeRecord | null>(null);
+  const [detailTab, setDetailTab] = React.useState('overview');
+
+  // Employee Form
+  const [empCode, setEmpCode] = React.useState('');
+  const [fullNameLo, setFullNameLo] = React.useState('');
+  const [fullNameEn, setFullNameEn] = React.useState('');
+  const [gender, setGender] = React.useState<'MALE' | 'FEMALE' | 'OTHER' | ''>('');
+  const [birthDate, setBirthDate] = React.useState('');
+  const [educationLevel, setEducationLevel] = React.useState('');
+  const [generalEducation, setGeneralEducation] = React.useState('');
+  const [email, setEmail] = React.useState('');
+  const [phone, setPhone] = React.useState('');
+  const [deptId, setDeptId] = React.useState(profile.departmentId || 'ADM-FIN');
+  const [jobTitle, setJobTitle] = React.useState('');
+  const [hireDate, setHireDate] = React.useState(new Date().toISOString().slice(0, 10));
+  const [empStatus, setEmpStatus] = React.useState<EmploymentStatus>('ACTIVE');
+  const [statusReason, setStatusReason] = React.useState('');
+
+  // Contract Form
+  const [contractModalOpen, setContractModalOpen] = React.useState(false);
+  const [cEmployeeId, setCEmployeeId] = React.useState('');
+  const [cNumber, setCNumber] = React.useState('');
+  const [cType, setCType] = React.useState<EmploymentContract['contractType']>('PERMANENT');
+  const [cStartDate, setCStartDate] = React.useState(new Date().toISOString().slice(0, 10));
+  const [cEndDate, setCEndDate] = React.useState('');
+  const [cPositionTitle, setCPositionTitle] = React.useState('');
+  const [cSalaryLak, setCSalaryLak] = React.useState('0');
+
+  // Transfer Form
+  const [transferModalOpen, setTransferModalOpen] = React.useState(false);
+  const [tEmpId, setTEmpId] = React.useState('');
+  const [tToDept, setTToDept] = React.useState('BIZ-PLAN');
+  const [tEffectiveDate, setTEffectiveDate] = React.useState(new Date().toISOString().slice(0, 10));
+  const [tReason, setTReason] = React.useState('');
+
+  // Appointment Form
+  const [apptModalOpen, setApptModalOpen] = React.useState(false);
+  const [aEmpId, setAEmpId] = React.useState('');
+  const [aPositionId, setAPositionId] = React.useState('');
+  const [aPositionTitle, setAPositionTitle] = React.useState('');
+  const [aEffectiveDate, setAEffectiveDate] = React.useState(new Date().toISOString().slice(0, 10));
+  const [aDocRef, setADocRef] = React.useState('');
+
+  const scopedEmployees = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return employees.filter((e) => {
+      if (selectedDepartment !== 'ALL' && e.departmentId !== selectedDepartment) return false;
+      if (statusFilter !== 'ALL' && e.employmentStatus !== statusFilter) return false;
+      if (genderFilter !== 'ALL' && (e.gender || 'UNSPECIFIED') !== genderFilter) return false;
+      if (q) {
+        return (
+          e.fullNameLo.toLowerCase().includes(q) ||
+          (e.fullNameEn || '').toLowerCase().includes(q) ||
+          e.employeeCode.toLowerCase().includes(q) ||
+          (e.email || '').toLowerCase().includes(q) ||
+          (e.educationLevel || '').toLowerCase().includes(q) ||
+          (e.generalEducation || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [employees, selectedDepartment, statusFilter, genderFilter, search]);
+
+  const openCreateEmployee = () => {
+    setEditingEmp(null);
+    setEmpCode(`LHSE-${String(employees.length + 1).padStart(4, '0')}`);
+    setFullNameLo('');
+    setFullNameEn('');
+    setGender('');
+    setBirthDate('');
+    setEducationLevel('');
+    setGeneralEducation('');
+    setEmail('');
+    setPhone('');
+    setDeptId(selectedDepartment !== 'ALL' ? selectedDepartment : profile.departmentId || 'ADM-FIN');
+    setJobTitle('');
+    setHireDate(new Date().toISOString().slice(0, 10));
+    setEmpStatus('ACTIVE');
+    setStatusReason('');
+    setEmpModalOpen(true);
+  };
+
+  const openEditEmployee = (emp: EmployeeRecord) => {
+    setEditingEmp(emp);
+    setEmpCode(emp.employeeCode);
+    setFullNameLo(emp.fullNameLo);
+    setFullNameEn(emp.fullNameEn || '');
+    setGender(emp.gender || '');
+    setBirthDate(emp.birthDate || '');
+    setEducationLevel(emp.educationLevel || '');
+    setGeneralEducation(emp.generalEducation || '');
+    setEmail(emp.email || '');
+    setPhone(emp.phone || '');
+    setDeptId(emp.departmentId);
+    setJobTitle(emp.jobPositionTitle || '');
+    setHireDate(emp.hireDate || new Date().toISOString().slice(0, 10));
+    setEmpStatus(emp.employmentStatus);
+    setStatusReason('');
+    setEmpModalOpen(true);
+  };
+
+  const handleSaveEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canManageHr) return;
+    if (!empCode.trim() || !fullNameLo.trim()) {
+      pushToast('error', 'Employee code and Lao name are required');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const unit = units.find((u) => u.departmentId === deptId);
+    const unitType = unit?.unitType || 'DEPARTMENT';
+    const computedAge = computeAgeYears(birthDate.trim(), editingEmp?.ageYears);
+
+    try {
+      if (editingEmp) {
+        const statusChanged = editingEmp.employmentStatus !== empStatus;
+        await updateScopedDoc('employees', editingEmp.id, {
+          employeeCode: empCode.trim(),
+          fullNameLo: fullNameLo.trim(),
+          fullNameEn: fullNameEn.trim(),
+          gender,
+          birthDate: birthDate.trim(),
+          ...(computedAge !== null ? { ageYears: computedAge } : {}),
+          educationLevel: educationLevel.trim(),
+          generalEducation: generalEducation.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+          departmentId: deptId,
+          unitType,
+          jobPositionTitle: jobTitle.trim(),
+          hireDate,
+          employmentStatus: empStatus,
+          updatedAt: now,
+          updatedBy: profile.uid,
+          version: (editingEmp.version || 1) + 1
+        });
+        if (statusChanged) {
+          const histId = `esh-${Date.now()}`;
+          await saveScopedDoc('employee_status_history', histId, {
+            id: histId,
+            organizationId: 'LHSE',
+            departmentId: deptId,
+            employeeId: editingEmp.id,
+            eventType: 'STATUS_CHANGE',
+            previousValue: editingEmp.employmentStatus,
+            newValue: empStatus,
+            effectiveDate: now.slice(0, 10),
+            reason: statusReason.trim() || 'HR status update',
+            createdAt: now,
+            createdBy: profile.uid
+          });
+        }
+        await writeAuditLog(profile, 'EMPLOYEE_UPDATED', 'EMPLOYEE', editingEmp.id, 'SUCCESS', `Updated ${empCode}`, deptId);
+        pushToast('success', 'Employee record updated');
+      } else {
+        const id = `emp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const payload: EmployeeRecord = {
+          id,
+          employeeCode: empCode.trim(),
+          organizationId: 'LHSE',
+          departmentId: deptId,
+          unitType,
+          fullNameLo: fullNameLo.trim(),
+          fullNameEn: fullNameEn.trim(),
+          gender,
+          birthDate: birthDate.trim(),
+          ...(computedAge !== null ? { ageYears: computedAge } : {}),
+          educationLevel: educationLevel.trim(),
+          generalEducation: generalEducation.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+          jobPositionTitle: jobTitle.trim(),
+          hireDate,
+          employmentStatus: empStatus,
+          accountStatus: email.trim() ? 'ACCOUNT_PENDING' : 'ACCOUNT_PENDING',
+          status: 'ACTIVE',
+          createdAt: now,
+          updatedAt: now,
+          createdBy: profile.uid,
+          updatedBy: profile.uid,
+          version: 1
+        };
+        await saveScopedDoc('employees', id, payload as unknown as Record<string, unknown>);
+        const histId = `esh-${Date.now()}`;
+        await saveScopedDoc('employee_status_history', histId, {
+          id: histId,
+          organizationId: 'LHSE',
+          departmentId: deptId,
+          employeeId: id,
+          eventType: 'INITIAL_HIRE',
+          newValue: empStatus,
+          effectiveDate: hireDate,
+          reason: 'Initial employee registration',
+          createdAt: now,
+          createdBy: profile.uid
+        });
+        await writeAuditLog(profile, 'EMPLOYEE_CREATED', 'EMPLOYEE', id, 'SUCCESS', `Created ${empCode}`, deptId);
+        pushToast('success', 'Employee created in registry');
+      }
+      setEmpModalOpen(false);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Failed to save employee');
+    }
+  };
+
+  const handleSaveContract = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canManageHr || !cEmployeeId || !cNumber.trim()) {
+      pushToast('error', 'Employee and contract number required');
+      return;
+    }
+    const targetEmp = employees.find((emp) => emp.id === cEmployeeId);
+    if (!targetEmp) return;
+    const now = new Date().toISOString();
+    const id = `ec-${Date.now()}`;
+    const salaryNum = Math.max(0, Number(cSalaryLak) || 0);
+    await saveScopedDoc('employment_contracts', id, {
+      id,
+      organizationId: 'LHSE',
+      departmentId: targetEmp.departmentId,
+      employeeId: targetEmp.id,
+      contractNumber: cNumber.trim(),
+      contractType: cType,
+      startDate: cStartDate,
+      endDate: cEndDate || '',
+      positionTitle: cPositionTitle.trim() || targetEmp.jobPositionTitle || 'Staff',
+      baseSalaryLak: salaryNum,
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: profile.uid,
+      version: 1
+    });
+    await writeAuditLog(profile, 'EMPLOYMENT_CONTRACT_CREATED', 'EMPLOYMENT_CONTRACT', id, 'SUCCESS', cNumber.trim(), targetEmp.departmentId);
+    pushToast('success', 'Employment contract saved');
+    setContractModalOpen(false);
+  };
+
+  const handleCreateTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tEmpId || !tToDept) return;
+    const emp = employees.find((x) => x.id === tEmpId);
+    if (!emp) return;
+    if (emp.departmentId === tToDept) {
+      pushToast('error', 'Target department must differ from current department');
+      return;
+    }
+    const now = new Date().toISOString();
+    const id = `trf-${Date.now()}`;
+    await saveScopedDoc('employee_transfers', id, {
+      id,
+      organizationId: 'LHSE',
+      departmentId: emp.departmentId,
+      employeeId: emp.id,
+      fromDepartmentId: emp.departmentId,
+      toDepartmentId: tToDept,
+      effectiveDate: tEffectiveDate,
+      reason: tReason.trim() || 'Inter-department transfer',
+      status: 'SUBMITTED',
+      createdAt: now,
+      createdBy: profile.uid,
+      version: 1
+    });
+    await writeAuditLog(profile, 'TRANSFER_SUBMITTED', 'EMPLOYEE_TRANSFER', id, 'SUCCESS', `${emp.departmentId} -> ${tToDept}`, emp.departmentId);
+    pushToast('success', 'Transfer submitted for multi-stage review');
+    setTransferModalOpen(false);
+  };
+
+  const handleAdvanceTransfer = async (tr: EmployeeTransfer, nextStatus: EmployeeTransfer['status']) => {
+    const now = new Date().toISOString();
+    await updateScopedDoc('employee_transfers', tr.id, {
+      status: nextStatus,
+      approvedBy: nextStatus === 'APPROVED' || nextStatus === 'COMPLETED' ? profile.uid : tr.approvedBy || '',
+      updatedAt: now,
+      version: (tr.version || 1) + 1
+    });
+    if (nextStatus === 'COMPLETED') {
+      const emp = employees.find((e) => e.id === tr.employeeId);
+      if (emp) {
+        const unit = units.find((u) => u.departmentId === tr.toDepartmentId);
+        await updateScopedDoc('employees', emp.id, {
+          departmentId: tr.toDepartmentId,
+          unitType: unit?.unitType || 'DEPARTMENT',
+          updatedAt: now,
+          updatedBy: profile.uid,
+          version: (emp.version || 1) + 1
+        });
+        const histId = `esh-${Date.now()}`;
+        await saveScopedDoc('employee_status_history', histId, {
+          id: histId,
+          organizationId: 'LHSE',
+          departmentId: tr.toDepartmentId,
+          employeeId: emp.id,
+          eventType: 'TRANSFER_APPLIED',
+          previousValue: tr.fromDepartmentId,
+          newValue: tr.toDepartmentId,
+          effectiveDate: tr.effectiveDate,
+          reason: tr.reason,
+          createdAt: now,
+          createdBy: profile.uid
+        });
+      }
+    }
+    await writeAuditLog(profile, 'TRANSFER_TRANSITION', 'EMPLOYEE_TRANSFER', tr.id, 'SUCCESS', nextStatus, tr.departmentId);
+    pushToast('success', `Transfer moved to ${nextStatus}`);
+  };
+
+  const handleCreateAppointment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const emp = employees.find((x) => x.id === aEmpId);
+    if (!emp || !aPositionTitle.trim()) return;
+    const now = new Date().toISOString();
+    const id = `apt-${Date.now()}`;
+    await saveScopedDoc('employee_appointments', id, {
+      id,
+      organizationId: 'LHSE',
+      departmentId: emp.departmentId,
+      employeeId: emp.id,
+      targetPositionId: aPositionId,
+      targetPositionTitle: aPositionTitle.trim(),
+      effectiveDate: aEffectiveDate,
+      documentRef: aDocRef.trim(),
+      status: 'SUBMITTED',
+      createdAt: now,
+      createdBy: profile.uid,
+      version: 1
+    });
+    await writeAuditLog(profile, 'APPOINTMENT_SUBMITTED', 'EMPLOYEE_APPOINTMENT', id, 'SUCCESS', aPositionTitle.trim(), emp.departmentId);
+    pushToast('success', 'Appointment submitted for HR review (admin roles are never auto-granted)');
+    setApptModalOpen(false);
+  };
+
+  const handleAdvanceAppointment = async (apt: EmployeeAppointment, nextStatus: EmployeeAppointment['status']) => {
+    const now = new Date().toISOString();
+    await updateScopedDoc('employee_appointments', apt.id, {
+      status: nextStatus,
+      approvedBy: nextStatus === 'COMPLETED' ? profile.uid : apt.approvedBy || '',
+      updatedAt: now,
+      version: (apt.version || 1) + 1
+    });
+    if (nextStatus === 'COMPLETED') {
+      const emp = employees.find((e) => e.id === apt.employeeId);
+      if (emp) {
+        await updateScopedDoc('employees', emp.id, {
+          jobPositionTitle: apt.targetPositionTitle,
+          positionId: apt.targetPositionId || emp.positionId || '',
+          updatedAt: now,
+          updatedBy: profile.uid,
+          version: (emp.version || 1) + 1
+        });
+        const histId = `esh-${Date.now()}`;
+        await saveScopedDoc('employee_status_history', histId, {
+          id: histId,
+          organizationId: 'LHSE',
+          departmentId: emp.departmentId,
+          employeeId: emp.id,
+          eventType: 'APPOINTMENT_APPLIED',
+          previousValue: emp.jobPositionTitle || '—',
+          newValue: apt.targetPositionTitle,
+          effectiveDate: apt.effectiveDate,
+          reason: apt.documentRef || 'Position appointment',
+          createdAt: now,
+          createdBy: profile.uid
+        });
+      }
+    }
+    await writeAuditLog(profile, 'APPOINTMENT_TRANSITION', 'EMPLOYEE_APPOINTMENT', apt.id, 'SUCCESS', nextStatus, apt.departmentId);
+    pushToast('success', `Appointment moved to ${nextStatus}`);
+  };
+
+  const empColumns: Array<ColumnDef<EmployeeRecord>> = [
+    { key: 'code', header: 'Code', sortValue: (r) => r.employeeCode, render: (r) => <span className="font-mono-tabular font-semibold whitespace-nowrap">{r.employeeCode}</span> },
+    {
+      key: 'name',
+      header: lang === 'lo' ? 'ຊື່ ແລະ ນາມສະກຸນ' : 'Full Name',
+      sortValue: (r) => r.fullNameLo,
+      render: (r) => (
+        <div>
+          <div className="font-medium">{r.fullNameLo}</div>
+          {r.fullNameEn && <div className="text-[11px] text-slate-500">{r.fullNameEn}</div>}
+        </div>
+      )
+    },
+    {
+      key: 'gender',
+      header: lang === 'lo' ? 'ເພດ' : 'Gender',
+      sortValue: (r) => r.gender || '',
+      render: (r) => <span className="whitespace-nowrap">{formatGenderLabel(r.gender, lang)}</span>
+    },
+    {
+      key: 'age',
+      header: lang === 'lo' ? 'ອາຍຸ' : 'Age',
+      align: 'right',
+      sortValue: (r) => computeAgeYears(r.birthDate, r.ageYears) ?? -1,
+      render: (r) => {
+        const age = computeAgeYears(r.birthDate, r.ageYears);
+        return <span className="font-mono-tabular">{age !== null ? age : '—'}</span>;
+      }
+    },
+    {
+      key: 'education',
+      header: lang === 'lo' ? 'ການສຶກສາ' : 'Education',
+      sortValue: (r) => categorizeEducationLevel(r.educationLevel, r.generalEducation, lang),
+      render: (r) => <span>{formatEmployeeEducation(r.educationLevel, r.generalEducation)}</span>
+    },
+    { key: 'dept', header: t('common.department'), sortValue: (r) => r.departmentId, render: (r) => <span className="font-mono-tabular whitespace-nowrap">{r.departmentId}</span> },
+    { key: 'pos', header: lang === 'lo' ? 'ຕຳແໜ່ງ' : 'Position', render: (r) => r.jobPositionTitle || '—' },
+    { key: 'email', header: 'Email', render: (r) => r.email || '—' },
+    { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.employmentStatus} /> },
+    { key: 'acc', header: lang === 'lo' ? 'ບັນຊີລະບົບ' : 'Account', render: (r) => <StatusBadge status={r.accountStatus} /> },
+    {
+      key: 'actions',
+      header: t('common.actions'),
+      render: (r) => (
+        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+          <Button size="sm" variant="ghost" onClick={() => setDetailEmp(r)}>
+            View
+          </Button>
+          {canManageHr && (
+            <Button size="sm" variant="outline" onClick={() => openEditEmployee(r)}>
+              {t('common.edit')}
+            </Button>
+          )}
+        </div>
+      )
+    }
+  ];
+
+  const contractColumns: Array<ColumnDef<EmploymentContract>> = [
+    { key: 'num', header: 'Contract No', sortValue: (r) => r.contractNumber, render: (r) => <span className="font-mono-tabular font-semibold">{r.contractNumber}</span> },
+    {
+      key: 'emp',
+      header: 'Employee',
+      render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId
+    },
+    { key: 'dept', header: t('common.department'), render: (r) => r.departmentId },
+    { key: 'type', header: 'Type', render: (r) => r.contractType },
+    {
+      key: 'salary',
+      header: 'Base Salary (LAK)',
+      align: 'right',
+      render: (r) => (profile.canViewSensitive ? formatLak(r.baseSalaryLak) : t('common.unauthorizedField'))
+    },
+    { key: 'dates', header: 'Term', render: (r) => `${formatVientianeDate(r.startDate)} — ${r.endDate ? formatVientianeDate(r.endDate) : 'Open'}` },
+    { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> }
+  ];
+
+  const transferColumns: Array<ColumnDef<EmployeeTransfer>> = [
+    { key: 'emp', header: 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
+    { key: 'route', header: 'From -> To', render: (r) => <span className="font-mono-tabular">{r.fromDepartmentId} → {r.toDepartmentId}</span> },
+    { key: 'eff', header: 'Effective Date', render: (r) => formatVientianeDate(r.effectiveDate) },
+    { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
+    {
+      key: 'actions',
+      header: t('common.actions'),
+      render: (r) =>
+        canApproveHr && r.status !== 'COMPLETED' && r.status !== 'REJECTED' ? (
+          <div className="flex gap-1.5">
+            {r.status === 'SUBMITTED' && (
+              <Button size="sm" variant="outline" onClick={() => handleAdvanceTransfer(r, 'HR_REVIEW')}>
+                HR Review
+              </Button>
+            )}
+            {(r.status === 'HR_REVIEW' || r.status === 'TO_DEPT_REVIEW' || r.status === 'FROM_DEPT_REVIEW') && (
+              <Button size="sm" onClick={() => handleAdvanceTransfer(r, 'COMPLETED')}>
+                Approve & Apply
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => handleAdvanceTransfer(r, 'REJECTED')}>
+              Reject
+            </Button>
+          </div>
+        ) : (
+          '—'
+        )
+    }
+  ];
+
+  const appointmentColumns: Array<ColumnDef<EmployeeAppointment>> = [
+    { key: 'emp', header: 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
+    { key: 'pos', header: 'Target Position', render: (r) => r.targetPositionTitle },
+    { key: 'ref', header: 'Decision Ref', render: (r) => r.documentRef || '—' },
+    { key: 'eff', header: 'Effective Date', render: (r) => formatVientianeDate(r.effectiveDate) },
+    { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
+    {
+      key: 'actions',
+      header: t('common.actions'),
+      render: (r) =>
+        canApproveHr && r.status === 'SUBMITTED' ? (
+          <div className="flex gap-1.5">
+            <Button size="sm" onClick={() => handleAdvanceAppointment(r, 'COMPLETED')}>
+              Approve & Appoint
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => handleAdvanceAppointment(r, 'REJECTED')}>
+              Reject
+            </Button>
+          </div>
+        ) : (
+          '—'
+        )
+    }
+  ];
+
+  return (
+    <div className="space-y-6">
+      {subTab === 'employees' && (
+        <>
+          <ModuleBanner
+            tone="blue"
+            icon={<Users className="w-5 h-5" />}
+            title={t('hrmSub.employees')}
+            subtitle={
+              lang === 'lo'
+                ? 'ຂໍ້ມູນແມ່ນຈຳກັດຕາມຂອບເຂດພະແນກ ແລະ ສິດບຸກຄົນ'
+                : 'Strictly scoped by RBAC and Department Data Isolation'
+            }
+            rightContent={
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="bg-white/90 dark:bg-slate-900"
+                  onClick={() =>
+                    exportRowsToCsv(
+                      'lhse-employees.csv',
+                      ['Code', 'FullNameLo', 'FullNameEn', 'Gender', 'BirthDate', 'Age', 'EducationLevel', 'GeneralEducation', 'Department', 'Position', 'Email', 'EmploymentStatus'],
+                      scopedEmployees.map((e) => [
+                        e.employeeCode,
+                        e.fullNameLo,
+                        e.fullNameEn || '',
+                        formatGenderLabel(e.gender, lang),
+                        e.birthDate || '',
+                        computeAgeYears(e.birthDate, e.ageYears) ?? '',
+                        e.educationLevel || '',
+                        e.generalEducation || '',
+                        e.departmentId,
+                        e.jobPositionTitle || '',
+                        e.email || '',
+                        e.employmentStatus
+                      ])
+                    )
+                  }
+                >
+                  <Download className="w-4 h-4" />
+                  {t('common.exportCsv')}
+                </Button>
+                {canManageHr && (
+                  <Button size="sm" onClick={openCreateEmployee}>
+                    <Plus className="w-4 h-4" />
+                    {t('common.create')}
+                  </Button>
+                )}
+              </div>
+            }
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <KpiCard title={lang === 'lo' ? 'ພະນັກງານໃນຂອບເຂດ' : 'Scoped Employees'} value={scopedEmployees.length} tone="primary" icon={<Users className="w-4 h-4" />} />
+            <KpiCard title={lang === 'lo' ? 'ຊາຍ / ຍິງ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Male / Female (Live DB)'} value={`${scopedEmployees.filter((e) => e.gender === 'MALE').length} / ${scopedEmployees.filter((e) => e.gender === 'FEMALE').length}`} tone="success" icon={<UserCheck className="w-4 h-4" />} />
+            <KpiCard
+              title={lang === 'lo' ? 'ອາຍຸສະເລ່ຍ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Average Age (Live DB)'}
+              value={(() => {
+                const ages = scopedEmployees
+                  .map((e) => computeAgeYears(e.birthDate, e.ageYears))
+                  .filter((a): a is number => a !== null);
+                if (ages.length === 0) return '—';
+                const avg = Math.round((ages.reduce((s, a) => s + a, 0) / ages.length) * 10) / 10;
+                return lang === 'lo' ? `${avg} ປີ` : `${avg} yrs`;
+              })()}
+              tone="teal"
+              icon={<Clock className="w-4 h-4" />}
+            />
+            <KpiCard title="ACCOUNT_PENDING" value={scopedEmployees.filter((e) => e.accountStatus !== 'ACTIVE').length} tone="warning" icon={<ShieldCheck className="w-4 h-4" />} />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <ModuleBarChartCard
+              title={lang === 'lo' ? 'ພະນັກງານຕາມພະແນກ' : 'Employees by Department'}
+              subtitle={lang === 'lo' ? 'ຕາມຂອບເຂດທີ່ເລືອກ' : 'Filtered live DB'}
+              data={aggregateCounts(scopedEmployees, (e) => e.departmentId)}
+              color="#0755AD"
+              accent="blue"
+            />
+            <ModulePieChartCard
+              title={lang === 'lo' ? 'ສັດສ່ວນເພດ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Gender Breakdown (Live DB)'}
+              data={aggregateCounts(scopedEmployees, (e) => formatGenderLabel(e.gender, lang))}
+              accent="indigo"
+            />
+            <ModuleBarChartCard
+              title={lang === 'lo' ? 'ລະດັບການສຶກສາ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Education Breakdown (Live DB)'}
+              data={aggregateCounts(scopedEmployees, (e) => categorizeEducationLevel(e.educationLevel, e.generalEducation, lang))}
+              color="#15966B"
+              accent="emerald"
+            />
+          </div>
+
+          <FilterPanel
+            onReset={() => {
+              setSearch('');
+              setStatusFilter('ALL');
+              setGenderFilter('ALL');
+            }}
+          >
+            <SearchBox value={search} onChange={setSearch} placeholder="Search code, name, email, education..." className="w-64" />
+            <Select
+              label={t('common.status')}
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              options={[{ value: 'ALL', label: 'All Statuses' }, ...EMPLOYMENT_STATUS_OPTIONS]}
+            />
+            <Select
+              label={lang === 'lo' ? 'ເພດ' : 'Gender'}
+              value={genderFilter}
+              onChange={(e) => setGenderFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: lang === 'lo' ? 'ທຸກເພດ' : 'All Genders' },
+                { value: 'MALE', label: lang === 'lo' ? 'ຊາຍ' : 'Male' },
+                { value: 'FEMALE', label: lang === 'lo' ? 'ຍິງ' : 'Female' },
+                { value: 'OTHER', label: lang === 'lo' ? 'ອື່ນໆ' : 'Other' },
+                { value: 'UNSPECIFIED', label: lang === 'lo' ? 'ຍັງບໍ່ໄດ້ລະບຸ' : 'Unspecified' }
+              ]}
+            />
+          </FilterPanel>
+
+          <DataTable
+            data={scopedEmployees}
+            columns={empColumns}
+            keyExtractor={(r) => r.id}
+            onRowClick={(r) => {
+              setDetailTab('overview');
+              setDetailEmp(r);
+            }}
+          />
+
+          <EmployeeSkillsMatrix
+            profile={profile}
+            lang={lang}
+            employees={scopedEmployees}
+            employeeSkills={employeeSkills}
+            trainingEnrollments={trainingEnrollments}
+            onInspectEmployee={(emp) => {
+              setDetailTab('training');
+              setDetailEmp(emp);
+            }}
+          />
+        </>
+      )}
+
+      {subTab === 'employment-contracts' && (
+        <>
+          <ModuleBanner
+            tone="teal"
+            icon={<FileSignature className="w-5 h-5" />}
+            title={t('hrmSub.employment-contracts')}
+            subtitle={
+              profile.canViewSensitive
+                ? 'VIEW_SENSITIVE active: base salaries displayed'
+                : 'Base salaries masked unless VIEW_SENSITIVE granted'
+            }
+            rightContent={
+              canManageHr ? (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setCEmployeeId(employees[0]?.id || '');
+                    setCNumber(`EC-${new Date().getFullYear()}-${String(contracts.length + 1).padStart(3, '0')}`);
+                    setContractModalOpen(true);
+                  }}
+                >
+                  <Plus className="w-4 h-4" />
+                  {t('common.create')}
+                </Button>
+              ) : undefined
+            }
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <KpiCard title={lang === 'lo' ? 'ສັນຍາຈ້າງງານທັງໝົດ' : 'Total Contracts'} value={contracts.length} tone="primary" icon={<FileSignature className="w-4 h-4" />} />
+            <KpiCard title={lang === 'lo' ? 'ກຳລັງມີຜົນບັງຄັບໃຊ້' : 'Active Contracts'} value={contracts.filter((c) => c.status === 'ACTIVE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={lang === 'lo' ? 'ສັນຍາຖາວອນ' : 'Permanent'} value={contracts.filter((c) => c.contractType === 'PERMANENT').length} tone="indigo" icon={<Briefcase className="w-4 h-4" />} />
+            <KpiCard
+              title={lang === 'lo' ? 'ຍອດເງິນເດືອນພື້ນຖານລວມ' : 'Base Salary Total'}
+              value={profile.canViewSensitive ? formatLak(contracts.reduce((s, c) => s + (c.baseSalaryLak || 0), 0)) : t('common.unauthorizedField')}
+              tone="teal"
+              icon={<Banknote className="w-4 h-4" />}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <ModulePieChartCard
+              title={lang === 'lo' ? 'ສັນຍາຈ້າງຕາມປະເພດ' : 'Contracts by Type'}
+              data={aggregateCounts(contracts, (c) => c.contractType)}
+              accent="teal"
+            />
+            <ModuleBarChartCard
+              title={lang === 'lo' ? 'ສັນຍາຈ້າງຕາມພະແນກ' : 'Contracts by Department'}
+              data={aggregateCounts(contracts, (c) => c.departmentId)}
+              color="#0755AD"
+              accent="blue"
+            />
+          </div>
+
+          <DataTable data={contracts} columns={contractColumns} keyExtractor={(r) => r.id} />
+        </>
+      )}
+
+      {subTab === 'transfers-appointments' && (
+        <div className="space-y-6">
+          <ModuleBanner
+            tone="indigo"
+            icon={<ArrowRightLeft className="w-5 h-5" />}
+            title={t('hrmSub.transfers-appointments')}
+            subtitle={lang === 'lo' ? 'ການຍົກຍ້າຍລະຫວ່າງພະແນກ ແລະ ການແຕ່ງຕັ້ງຕຳແໜ່ງງານ' : 'Inter-department Transfers & Position Appointments'}
+            rightContent={
+              canManageHr ? (
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="bg-white/90 dark:bg-slate-900"
+                    onClick={() => {
+                      setTEmpId(employees[0]?.id || '');
+                      setTransferModalOpen(true);
+                    }}
+                  >
+                    <Plus className="w-4 h-4" />
+                    New Transfer
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setAEmpId(employees[0]?.id || '');
+                      setApptModalOpen(true);
+                    }}
+                  >
+                    <UserCheck className="w-4 h-4" />
+                    New Appointment
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <KpiCard title={lang === 'lo' ? 'ຄຳຮ້ອງຍົກຍ້າຍທັງໝົດ' : 'Total Transfers'} value={transfers.length} tone="primary" icon={<ArrowRightLeft className="w-4 h-4" />} />
+            <KpiCard title={lang === 'lo' ? 'ຍົກຍ້າຍລໍຖ້າອະນຸມັດ' : 'Pending Transfers'} value={transfers.filter((tr) => !['COMPLETED', 'REJECTED'].includes(tr.status)).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
+            <KpiCard title={lang === 'lo' ? 'ການແຕ່ງຕັ້ງທັງໝົດ' : 'Total Appointments'} value={appointments.length} tone="indigo" icon={<UserCheck className="w-4 h-4" />} />
+            <KpiCard title={lang === 'lo' ? 'ແຕ່ງຕັ້ງສຳເລັດແລ້ວ' : 'Completed Appointments'} value={appointments.filter((a) => a.status === 'COMPLETED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <ModuleBarChartCard
+              title={lang === 'lo' ? 'ສະຖານະການຍົກຍ້າຍພະແນກ' : 'Transfers by Status'}
+              data={aggregateCounts(transfers, (tr) => tr.status)}
+              color="#0755AD"
+              accent="indigo"
+            />
+            <ModulePieChartCard
+              title={lang === 'lo' ? 'ສະຖານະການແຕ່ງຕັ້ງຕຳແໜ່ງ' : 'Appointments by Status'}
+              data={aggregateCounts(appointments, (ap) => ap.status)}
+              accent="emerald"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold">Department Transfers</h3>
+            <DataTable data={transfers} columns={transferColumns} keyExtractor={(r) => r.id} />
+          </div>
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold">Position Appointments (Role changes remain Admin-controlled)</h3>
+            <DataTable data={appointments} columns={appointmentColumns} keyExtractor={(r) => r.id} />
+          </div>
+        </div>
+      )}
+
+      {/* Employee Create / Edit Modal */}
+      <Modal open={empModalOpen} onClose={() => setEmpModalOpen(false)} title={editingEmp ? 'Edit Employee' : 'Add Employee'}>
+        <form onSubmit={handleSaveEmployee} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input label="Employee Code" value={empCode} onChange={(e) => setEmpCode(e.target.value)} required />
+            <Select
+              label={t('common.department')}
+              value={deptId}
+              onChange={(e) => setDeptId(e.target.value)}
+              options={units.map((u) => ({ value: u.departmentId, label: `${u.code} · ${u.nameLo}` }))}
+            />
+          </div>
+          <Input label="Full Name (Lao)" value={fullNameLo} onChange={(e) => setFullNameLo(e.target.value)} required />
+          <Input label="Full Name (English)" value={fullNameEn} onChange={(e) => setFullNameEn(e.target.value)} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select
+              label={lang === 'lo' ? 'ເພດ (Gender)' : 'Gender'}
+              value={gender}
+              onChange={(e) => setGender(e.target.value as 'MALE' | 'FEMALE' | 'OTHER' | '')}
+              options={[
+                { value: '', label: lang === 'lo' ? '— ຍັງບໍ່ໄດ້ລະບຸ —' : '— Unspecified —' },
+                { value: 'MALE', label: lang === 'lo' ? 'ຊາຍ (Male)' : 'Male' },
+                { value: 'FEMALE', label: lang === 'lo' ? 'ຍິງ (Female)' : 'Female' },
+                { value: 'OTHER', label: lang === 'lo' ? 'ອື່ນໆ (Other)' : 'Other' }
+              ]}
+            />
+            <DatePicker
+              label={`${lang === 'lo' ? 'ວັນເດືອນປີເກີດ (Birth Date)' : 'Birth Date'}${(() => {
+                const a = computeAgeYears(birthDate, editingEmp?.ageYears);
+                return a !== null ? ` · ${lang === 'lo' ? 'ອາຍຸ' : 'Age'} ${a}` : '';
+              })()}`}
+              value={birthDate}
+              onChange={(e) => setBirthDate(e.target.value)}
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label={lang === 'lo' ? 'ລະດັບການສຶກສາ / ວິຊາສະເພາະ' : 'Education / Professional Degree'}
+              placeholder="e.g. ປະລິນຍາຕີ, ປະລິນຍາໂທ, ຊັ້ນສູງ..."
+              value={educationLevel}
+              onChange={(e) => setEducationLevel(e.target.value)}
+            />
+            <Input
+              label={lang === 'lo' ? 'ສາຍສາມັນ (General Education)' : 'General Education'}
+              placeholder="e.g. ມ.7 / ມ.ປາຍ..."
+              value={generalEducation}
+              onChange={(e) => setGeneralEducation(e.target.value)}
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Input label="Phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input label="Job Position" value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} />
+            <DatePicker label="Hire Date" value={hireDate} onChange={(e) => setHireDate(e.target.value)} />
+          </div>
+          <Select
+            label="Employment Status"
+            value={empStatus}
+            onChange={(e) => setEmpStatus(e.target.value as EmploymentStatus)}
+            options={EMPLOYMENT_STATUS_OPTIONS}
+          />
+          {editingEmp && editingEmp.employmentStatus !== empStatus && (
+            <Input label="Reason for Status Change" value={statusReason} onChange={(e) => setStatusReason(e.target.value)} required />
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setEmpModalOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Permission-Gated 13-Tab Employee Detail Modal */}
+      <Modal
+        open={Boolean(detailEmp)}
+        onClose={() => setDetailEmp(null)}
+        title={detailEmp ? `${detailEmp.employeeCode} · ${detailEmp.fullNameLo}` : ''}
+        maxWidth="max-w-4xl"
+      >
+        {detailEmp && (
+          <div className="space-y-4">
+            <Tabs
+              activeId={detailTab}
+              onChange={setDetailTab}
+              items={[
+                { id: 'overview', label: '1. Overview' },
+                { id: 'org', label: '2. Organization' },
+                { id: 'contract', label: '3. Contracts' },
+                { id: 'transfers', label: '4. Transfers' },
+                { id: 'appointments', label: '5. Appointments' },
+                { id: 'attendance', label: '6. Attendance' },
+                { id: 'leave', label: '7. Leave' },
+                { id: 'overtime', label: '8. Overtime' },
+                { id: 'payroll', label: '9. Payroll' },
+                { id: 'kpi', label: '10. KPI' },
+                { id: 'training', label: '11. Training' },
+                { id: 'welfare', label: '12. Welfare' },
+                { id: 'history', label: '13. Status History' }
+              ]}
+            />
+
+            {detailTab === 'overview' && (
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div><span className="text-slate-500">Employee Code:</span> <strong className="font-mono-tabular">{detailEmp.employeeCode}</strong></div>
+                <div><span className="text-slate-500">Status:</span> <StatusBadge status={detailEmp.employmentStatus} /></div>
+                <div><span className="text-slate-500">Name (Lao):</span> <strong>{detailEmp.fullNameLo}</strong></div>
+                <div><span className="text-slate-500">Name (English):</span> {detailEmp.fullNameEn || '—'}</div>
+                <div><span className="text-slate-500">{lang === 'lo' ? 'ເພດ (Gender):' : 'Gender:'}</span> <strong>{formatGenderLabel(detailEmp.gender, lang)}</strong></div>
+                <div>
+                  <span className="text-slate-500">{lang === 'lo' ? 'ອາຍຸ (Age):' : 'Age:'}</span>{' '}
+                  <strong className="font-mono-tabular">
+                    {(() => {
+                      const a = computeAgeYears(detailEmp.birthDate, detailEmp.ageYears);
+                      if (a === null) return '—';
+                      const unit = lang === 'lo' ? 'ປີ' : 'yrs';
+                      return `${a} ${unit}${detailEmp.birthDate ? ` (${formatVientianeDate(detailEmp.birthDate)})` : ''}`;
+                    })()}
+                  </strong>
+                </div>
+                <div><span className="text-slate-500">{lang === 'lo' ? 'ການສຶກສາ / ວິຊາສະເພາະ:' : 'Education / Degree:'}</span> <strong>{detailEmp.educationLevel || '—'}</strong></div>
+                <div><span className="text-slate-500">{lang === 'lo' ? 'ສາຍສາມັນ:' : 'General Education:'}</span> {detailEmp.generalEducation || '—'}</div>
+                <div><span className="text-slate-500">Email:</span> {detailEmp.email || '—'}</div>
+                <div><span className="text-slate-500">Account Status:</span> <StatusBadge status={detailEmp.accountStatus} /></div>
+              </div>
+            )}
+
+            {detailTab === 'org' && (
+              <div className="text-xs space-y-2">
+                <div>Department ID: <strong className="font-mono-tabular">{detailEmp.departmentId}</strong></div>
+                <div>Unit Type: <strong>{detailEmp.unitType}</strong></div>
+                <div>Position Title: <strong>{detailEmp.jobPositionTitle || '—'}</strong></div>
+              </div>
+            )}
+
+            {detailTab === 'contract' && (
+              <div className="text-xs space-y-2">
+                {contracts.filter((c) => c.employeeId === detailEmp.id).length === 0 ? (
+                  <p className="text-slate-500">No employment contracts recorded.</p>
+                ) : (
+                  contracts
+                    .filter((c) => c.employeeId === detailEmp.id)
+                    .map((c) => (
+                      <div key={c.id} className="p-3 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                        <span>{c.contractNumber} ({c.contractType})</span>
+                        <span className="font-mono-tabular">
+                          {profile.canViewSensitive || detailEmp.linkedUserId === profile.uid
+                            ? formatLak(c.baseSalaryLak)
+                            : t('common.unauthorizedField')}
+                        </span>
+                      </div>
+                    ))
+                )}
+              </div>
+            )}
+
+            {detailTab === 'transfers' && (
+              <div className="text-xs space-y-2">
+                {transfers.filter((tr) => tr.employeeId === detailEmp.id).map((tr) => (
+                  <div key={tr.id} className="p-2.5 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                    <span>{tr.fromDepartmentId} → {tr.toDepartmentId} ({formatVientianeDate(tr.effectiveDate)})</span>
+                    <StatusBadge status={tr.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {detailTab === 'appointments' && (
+              <div className="text-xs space-y-2">
+                {appointments.filter((ap) => ap.employeeId === detailEmp.id).map((ap) => (
+                  <div key={ap.id} className="p-2.5 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                    <span>{ap.targetPositionTitle} ({formatVientianeDate(ap.effectiveDate)})</span>
+                    <StatusBadge status={ap.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {detailTab === 'attendance' && (
+              <div className="text-xs space-y-1.5">
+                {attendanceEvents.filter((a) => a.employeeId === detailEmp.id).slice(0, 10).map((a) => (
+                  <div key={a.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                    <span>{a.workDate} · {a.eventType} ({a.sourceMethod})</span>
+                    <StatusBadge status={a.attendanceStatus} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {detailTab === 'leave' && (
+              <div className="text-xs space-y-1.5">
+                {leaveRequests.filter((l) => l.employeeId === detailEmp.id).map((l) => (
+                  <div key={l.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                    <span>{formatVientianeDate(l.startDate)} → {formatVientianeDate(l.endDate)} ({l.daysRequested}d)</span>
+                    <StatusBadge status={l.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {detailTab === 'overtime' && (
+              <div className="text-xs space-y-1.5">
+                {overtimeRequests.filter((o) => o.employeeId === detailEmp.id).map((o) => (
+                  <div key={o.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                    <span>{formatVientianeDate(o.otDate)} · Req {o.requestedHours}h / Paid {o.approvedPayableHours ?? 0}h</span>
+                    <StatusBadge status={o.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {detailTab === 'payroll' && (
+              <div className="text-xs space-y-2">
+                {!(profile.canViewSensitive || detailEmp.linkedUserId === profile.uid) ? (
+                  <div className="flex items-center gap-2 text-[#D64545] p-3 border border-red-200 rounded">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{t('common.unauthorizedField')}</span>
+                  </div>
+                ) : (
+                  payrollRecords.filter((p) => p.employeeId === detailEmp.id).map((p) => (
+                    <div key={p.id} className="p-2.5 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span>{p.periodCode}</span>
+                      <span className="font-mono-tabular font-semibold">{formatLak(p.netSalaryLak)}</span>
+                      <StatusBadge status={p.status} />
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {detailTab === 'kpi' && (
+              <div className="text-xs space-y-1.5">
+                {kpiEvaluations.filter((k) => k.employeeId === detailEmp.id).map((k) => (
+                  <div key={k.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                    <span>{k.cycleLabel} · Score: {k.weightedScore}</span>
+                    <StatusBadge status={k.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {detailTab === 'training' && (
+              <div className="text-xs space-y-3">
+                {employeeSkills.filter((sk) => sk.employeeId === detailEmp.id && sk.status !== 'ARCHIVED').length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="font-semibold text-[#0B2447] dark:text-slate-200">
+                      {lang === 'lo' ? 'ທັກສະ & ໃບຢັ້ງຢືນ' : 'Skills & Certifications'}
+                    </div>
+                    {employeeSkills
+                      .filter((sk) => sk.employeeId === detailEmp.id && sk.status !== 'ARCHIVED')
+                      .map((sk) => (
+                        <div key={sk.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between items-center">
+                          <span>
+                            <strong>{sk.skillName}</strong> · <span className="font-mono-tabular">L{sk.proficiencyLevel}</span>
+                            {sk.certificateNumber ? ` · ${sk.certificateNumber}` : ''}
+                          </span>
+                          <StatusBadge
+                            status={sk.certified ? 'ACTIVE' : 'REGISTERED'}
+                            label={sk.certified ? (sk.expiryDate ? `Cert · ${formatVientianeDate(sk.expiryDate)}` : 'Certified') : `Level ${sk.proficiencyLevel}`}
+                          />
+                        </div>
+                      ))}
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-[#0B2447] dark:text-slate-200">
+                    {lang === 'lo' ? 'ປະຫວັດການຝຶກອົບຮົມ' : 'Training Enrollments'}
+                  </div>
+                  {trainingEnrollments.filter((tr) => tr.employeeId === detailEmp.id).length === 0 ? (
+                    <p className="text-slate-500">No training enrollments recorded.</p>
+                  ) : (
+                    trainingEnrollments.filter((tr) => tr.employeeId === detailEmp.id).map((tr) => (
+                      <div key={tr.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                        <span>{tr.courseTitleLo}</span>
+                        <StatusBadge status={tr.status} />
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            {detailTab === 'welfare' && (
+              <div className="text-xs space-y-1.5">
+                {benefitRequests.filter((b) => b.employeeId === detailEmp.id).map((b) => (
+                  <div key={b.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                    <span>{b.titleLo} · {formatLak(b.amountLak)}</span>
+                    <StatusBadge status={b.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {detailTab === 'history' && (
+              <div className="text-xs space-y-1.5">
+                {statusHistory.filter((h) => h.employeeId === detailEmp.id).map((h) => (
+                  <div key={h.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                    <span>{h.eventType}: {h.previousValue || '—'} → {h.newValue}</span>
+                    <span className="font-mono-tabular text-slate-500">{formatVientianeDate(h.effectiveDate)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Contract Modal */}
+      <Modal open={contractModalOpen} onClose={() => setContractModalOpen(false)} title="Create Employment Contract">
+        <form onSubmit={handleSaveContract} className="space-y-4">
+          <Select
+            label="Employee"
+            value={cEmployeeId}
+            onChange={(e) => setCEmployeeId(e.target.value)}
+            options={employees.map((e) => ({ value: e.id, label: `${e.employeeCode} · ${e.fullNameLo}` }))}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Contract Number" value={cNumber} onChange={(e) => setCNumber(e.target.value)} required />
+            <Select
+              label="Contract Type"
+              value={cType}
+              onChange={(e) => setCType(e.target.value as EmploymentContract['contractType'])}
+              options={[
+                { value: 'PERMANENT', label: 'PERMANENT' },
+                { value: 'FIXED_TERM', label: 'FIXED_TERM' },
+                { value: 'PROBATION', label: 'PROBATION' },
+                { value: 'CONSULTANT', label: 'CONSULTANT' }
+              ]}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <DatePicker label="Start Date" value={cStartDate} onChange={(e) => setCStartDate(e.target.value)} required />
+            <DatePicker label="End Date" value={cEndDate} onChange={(e) => setCEndDate(e.target.value)} />
+          </div>
+          <Input label="Position Title" value={cPositionTitle} onChange={(e) => setCPositionTitle(e.target.value)} />
+          <Input label="Base Salary (LAK)" type="number" min="0" value={cSalaryLak} onChange={(e) => setCSalaryLak(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setContractModalOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Transfer Modal */}
+      <Modal open={transferModalOpen} onClose={() => setTransferModalOpen(false)} title="Submit Inter-Department Transfer">
+        <form onSubmit={handleCreateTransfer} className="space-y-4">
+          <Select
+            label="Employee"
+            value={tEmpId}
+            onChange={(e) => setTEmpId(e.target.value)}
+            options={employees.map((e) => ({ value: e.id, label: `${e.employeeCode} · ${e.fullNameLo} (${e.departmentId})` }))}
+          />
+          <Select
+            label="Target Department"
+            value={tToDept}
+            onChange={(e) => setTToDept(e.target.value)}
+            options={units.map((u) => ({ value: u.departmentId, label: `${u.code} · ${u.nameLo}` }))}
+          />
+          <DatePicker label="Effective Date" value={tEffectiveDate} onChange={(e) => setTEffectiveDate(e.target.value)} required />
+          <Input label="Reason" value={tReason} onChange={(e) => setTReason(e.target.value)} required />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setTransferModalOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.submit')}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Appointment Modal */}
+      <Modal open={apptModalOpen} onClose={() => setApptModalOpen(false)} title="Submit Position Appointment">
+        <form onSubmit={handleCreateAppointment} className="space-y-4">
+          <Select
+            label="Employee"
+            value={aEmpId}
+            onChange={(e) => setAEmpId(e.target.value)}
+            options={employees.map((e) => ({ value: e.id, label: `${e.employeeCode} · ${e.fullNameLo}` }))}
+          />
+          <Select
+            label="Position Catalog (Optional)"
+            value={aPositionId}
+            onChange={(e) => {
+              setAPositionId(e.target.value);
+              const pos = positions.find((p) => p.id === e.target.value);
+              if (pos) setAPositionTitle(pos.titleLo);
+            }}
+            options={[{ value: '', label: 'Custom Title' }, ...positions.map((p) => ({ value: p.id, label: `${p.code} · ${p.titleLo}` }))]}
+          />
+          <Input label="Target Position Title" value={aPositionTitle} onChange={(e) => setAPositionTitle(e.target.value)} required />
+          <DatePicker label="Effective Date" value={aEffectiveDate} onChange={(e) => setAEffectiveDate(e.target.value)} required />
+          <Input label="Decision Document Reference" value={aDocRef} onChange={(e) => setADocRef(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setApptModalOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.submit')}</Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

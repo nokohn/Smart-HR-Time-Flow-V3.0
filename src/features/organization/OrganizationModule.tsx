@@ -1,0 +1,496 @@
+import React from 'react';
+import { useTranslation } from 'react-i18next';
+import { Building2, GitBranch, MapPin, Briefcase, Plus, CheckCircle2, Users } from 'lucide-react';
+import {
+  Button,
+  DataTable,
+  Input,
+  KpiCard,
+  Modal,
+  ModuleBanner,
+  Select,
+  StatusBadge,
+  Tabs
+} from '../../components/ui';
+import {
+  ModuleBarChartCard,
+  ModulePieChartCard,
+  aggregateCounts
+} from '../../components/charts/ModuleAnalyticsSection';
+import { OrgHierarchyTree } from '../../components/charts/OrgHierarchyTree';
+import {
+  apiFetch,
+  saveScopedDoc,
+  updateScopedDoc,
+  writeAuditLog
+} from '../../services/firestoreService';
+import { useToast } from '../../hooks/useToast';
+import type {
+  EmployeeRecord,
+  JobPosition,
+  LanguageCode,
+  OfficeRecord,
+  OrganizationalUnit,
+  ReportingRelationship,
+  UserProfile
+} from '../../types/enterprise';
+
+export const OrganizationModule: React.FC<{
+  profile: UserProfile;
+  lang: LanguageCode;
+  units: OrganizationalUnit[];
+  offices: OfficeRecord[];
+  positions: JobPosition[];
+  relationships: ReportingRelationship[];
+  employees: EmployeeRecord[];
+  initialTab?: 'departments' | 'org-chart' | 'positions';
+}> = ({
+  profile,
+  lang,
+  units,
+  offices,
+  positions,
+  relationships,
+  employees,
+  initialTab = 'departments'
+}) => {
+  const { t } = useTranslation();
+  const { pushToast } = useToast();
+  const [activeTab, setActiveTab] = React.useState<string>(initialTab);
+  const [posModalOpen, setPosModalOpen] = React.useState(false);
+  const [officeModalOpen, setOfficeModalOpen] = React.useState(false);
+  const [relModalOpen, setRelModalOpen] = React.useState(false);
+
+  const [posForm, setPosForm] = React.useState({
+    departmentId: 'ADM-FIN',
+    code: '',
+    titleLo: '',
+    titleEn: '',
+    levelCode: 'L3',
+    headcountCap: '5'
+  });
+
+  const [officeForm, setOfficeForm] = React.useState({
+    departmentId: 'ADM-FIN',
+    code: '',
+    nameLo: '',
+    nameEn: '',
+    address: 'Vientiane Capital'
+  });
+
+  const [relForm, setRelForm] = React.useState({
+    unitId: 'ADM-FIN',
+    reportsToUnitId: 'BOD',
+    effectiveDate: new Date().toISOString().slice(0, 10)
+  });
+
+  React.useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  const canManageOrg = ['SUPER_ADMIN', 'HR_ADMIN'].includes(profile.roleTemplate);
+
+  const handleApproveProvisionalBod = async (unit: OrganizationalUnit) => {
+    if (!canManageOrg) return;
+    await updateScopedDoc('organizational_units', unit.id, {
+      approvalStatus: 'APPROVED',
+      isProvisionalCode: false,
+      updatedAt: new Date().toISOString(),
+      updatedBy: profile.uid,
+      version: (unit.version || 1) + 1
+    });
+    await writeAuditLog(
+      profile,
+      'APPROVE_PROVISIONAL_UNIT',
+      'organizational_units',
+      unit.id,
+      'SUCCESS',
+      `Approved production status for unit ${unit.code}`,
+      unit.departmentId
+    );
+    pushToast('success', `${unit.code} approved`);
+  };
+
+  const handleCreatePosition = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!posForm.code.trim() || !posForm.titleLo.trim()) return;
+    const id = `pos-${posForm.code.trim().toLowerCase().replace(/[^a-z0-9\-]/g, '-')}`;
+    const record: JobPosition = {
+      id,
+      organizationId: 'LHSE',
+      departmentId: posForm.departmentId,
+      code: posForm.code.trim().toUpperCase(),
+      titleLo: posForm.titleLo.trim(),
+      titleEn: posForm.titleEn.trim() || posForm.titleLo.trim(),
+      levelCode: posForm.levelCode,
+      headcountCap: Number(posForm.headcountCap) || 1,
+      status: 'ACTIVE',
+      createdAt: new Date().toISOString(),
+      createdBy: profile.uid,
+      version: 1
+    };
+    await saveScopedDoc('job_positions', id, record as unknown as Record<string, unknown>);
+    await writeAuditLog(profile, 'CREATE_JOB_POSITION', 'job_positions', id, 'SUCCESS', `Created position ${record.code}`, record.departmentId);
+    setPosModalOpen(false);
+    setPosForm({ departmentId: 'ADM-FIN', code: '', titleLo: '', titleEn: '', levelCode: 'L3', headcountCap: '5' });
+    pushToast('success', 'Job position saved');
+  };
+
+  const handleCreateOffice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!officeForm.code.trim() || !officeForm.nameLo.trim()) return;
+    const id = `off-${officeForm.code.trim().toLowerCase().replace(/[^a-z0-9\-]/g, '-')}`;
+    const record: OfficeRecord = {
+      id,
+      organizationId: 'LHSE',
+      departmentId: officeForm.departmentId,
+      code: officeForm.code.trim().toUpperCase(),
+      nameLo: officeForm.nameLo.trim(),
+      nameEn: officeForm.nameEn.trim() || officeForm.nameLo.trim(),
+      address: officeForm.address.trim(),
+      status: 'ACTIVE',
+      createdAt: new Date().toISOString(),
+      createdBy: profile.uid,
+      version: 1
+    };
+    await saveScopedDoc('offices', id, record as unknown as Record<string, unknown>);
+    await writeAuditLog(profile, 'CREATE_OFFICE', 'offices', id, 'SUCCESS', `Created office ${record.code}`, record.departmentId);
+    setOfficeModalOpen(false);
+    setOfficeForm({ departmentId: 'ADM-FIN', code: '', nameLo: '', nameEn: '', address: 'Vientiane Capital' });
+    pushToast('success', 'Office saved');
+  };
+
+  const handleCreateRelationship = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const check = await apiFetch<{ valid: boolean; hasCycle: boolean }>(
+        '/api/v1/organization/validate-reporting',
+        profile,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            existingEdges: relationships,
+            unitId: relForm.unitId,
+            reportsToUnitId: relForm.reportsToUnitId
+          })
+        }
+      );
+      if (!check.valid || check.hasCycle) {
+        pushToast('error', 'Circular reporting relationship rejected!');
+        return;
+      }
+      const id = `rel-${relForm.unitId}-${Date.now()}`;
+      const record: ReportingRelationship = {
+        id,
+        organizationId: 'LHSE',
+        departmentId: relForm.unitId,
+        unitId: relForm.unitId,
+        reportsToUnitId: relForm.reportsToUnitId,
+        effectiveDate: relForm.effectiveDate,
+        approvalStatus: 'APPROVED',
+        status: 'ACTIVE',
+        createdAt: new Date().toISOString(),
+        createdBy: profile.uid,
+        version: 1
+      };
+      await saveScopedDoc('reporting_relationships', id, record as unknown as Record<string, unknown>);
+      await writeAuditLog(profile, 'CONFIGURE_REPORTING_LINE', 'reporting_relationships', id, 'SUCCESS', `${relForm.unitId} -> ${relForm.reportsToUnitId}`, relForm.unitId);
+      setRelModalOpen(false);
+      pushToast('success', 'Reporting line configured');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Failed to validate reporting line');
+    }
+  };
+
+  const executiveUnit = units.find((u) => u.unitType === 'EXECUTIVE_MANAGEMENT');
+  const departments = units.filter((u) => u.unitType === 'DEPARTMENT');
+
+  const unitHeadcountData = units
+    .map((u) => ({
+      name: u.code,
+      value: employees.filter((e) => e.departmentId === u.departmentId).length
+    }))
+    .filter((d) => d.value > 0);
+  const positionsByDeptData = aggregateCounts(positions, (p) => p.departmentId);
+
+  return (
+    <div className="space-y-6">
+      <ModuleBanner
+        tone="teal"
+        icon={<Building2 className="w-5 h-5" />}
+        title={lang === 'lo' ? 'ໂຄງສ້າງອົງກອນ LHSE (Phase 03)' : 'LHSE Organization Master Data (Phase 03)'}
+        subtitle={
+          lang === 'lo'
+            ? '5 ພະແນກທາງການ ແລະ ຄະນະອຳນວຍການ (BOD ລະຫັດຊົ່ວຄາວ) · ນັບພະນັກງານແບບ Real-time ຈາກຖານຂໍ້ມູນ'
+            : '5 Official Departments + Separate Executive Management Unit (Provisional BOD) · Live DB Employee Counts'
+        }
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard title={lang === 'lo' ? 'ໜ່ວຍງານທັງໝົດ' : 'Organizational Units'} value={units.length} subtitle={`${departments.length} Depts · ${executiveUnit ? 1 : 0} Exec`} tone="teal" icon={<Building2 className="w-4 h-4" />} />
+        <KpiCard title={lang === 'lo' ? 'ພະນັກງານໃນໂຄງສ້າງ' : 'Mapped Employees'} value={employees.length} tone="success" icon={<Users className="w-4 h-4" />} />
+        <KpiCard title={lang === 'lo' ? 'ຫ້ອງການ' : 'Registered Offices'} value={offices.length} tone="primary" icon={<MapPin className="w-4 h-4" />} />
+        <KpiCard title={lang === 'lo' ? 'ຕຳແໜ່ງງານ' : 'Job Positions'} value={positions.length} subtitle={`${relationships.length} reporting lines`} tone="indigo" icon={<Briefcase className="w-4 h-4" />} />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <ModuleBarChartCard
+          title={lang === 'lo' ? 'ຈຳນວນພະນັກງານຕາມໜ່ວຍງານ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Employees by Organizational Unit'}
+          subtitle={lang === 'lo' ? 'ຄຳນວນແບບ Real-time ຈາກ Firestore' : 'Live DB headcount per unit'}
+          data={unitHeadcountData}
+          color="#0755AD"
+          accent="teal"
+        />
+        <ModulePieChartCard
+          title={lang === 'lo' ? 'ຕຳແໜ່ງງານຕາມພະແນກ' : 'Job Positions by Department'}
+          subtitle={lang === 'lo' ? 'ທະບຽນຕຳແໜ່ງງານ LHSE' : 'Position distribution'}
+          data={positionsByDeptData}
+          accent="indigo"
+        />
+      </div>
+
+      <Tabs
+        activeId={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { id: 'departments', label: lang === 'lo' ? 'ພະແນກ & ຫ້ອງການ' : 'Departments & Offices' },
+          { id: 'org-chart', label: lang === 'lo' ? 'ຜັງອົງກອນ & ສາຍລາຍງານ' : 'Organization Chart & Hierarchy' },
+          { id: 'positions', label: lang === 'lo' ? 'ທະບຽນຕຳແໜ່ງງານ' : 'Job Position Registry' }
+        ]}
+      />
+
+      {activeTab === 'departments' && (
+        <div className="space-y-6">
+          {/* Executive Management separate classification card */}
+          {executiveUnit && (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <Building2 className="w-4 h-4 text-[#0755AD]" />
+                  <span>{lang === 'lo' ? 'ໜ່ວຍງານບໍລິຫານລະດັບສູງ (ແຍກອອກຈາກ 5 ພະແນກ)' : 'Executive Management Unit (Separate Classification)'}</span>
+                </div>
+                <div className="text-lg font-bold text-[#0B2447] dark:text-slate-100">
+                  {executiveUnit.nameLo} <span className="font-mono-tabular text-sm text-[#0755AD]">({executiveUnit.code})</span>
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-400">
+                  {executiveUnit.nameEn} · {employees.filter((e) => e.departmentId === executiveUnit.departmentId).length} active DB records
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <StatusBadge status={executiveUnit.approvalStatus} />
+                {canManageOrg && executiveUnit.approvalStatus === 'NEEDS_APPROVAL' && (
+                  <Button size="sm" onClick={() => handleApproveProvisionalBod(executiveUnit)}>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{lang === 'lo' ? 'ອະນຸມັດລະຫັດ BOD' : 'Approve BOD Code'}</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <DataTable
+            data={departments}
+            keyExtractor={(u) => u.id}
+            columns={[
+              {
+                key: 'code',
+                header: 'Code',
+                sortValue: (u) => u.code,
+                render: (u) => <span className="font-mono-tabular font-semibold text-[#0755AD]">{u.code}</span>
+              },
+              {
+                key: 'nameLo',
+                header: lang === 'lo' ? 'ຊື່ພະແນກ (ລາວ)' : 'Department (Lao)',
+                render: (u) => <span className="font-lao font-medium">{u.nameLo}</span>
+              },
+              {
+                key: 'nameEn',
+                header: 'Department (English)',
+                render: (u) => u.nameEn
+              },
+              {
+                key: 'count',
+                header: lang === 'lo' ? 'ຈຳນວນພະນັກງານ (DB)' : 'Employees (DB)',
+                align: 'right',
+                sortValue: (u) => employees.filter((e) => e.departmentId === u.departmentId).length,
+                render: (u) => employees.filter((e) => e.departmentId === u.departmentId).length
+              },
+              {
+                key: 'status',
+                header: t('common.status'),
+                render: (u) => <StatusBadge status={u.approvalStatus} />
+              }
+            ]}
+          />
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-[#0755AD]" />
+                <span>{lang === 'lo' ? 'ທະບຽນຫ້ອງການ' : 'Offices Registry'}</span>
+              </h2>
+              {canManageOrg && (
+                <Button size="sm" variant="outline" onClick={() => setOfficeModalOpen(true)}>
+                  <Plus className="w-4 h-4" />
+                  <span>{t('common.create')}</span>
+                </Button>
+              )}
+            </div>
+            <DataTable
+              data={offices}
+              keyExtractor={(o) => o.id}
+              emptyTitle={t('common.noData')}
+              columns={[
+                { key: 'code', header: 'Code', render: (o) => <span className="font-mono-tabular font-semibold">{o.code}</span> },
+                { key: 'name', header: 'Office', render: (o) => (lang === 'lo' ? o.nameLo : o.nameEn) },
+                { key: 'dept', header: t('common.department'), render: (o) => o.departmentId },
+                { key: 'addr', header: 'Address', render: (o) => o.address },
+                { key: 'status', header: t('common.status'), render: (o) => <StatusBadge status={o.status} /> }
+              ]}
+            />
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'org-chart' && (
+        <div className="space-y-6">
+          <div className="flex items-center justify-between">
+            <div className="text-xs text-slate-600 dark:text-slate-400">
+              {lang === 'lo'
+                ? 'ຜັງອົງກອນແບບ Dynamic — ປ້ອງກັນການລາຍງານວົນກັບ (Circular Reporting Guard)'
+                : 'Interactive Organization Chart — Circular reporting relationships are blocked automatically'}
+            </div>
+            {canManageOrg && (
+              <Button size="sm" onClick={() => setRelModalOpen(true)}>
+                <GitBranch className="w-4 h-4" />
+                <span>{lang === 'lo' ? 'ກຳນົດສາຍລາຍງານ' : 'Configure Reporting Line'}</span>
+              </Button>
+            )}
+          </div>
+
+          {/* Interactive Visual Organizational Hierarchy Tree Diagram */}
+          <OrgHierarchyTree
+            lang={lang}
+            units={units}
+            relationships={relationships}
+            employees={employees}
+            positions={positions}
+            offices={offices}
+            canManageOrg={canManageOrg}
+            onConfigureReporting={(unitId) => {
+              setRelForm((prev) => ({ ...prev, unitId }));
+              setRelModalOpen(true);
+            }}
+            onApproveUnit={handleApproveProvisionalBod}
+          />
+
+          <DataTable
+            data={relationships}
+            keyExtractor={(r) => r.id}
+            emptyTitle={t('common.noData')}
+            columns={[
+              { key: 'unit', header: 'Unit', render: (r) => <span className="font-mono-tabular font-semibold">{r.unitId}</span> },
+              { key: 'parent', header: 'Reports To', render: (r) => <span className="font-mono-tabular">{r.reportsToUnitId}</span> },
+              { key: 'date', header: t('common.effectiveDate'), render: (r) => <span className="font-mono-tabular">{r.effectiveDate}</span> },
+              { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.approvalStatus} /> }
+            ]}
+          />
+        </div>
+      )}
+
+      {activeTab === 'positions' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-[#0755AD]" />
+              <span>{t('hrmSub.positions')}</span>
+            </h2>
+            {canManageOrg && (
+              <Button size="sm" onClick={() => setPosModalOpen(true)}>
+                <Plus className="w-4 h-4" />
+                <span>{t('common.create')}</span>
+              </Button>
+            )}
+          </div>
+          <DataTable
+            data={positions}
+            keyExtractor={(p) => p.id}
+            emptyTitle={t('common.noData')}
+            columns={[
+              { key: 'code', header: 'Code', sortValue: (p) => p.code, render: (p) => <span className="font-mono-tabular font-semibold">{p.code}</span> },
+              { key: 'dept', header: t('common.department'), render: (p) => p.departmentId },
+              { key: 'title', header: lang === 'lo' ? 'ຊື່ຕຳແໜ່ງ' : 'Title', render: (p) => (lang === 'lo' ? p.titleLo : p.titleEn) },
+              { key: 'level', header: 'Level', render: (p) => <span className="font-mono-tabular">{p.levelCode}</span> },
+              { key: 'cap', header: 'Cap', align: 'right', render: (p) => p.headcountCap ?? '—' },
+              { key: 'status', header: t('common.status'), render: (p) => <StatusBadge status={p.status} /> }
+            ]}
+          />
+        </div>
+      )}
+
+      {/* Modals */}
+      <Modal open={posModalOpen} onClose={() => setPosModalOpen(false)} title="Create Job Position">
+        <form onSubmit={handleCreatePosition} className="space-y-4">
+          <Select
+            label={t('common.department')}
+            value={posForm.departmentId}
+            onChange={(e) => setPosForm({ ...posForm, departmentId: e.target.value })}
+            options={units.map((u) => ({ value: u.departmentId, label: `${u.code} · ${u.nameLo}` }))}
+          />
+          <Input label="Position Code" required value={posForm.code} onChange={(e) => setPosForm({ ...posForm, code: e.target.value })} placeholder="FIN-MGR" />
+          <Input label="Title (Lao)" required value={posForm.titleLo} onChange={(e) => setPosForm({ ...posForm, titleLo: e.target.value })} />
+          <Input label="Title (English)" value={posForm.titleEn} onChange={(e) => setPosForm({ ...posForm, titleEn: e.target.value })} />
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Level" value={posForm.levelCode} onChange={(e) => setPosForm({ ...posForm, levelCode: e.target.value })} />
+            <Input label="Headcount Cap" type="number" value={posForm.headcountCap} onChange={(e) => setPosForm({ ...posForm, headcountCap: e.target.value })} />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setPosModalOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={officeModalOpen} onClose={() => setOfficeModalOpen(false)} title="Create Office">
+        <form onSubmit={handleCreateOffice} className="space-y-4">
+          <Select
+            label={t('common.department')}
+            value={officeForm.departmentId}
+            onChange={(e) => setOfficeForm({ ...officeForm, departmentId: e.target.value })}
+            options={units.map((u) => ({ value: u.departmentId, label: `${u.code} · ${u.nameLo}` }))}
+          />
+          <Input label="Office Code" required value={officeForm.code} onChange={(e) => setOfficeForm({ ...officeForm, code: e.target.value })} placeholder="VTE-HQ-01" />
+          <Input label="Name (Lao)" required value={officeForm.nameLo} onChange={(e) => setOfficeForm({ ...officeForm, nameLo: e.target.value })} />
+          <Input label="Name (English)" value={officeForm.nameEn} onChange={(e) => setOfficeForm({ ...officeForm, nameEn: e.target.value })} />
+          <Input label="Address" value={officeForm.address} onChange={(e) => setOfficeForm({ ...officeForm, address: e.target.value })} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setOfficeModalOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={relModalOpen} onClose={() => setRelModalOpen(false)} title="Configure Reporting Line">
+        <form onSubmit={handleCreateRelationship} className="space-y-4">
+          <Select
+            label="Subordinate Unit"
+            value={relForm.unitId}
+            onChange={(e) => setRelForm({ ...relForm, unitId: e.target.value })}
+            options={units.map((u) => ({ value: u.id, label: `${u.code} · ${u.nameLo}` }))}
+          />
+          <Select
+            label="Reports To Unit"
+            value={relForm.reportsToUnitId}
+            onChange={(e) => setRelForm({ ...relForm, reportsToUnitId: e.target.value })}
+            options={units.map((u) => ({ value: u.id, label: `${u.code} · ${u.nameLo}` }))}
+          />
+          <Input label={t('common.effectiveDate')} type="date" value={relForm.effectiveDate} onChange={(e) => setRelForm({ ...relForm, effectiveDate: e.target.value })} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setRelModalOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

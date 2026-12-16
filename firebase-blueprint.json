@@ -1,0 +1,1279 @@
+{
+  "entities": {
+    "Organization": {
+      "title": "Organization",
+      "description": "Top-level enterprise entity (LHSE)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "nameLo": { "type": "string", "maxLength": 200 },
+        "nameEn": { "type": "string", "maxLength": 200 },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "currency": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "code", "nameLo", "nameEn", "status", "createdAt", "createdBy", "version"]
+    },
+    "OrganizationalUnit": {
+      "title": "OrganizationalUnit",
+      "description": "Official department or provisional executive management unit in LHSE",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "unitType": { "type": "string", "enum": ["DEPARTMENT", "EXECUTIVE_MANAGEMENT"] },
+        "isProvisionalCode": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["APPROVED", "NEEDS_APPROVAL", "ARCHIVED"] },
+        "nameLo": { "type": "string", "maxLength": 200 },
+        "nameEn": { "type": "string", "maxLength": 200 },
+        "parentUnitId": { "type": "string", "maxLength": 64 },
+        "managerEmployeeId": { "type": "string", "maxLength": 64 },
+        "officeLocation": { "type": "string", "maxLength": 200 },
+        "effectiveDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "code", "unitType", "nameLo", "nameEn", "status", "createdAt", "createdBy", "version"]
+    },
+    "Office": {
+      "title": "Office",
+      "description": "Physical office or operational site linked to an organizational unit",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 32 },
+        "nameLo": { "type": "string", "maxLength": 200 },
+        "nameEn": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "code", "nameLo", "nameEn", "status", "createdAt", "createdBy", "version"]
+    },
+    "JobPosition": {
+      "title": "JobPosition",
+      "description": "Approved job position and level within a department",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 32 },
+        "titleLo": { "type": "string", "maxLength": 200 },
+        "titleEn": { "type": "string", "maxLength": 200 },
+        "levelCode": { "type": "string", "maxLength": 32 },
+        "descriptionLo": { "type": "string", "maxLength": 1000 },
+        "descriptionEn": { "type": "string", "maxLength": 1000 },
+        "headcountCap": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "code", "titleLo", "titleEn", "levelCode", "status", "createdAt", "createdBy", "version"]
+    },
+    "ReportingRelationship": {
+      "title": "ReportingRelationship",
+      "description": "Explicit HR-configured hierarchical reporting line (acyclic)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "unitId": { "type": "string", "maxLength": 64 },
+        "reportsToUnitId": { "type": "string", "maxLength": 64 },
+        "effectiveDate": { "type": "string", "maxLength": 32 },
+        "approvalStatus": { "type": "string", "enum": ["DRAFT", "APPROVED", "ARCHIVED"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "unitId", "reportsToUnitId", "effectiveDate", "approvalStatus", "status", "createdAt", "createdBy", "version"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Sanitized employee master record (strictly excludes all restricted fields)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "unitType": { "type": "string", "enum": ["DEPARTMENT", "EXECUTIVE_MANAGEMENT"] },
+        "fullNameLo": { "type": "string", "maxLength": 200 },
+        "fullNameEn": { "type": "string", "maxLength": 200 },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE", "OTHER", ""] },
+        "birthDate": { "type": "string", "maxLength": 32 },
+        "ageYears": { "type": "number" },
+        "educationLevel": { "type": "string", "maxLength": 200 },
+        "generalEducation": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "jobPositionTitle": { "type": "string", "maxLength": 200 },
+        "positionId": { "type": "string", "maxLength": 64 },
+        "hireDate": { "type": "string", "maxLength": 32 },
+        "employmentStatus": { "type": "string", "enum": ["ACTIVE", "ON_LEAVE", "SUSPENDED", "RESIGNED", "RETIRED", "TERMINATED"] },
+        "accountStatus": { "type": "string", "enum": ["ACCOUNT_PENDING", "INVITED", "ACTIVE", "DISABLED"] },
+        "linkedUserId": { "type": "string", "maxLength": 128 },
+        "sourceRefNo": { "type": "string", "maxLength": 32 },
+        "sourceImportJobId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "employeeCode", "organizationId", "departmentId", "fullNameLo", "employmentStatus", "accountStatus", "status", "createdAt", "createdBy", "version"]
+    },
+    "EmploymentContract": {
+      "title": "EmploymentContract",
+      "description": "Employee contract record with sensitive salary reference separated",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "contractNumber": { "type": "string", "maxLength": 64 },
+        "contractType": { "type": "string", "enum": ["PERMANENT", "FIXED_TERM", "PROBATION", "CONSULTANT"] },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "positionId": { "type": "string", "maxLength": 64 },
+        "positionTitle": { "type": "string", "maxLength": 200 },
+        "salaryGradeRef": { "type": "string", "maxLength": 64 },
+        "baseSalaryLak": { "type": "number" },
+        "status": { "type": "string", "enum": ["DRAFT", "ACTIVE", "EXPIRING_SOON", "EXPIRED", "TERMINATED", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "contractNumber", "contractType", "startDate", "status", "createdAt", "createdBy", "version"]
+    },
+    "EmployeeTransfer": {
+      "title": "EmployeeTransfer",
+      "description": "Department transfer workflow request and approvals",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "fromDepartmentId": { "type": "string", "maxLength": 64 },
+        "toDepartmentId": { "type": "string", "maxLength": 64 },
+        "effectiveDate": { "type": "string", "maxLength": 32 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "FROM_DEPT_REVIEW", "TO_DEPT_REVIEW", "HR_REVIEW", "APPROVED", "REJECTED", "COMPLETED", "CANCELLED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "fromDepartmentId", "toDepartmentId", "effectiveDate", "status", "createdAt", "createdBy", "version"]
+    },
+    "EmployeeAppointment": {
+      "title": "EmployeeAppointment",
+      "description": "Official job position appointment workflow",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "targetPositionId": { "type": "string", "maxLength": 64 },
+        "targetPositionTitle": { "type": "string", "maxLength": 200 },
+        "effectiveDate": { "type": "string", "maxLength": 32 },
+        "documentRef": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "HR_REVIEW", "APPROVED", "REJECTED", "COMPLETED", "CANCELLED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "targetPositionTitle", "effectiveDate", "status", "createdAt", "createdBy", "version"]
+    },
+    "EmployeeStatusHistory": {
+      "title": "EmployeeStatusHistory",
+      "description": "Immutable append-only employee employment status & position history",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "eventType": { "type": "string", "enum": ["STATUS_CHANGE", "TRANSFER_APPLIED", "APPOINTMENT_APPLIED", "INITIAL_HIRE"] },
+        "previousValue": { "type": "string", "maxLength": 200 },
+        "newValue": { "type": "string", "maxLength": 200 },
+        "effectiveDate": { "type": "string", "maxLength": 32 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "eventType", "newValue", "effectiveDate", "createdAt", "createdBy"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated application user profile with server/admin-controlled RBAC scopes",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "enum": ["ADMIN", "USER"] },
+        "roleTemplate": {
+          "type": "string",
+          "enum": [
+            "SUPER_ADMIN",
+            "HR_ADMIN",
+            "DEPARTMENT_ADMIN",
+            "PAYROLL_ADMIN",
+            "DOCUMENT_ADMIN",
+            "PROCUREMENT_ADMIN",
+            "CONTRACT_ADMIN",
+            "ASSET_ADMIN",
+            "FLEET_ADMIN",
+            "FINANCE_REVIEWER",
+            "EXECUTIVE_USER",
+            "AUDITOR",
+            "EMPLOYEE_USER"
+          ]
+        },
+        "displayName": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 200 },
+        "departmentScopes": { "type": "array" },
+        "allowedModules": { "type": "array" },
+        "canViewSensitive": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "DISABLED", "INVITED"] },
+        "tokenVersion": { "type": "number" },
+        "mfaEnforced": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "version": { "type": "number" }
+      },
+      "required": ["uid", "organizationId", "departmentId", "category", "roleTemplate", "email", "status", "tokenVersion", "createdAt", "version"]
+    },
+    "ImportJob": {
+      "title": "ImportJob",
+      "description": "Sanitized Excel import job metadata and HR review status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "importMode": { "type": "string", "enum": ["VALIDATE_ONLY", "CREATE_NEW", "APPROVED_UPDATE", "SKIP_DUPLICATES"] },
+        "status": { "type": "string", "enum": ["DRAFT", "IN_REVIEW", "APPROVED", "REJECTED", "COMPLETED", "FAILED"] },
+        "totalCandidates": { "type": "number" },
+        "validRows": { "type": "number" },
+        "invalidRows": { "type": "number" },
+        "duplicateRows": { "type": "number" },
+        "missingEmails": { "type": "number" },
+        "departmentMismatches": { "type": "number" },
+        "restrictedColumnsDetected": { "type": "array" },
+        "unknownColumnsExcluded": { "type": "array" },
+        "reconciliationSummary": { "type": "object" },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "fileName", "importMode", "status", "totalCandidates", "validRows", "createdAt", "createdBy", "version"]
+    },
+    "ImportJobRow": {
+      "title": "ImportJobRow",
+      "description": "Sanitized staging row for HR review prior to commit (no restricted columns)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobId": { "type": "string", "maxLength": 64 },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "sheetName": { "type": "string", "maxLength": 120 },
+        "sourceRefNo": { "type": "string", "maxLength": 32 },
+        "fullNameLo": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 200 },
+        "gender": { "type": "string", "maxLength": 16 },
+        "birthDate": { "type": "string", "maxLength": 32 },
+        "ageYears": { "type": "number" },
+        "educationLevel": { "type": "string", "maxLength": 200 },
+        "generalEducation": { "type": "string", "maxLength": 200 },
+        "jobPositionTitle": { "type": "string", "maxLength": 200 },
+        "validationStatus": { "type": "string", "enum": ["VALID", "INVALID", "DUPLICATE", "WARNING"] },
+        "validationMessages": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "jobId", "organizationId", "departmentId", "sheetName", "fullNameLo", "validationStatus", "createdBy", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and business workflow audit logs",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 80 },
+        "resourceType": { "type": "string", "maxLength": 80 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "outcome": { "type": "string", "enum": ["SUCCESS", "DENIED", "FAILED"] },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "departmentId", "actorUid", "action", "resourceType", "outcome", "createdAt"]
+    },
+    "SystemSetting": {
+      "title": "SystemSetting",
+      "description": "Enterprise configuration settings including provisional BOD approval state",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "key": { "type": "string", "maxLength": 100 },
+        "value": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["ACTIVE", "NEEDS_APPROVAL", "NOT_CONFIGURED"] },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "organizationId", "key", "status", "updatedAt", "updatedBy"]
+    },
+    "AttendanceEvent": {
+      "title": "AttendanceEvent",
+      "description": "Immutable attendance check-in/check-out event (server timestamp, never collects biometrics)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "eventType": { "type": "string", "enum": ["CHECK_IN", "CHECK_OUT"] },
+        "sourceMethod": { "type": "string", "enum": ["WEB", "QR", "GPS", "USB_IMPORT", "ZKTECO_K50", "CORRECTION"] },
+        "eventTimestamp": { "type": "string", "format": "date-time" },
+        "workDate": { "type": "string", "maxLength": 16 },
+        "attendanceStatus": { "type": "string", "enum": ["PRESENT", "LATE", "ABSENT", "ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP", "MISSING_CHECKOUT", "PENDING_REVIEW"] },
+        "isProvisional": { "type": "boolean" },
+        "geofenceVerified": { "type": "boolean" },
+        "geofenceDistanceMeters": { "type": "number" },
+        "flaggedSuspicious": { "type": "boolean" },
+        "qrSessionId": { "type": "string", "maxLength": 64 },
+        "deviceId": { "type": "string", "maxLength": 64 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "eventType", "sourceMethod", "eventTimestamp", "workDate", "attendanceStatus", "idempotencyKey", "createdAt", "createdBy"]
+    },
+    "AttendanceCorrection": {
+      "title": "AttendanceCorrection",
+      "description": "Approval-gated attendance correction request preserving original event",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "workDate": { "type": "string", "maxLength": 16 },
+        "requestedEventType": { "type": "string", "enum": ["CHECK_IN", "CHECK_OUT"] },
+        "requestedTime": { "type": "string", "maxLength": 32 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["SUBMITTED", "IN_REVIEW", "APPROVED", "REJECTED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "workDate", "requestedEventType", "requestedTime", "reason", "status", "createdAt", "createdBy", "version"]
+    },
+    "AttendanceDevice": {
+      "title": "AttendanceDevice",
+      "description": "Biometric and face-recognition terminal adapter registration (metadata-only, marked NOT_CONFIGURED until live hardware verified)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "deviceIdentifier": { "type": "string", "maxLength": 64 },
+        "model": { "type": "string", "maxLength": 64 },
+        "modality": { "type": "string", "enum": ["FINGERPRINT", "FACE_RECOGNITION", "MULTI_BIOMETRIC", "USB_FALLBACK"] },
+        "gatewayEndpoint": { "type": "string", "maxLength": 200 },
+        "firmwareVersion": { "type": "string", "maxLength": 64 },
+        "protocol": { "type": "string", "maxLength": 64 },
+        "connectionStatus": { "type": "string", "enum": ["NOT_CONFIGURED", "DISCONNECTED", "ONLINE"] },
+        "syncSchedule": { "type": "string", "maxLength": 64 },
+        "lastSyncAt": { "type": "string", "format": "date-time" },
+        "lastSyncStatus": { "type": "string", "enum": ["SUCCESS", "FAILED", "RETRYING", "PENDING", "NOT_CONFIGURED"] },
+        "lastSyncError": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "deviceIdentifier", "model", "connectionStatus", "createdAt", "createdBy", "version"]
+    },
+    "DeviceSyncLog": {
+      "title": "DeviceSyncLog",
+      "description": "Real-time biometric and face-recognition device synchronization job log and retry audit record (never stores biometric templates)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "deviceId": { "type": "string", "maxLength": 64 },
+        "deviceIdentifier": { "type": "string", "maxLength": 64 },
+        "deviceModel": { "type": "string", "maxLength": 64 },
+        "modality": { "type": "string", "enum": ["FINGERPRINT", "FACE_RECOGNITION", "MULTI_BIOMETRIC", "USB_FALLBACK"] },
+        "syncTrigger": { "type": "string", "enum": ["SCHEDULED", "WEBHOOK", "MANUAL_SYNC", "MANUAL_RETRY", "USB_FALLBACK"] },
+        "status": { "type": "string", "enum": ["SUCCESS", "PARTIAL", "FAILED", "RETRYING", "QUEUED"] },
+        "recordsFetched": { "type": "number" },
+        "recordsCommitted": { "type": "number" },
+        "duplicatesSkipped": { "type": "number" },
+        "retryCount": { "type": "number" },
+        "maxRetries": { "type": "number" },
+        "latencyMs": { "type": "number" },
+        "errorCode": { "type": "string", "maxLength": 64 },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "biometricTemplatesCollected": { "type": "number" },
+        "parentLogId": { "type": "string", "maxLength": 64 },
+        "retriedByUid": { "type": "string", "maxLength": 128 },
+        "retriedAt": { "type": "string", "format": "date-time" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "organizationId", "departmentId", "deviceId", "deviceIdentifier", "deviceModel", "modality", "syncTrigger", "status", "recordsFetched", "recordsCommitted", "duplicatesSkipped", "retryCount", "maxRetries", "latencyMs", "biometricTemplatesCollected", "startedAt", "createdAt", "createdBy"]
+    },
+    "QrSession": {
+      "title": "QrSession",
+      "description": "Short-lived signed QR attendance session",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "officeId": { "type": "string", "maxLength": 64 },
+        "nonce": { "type": "string", "maxLength": 128 },
+        "signature": { "type": "string", "maxLength": 256 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["ACTIVE", "EXPIRED", "CONSUMED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "organizationId", "departmentId", "nonce", "signature", "expiresAt", "status", "createdAt", "createdBy"]
+    },
+    "Geofence": {
+      "title": "Geofence",
+      "description": "Office geofence boundary for user-initiated GPS check-in verification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "nameLo": { "type": "string", "maxLength": 200 },
+        "nameEn": { "type": "string", "maxLength": 200 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "radiusMeters": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "nameLo", "nameEn", "latitude", "longitude", "radiusMeters", "status", "createdAt", "createdBy", "version"]
+    },
+    "ShiftTemplate": {
+      "title": "ShiftTemplate",
+      "description": "Configurable shift template including standard and overnight shifts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 32 },
+        "nameLo": { "type": "string", "maxLength": 200 },
+        "nameEn": { "type": "string", "maxLength": 200 },
+        "startTime": { "type": "string", "maxLength": 8 },
+        "endTime": { "type": "string", "maxLength": 8 },
+        "isOvernight": { "type": "boolean" },
+        "breakMinutes": { "type": "number" },
+        "graceMinutes": { "type": "number" },
+        "effectiveDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["ACTIVE", "NEEDS_APPROVAL", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "code", "nameLo", "nameEn", "startTime", "endTime", "isOvernight", "breakMinutes", "graceMinutes", "status", "createdAt", "createdBy", "version"]
+    },
+    "ShiftAssignment": {
+      "title": "ShiftAssignment",
+      "description": "Effective-date shift assignment for a department or individual employee",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "shiftTemplateId": { "type": "string", "maxLength": 64 },
+        "effectiveFrom": { "type": "string", "maxLength": 32 },
+        "effectiveTo": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "shiftTemplateId", "effectiveFrom", "status", "createdAt", "createdBy", "version"]
+    },
+    "Holiday": {
+      "title": "Holiday",
+      "description": "Manually verified or imported holiday calendar entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "holidayDate": { "type": "string", "maxLength": 16 },
+        "nameLo": { "type": "string", "maxLength": 200 },
+        "nameEn": { "type": "string", "maxLength": 200 },
+        "calendarScope": { "type": "string", "enum": ["PUBLIC", "ORGANIZATION"] },
+        "verifiedByHr": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "organizationId", "departmentId", "holidayDate", "nameLo", "nameEn", "calendarScope", "verifiedByHr", "status", "createdAt", "createdBy"]
+    },
+    "LeaveType": {
+      "title": "LeaveType",
+      "description": "HR-approved leave policy type",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 32 },
+        "nameLo": { "type": "string", "maxLength": 200 },
+        "nameEn": { "type": "string", "maxLength": 200 },
+        "annualEntitlementDays": { "type": "number" },
+        "allowPartialDay": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["APPROVED", "NEEDS_APPROVAL"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "code", "nameLo", "nameEn", "annualEntitlementDays", "approvalStatus", "status", "createdAt", "createdBy", "version"]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Employee leave request with multi-stage workflow",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "leaveTypeId": { "type": "string", "maxLength": 64 },
+        "startDate": { "type": "string", "maxLength": 16 },
+        "endDate": { "type": "string", "maxLength": 16 },
+        "daysRequested": { "type": "number" },
+        "isPartialDay": { "type": "boolean" },
+        "reason": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "DEPARTMENT_REVIEW", "HR_REVIEW", "APPROVED", "RETURNED", "REJECTED", "CANCELLED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "leaveTypeId", "startDate", "endDate", "daysRequested", "status", "createdAt", "createdBy", "version"]
+    },
+    "LeaveBalance": {
+      "title": "LeaveBalance",
+      "description": "Transactional employee leave balance ledger summary",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "leaveTypeId": { "type": "string", "maxLength": 64 },
+        "year": { "type": "number" },
+        "openingBalance": { "type": "number" },
+        "accrued": { "type": "number" },
+        "used": { "type": "number" },
+        "remaining": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "leaveTypeId", "year", "openingBalance", "used", "remaining", "updatedAt", "createdBy", "version"]
+    },
+    "OvertimeRequest": {
+      "title": "OvertimeRequest",
+      "description": "Overtime request requiring supervisor review, actual confirmation, and HR approval before payroll",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "otDate": { "type": "string", "maxLength": 16 },
+        "requestedHours": { "type": "number" },
+        "actualConfirmedHours": { "type": "number" },
+        "approvedPayableHours": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["SUBMITTED", "SUPERVISOR_REVIEW", "ACTUAL_CONFIRMED", "HR_REVIEW", "APPROVED", "REJECTED", "CANCELLED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "otDate", "requestedHours", "reason", "status", "createdAt", "createdBy", "version"]
+    },
+    "PayrollPolicy": {
+      "title": "PayrollPolicy",
+      "description": "Effective-dated payroll tax/social security policy (requires HR/Finance approval before payroll finalization)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "nameLo": { "type": "string", "maxLength": 200 },
+        "nameEn": { "type": "string", "maxLength": 200 },
+        "taxRatePercent": { "type": "number" },
+        "socialSecurityRatePercent": { "type": "number" },
+        "overtimeMultiplier": { "type": "number" },
+        "effectiveDate": { "type": "string", "maxLength": 32 },
+        "approvalStatus": { "type": "string", "enum": ["NEEDS_APPROVAL", "APPROVED", "ARCHIVED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "nameLo", "nameEn", "taxRatePercent", "socialSecurityRatePercent", "overtimeMultiplier", "effectiveDate", "approvalStatus", "createdAt", "createdBy", "version"]
+    },
+    "PayrollRecord": {
+      "title": "PayrollRecord",
+      "description": "Maker-checker controlled employee payroll calculation and personal payslip source",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "linkedUserId": { "type": "string", "maxLength": 128 },
+        "periodCode": { "type": "string", "maxLength": 16 },
+        "policyId": { "type": "string", "maxLength": 64 },
+        "baseSalaryLak": { "type": "number" },
+        "allowancesLak": { "type": "number" },
+        "approvedOtLak": { "type": "number" },
+        "bonusesLak": { "type": "number" },
+        "grossEarningsLak": { "type": "number" },
+        "deductionsLak": { "type": "number" },
+        "taxLak": { "type": "number" },
+        "socialSecurityLak": { "type": "number" },
+        "netSalaryLak": { "type": "number" },
+        "status": { "type": "string", "enum": ["DRAFT", "CALCULATED", "IN_REVIEW", "APPROVED", "LOCKED", "RELEASED", "PAID"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "periodCode", "baseSalaryLak", "grossEarningsLak", "netSalaryLak", "status", "createdAt", "createdBy", "version"]
+    },
+    "KpiEvaluation": {
+      "title": "KpiEvaluation",
+      "description": "Weighted KPI evaluation (100% indicator sum, human-reviewed)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "linkedUserId": { "type": "string", "maxLength": 128 },
+        "cycleType": { "type": "string", "enum": ["MONTHLY", "QUARTERLY", "SEMIANNUAL", "ANNUAL"] },
+        "cycleLabel": { "type": "string", "maxLength": 64 },
+        "indicators": { "type": "array" },
+        "weightedScore": { "type": "number" },
+        "status": { "type": "string", "enum": ["DRAFT", "SELF_ASSESSED", "SUPERVISOR_REVIEW", "HR_REVIEW", "APPEALED", "FINAL_APPROVED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "cycleType", "cycleLabel", "weightedScore", "status", "createdAt", "createdBy", "version"]
+    },
+    "TrainingEnrollment": {
+      "title": "TrainingEnrollment",
+      "description": "Training course enrollment, cost tracking, and certificate expiry record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "courseTitleLo": { "type": "string", "maxLength": 200 },
+        "courseTitleEn": { "type": "string", "maxLength": 200 },
+        "providerName": { "type": "string", "maxLength": 200 },
+        "costLak": { "type": "number" },
+        "completionDate": { "type": "string", "maxLength": 16 },
+        "certificateNumber": { "type": "string", "maxLength": 64 },
+        "certificateExpiry": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "enum": ["NOMINATED", "APPROVED", "COMPLETED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "courseTitleLo", "courseTitleEn", "status", "createdAt", "createdBy", "version"]
+    },
+    "BenefitRequest": {
+      "title": "BenefitRequest",
+      "description": "Employee welfare benefit request with Department and HR approvals",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "benefitTypeCode": { "type": "string", "maxLength": 64 },
+        "titleLo": { "type": "string", "maxLength": 200 },
+        "titleEn": { "type": "string", "maxLength": 200 },
+        "amountLak": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["SUBMITTED", "DEPARTMENT_REVIEW", "HR_REVIEW", "APPROVED", "REJECTED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "benefitTypeCode", "titleLo", "titleEn", "amountLak", "status", "createdAt", "createdBy", "version"]
+    },
+    "BusinessTrip": {
+      "title": "BusinessTrip",
+      "description": "Business travel request, advance, expense reconciliation, and fleet integration status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "leadEmployeeId": { "type": "string", "maxLength": 64 },
+        "purpose": { "type": "string", "maxLength": 500 },
+        "destination": { "type": "string", "maxLength": 200 },
+        "departureDate": { "type": "string", "maxLength": 16 },
+        "returnDate": { "type": "string", "maxLength": 16 },
+        "estimatedBudgetLak": { "type": "number" },
+        "advanceAmountLak": { "type": "number" },
+        "actualExpensesLak": { "type": "number" },
+        "fleetRequestStatus": { "type": "string", "enum": ["NOT_NEEDED", "PENDING_FLEET_MODULE", "ASSIGNED"] },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "DEPARTMENT_REVIEW", "FINANCE_REVIEW", "APPROVED", "IN_PROGRESS", "COMPLETED", "EXPENSE_REVIEW", "CLOSED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "leadEmployeeId", "purpose", "destination", "departureDate", "returnDate", "estimatedBudgetLak", "status", "createdAt", "createdBy", "version"]
+    },
+    "DocumentRecord": {
+      "title": "DocumentRecord",
+      "description": "Electronic document record with classification, routing, and transactional numbering",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "registrationNumber": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 300 },
+        "documentType": { "type": "string", "enum": ["INCOMING", "OUTGOING", "INTERNAL", "OFFICIAL_LETTER", "DECISION", "NOTIFICATION", "MEETING", "POLICY", "REPORT", "OTHER"] },
+        "classification": { "type": "string", "enum": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"] },
+        "priority": { "type": "string", "enum": ["NORMAL", "URGENT", "HIGH"] },
+        "sendingOrg": { "type": "string", "maxLength": 200 },
+        "receivingOrg": { "type": "string", "maxLength": 200 },
+        "documentDate": { "type": "string", "maxLength": 16 },
+        "responsibleEmployeeId": { "type": "string", "maxLength": 64 },
+        "attachmentMeta": { "type": "object" },
+        "status": { "type": "string", "enum": ["DRAFT", "REGISTERED", "ASSIGNED", "IN_PROGRESS", "IN_REVIEW", "APPROVED", "DISPATCHED", "COMPLETED", "ARCHIVED", "REJECTED", "RETURNED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "registrationNumber", "title", "documentType", "classification", "status", "createdAt", "createdBy", "version"]
+    },
+    "PurchaseRequest": {
+      "title": "PurchaseRequest",
+      "description": "Procurement requisition with budget check, quotation comparison, and PO lifecycle",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "prNumber": { "type": "string", "maxLength": 64 },
+        "poNumber": { "type": "string", "maxLength": 64 },
+        "requesterEmployeeId": { "type": "string", "maxLength": 64 },
+        "purpose": { "type": "string", "maxLength": 500 },
+        "budgetRef": { "type": "string", "maxLength": 100 },
+        "requiredDate": { "type": "string", "maxLength": 16 },
+        "items": { "type": "array" },
+        "estimatedTotalLak": { "type": "number" },
+        "selectedSupplierName": { "type": "string", "maxLength": 200 },
+        "receivedQty": { "type": "number" },
+        "acceptedQty": { "type": "number" },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "DEPARTMENT_REVIEW", "BUDGET_REVIEW", "APPROVED", "QUOTATION_IN_PROGRESS", "EVALUATED", "SUPPLIER_APPROVED", "PO_ISSUED", "PARTIALLY_RECEIVED", "FULLY_RECEIVED", "CLOSED", "RETURNED", "CANCELLED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "prNumber", "purpose", "estimatedTotalLak", "status", "createdAt", "createdBy", "version"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Approved vendor/supplier registry for procurement",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 200 },
+        "taxId": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "maxLength": 100 },
+        "contactPhone": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "code", "name", "status", "createdAt", "createdBy", "version"]
+    },
+    "Contract": {
+      "title": "Contract",
+      "description": "Centralized commercial/service/lease contract (separate from HR employment contracts)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "contractNumber": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 300 },
+        "contractType": { "type": "string", "enum": ["PROCUREMENT", "SERVICE", "BUSINESS", "LEASE", "MAINTENANCE", "OTHER"] },
+        "counterpartyName": { "type": "string", "maxLength": 200 },
+        "valueLak": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "effectiveDate": { "type": "string", "maxLength": 16 },
+        "expiryDate": { "type": "string", "maxLength": 16 },
+        "procurementRef": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["DRAFT", "IN_REVIEW", "APPROVED", "ACTIVE", "SUSPENDED", "EXPIRED", "COMPLETED", "TERMINATED", "ARCHIVED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "contractNumber", "title", "contractType", "counterpartyName", "valueLak", "effectiveDate", "expiryDate", "status", "createdAt", "createdBy", "version"]
+    },
+    "Asset": {
+      "title": "Asset",
+      "description": "Enterprise asset lifecycle record with opaque QR reference and optional purchase receipt source",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "assetCode": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["IT", "OFFICE", "FURNITURE", "MACHINERY", "TOOLS", "BUILDING", "VEHICLE", "OTHER"] },
+        "brand": { "type": "string", "maxLength": 100 },
+        "model": { "type": "string", "maxLength": 100 },
+        "serialNumber": { "type": "string", "maxLength": 100 },
+        "acquisitionDate": { "type": "string", "maxLength": 16 },
+        "acquisitionCostLak": { "type": "number" },
+        "location": { "type": "string", "maxLength": 200 },
+        "assignedEmployeeId": { "type": "string", "maxLength": 64 },
+        "goodsReceiptRef": { "type": "string", "maxLength": 64 },
+        "usefulLifeYears": { "type": "number" },
+        "status": { "type": "string", "enum": ["DRAFT", "AVAILABLE", "ASSIGNED", "IN_USE", "UNDER_MAINTENANCE", "LOST", "DAMAGED", "DISPOSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "assetCode", "name", "category", "acquisitionCostLak", "status", "createdAt", "createdBy", "version"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Corporate fleet vehicle linked to Asset Management",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "assetId": { "type": "string", "maxLength": 64 },
+        "registrationPlate": { "type": "string", "maxLength": 32 },
+        "brand": { "type": "string", "maxLength": 100 },
+        "model": { "type": "string", "maxLength": 100 },
+        "seatCapacity": { "type": "number" },
+        "fuelType": { "type": "string", "maxLength": 32 },
+        "currentOdometerKm": { "type": "number" },
+        "insuranceExpiry": { "type": "string", "maxLength": 16 },
+        "registrationExpiry": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "enum": ["AVAILABLE", "RESERVED", "IN_USE", "MAINTENANCE", "OUT_OF_SERVICE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "assetId", "registrationPlate", "brand", "model", "seatCapacity", "currentOdometerKm", "status", "createdAt", "createdBy", "version"]
+    },
+    "VehicleBooking": {
+      "title": "VehicleBooking",
+      "description": "Vehicle booking integrated with Business Travel and maintenance checks",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "vehicleId": { "type": "string", "maxLength": 64 },
+        "tripId": { "type": "string", "maxLength": 64 },
+        "requesterEmployeeId": { "type": "string", "maxLength": 64 },
+        "startDate": { "type": "string", "maxLength": 16 },
+        "endDate": { "type": "string", "maxLength": 16 },
+        "passengerCount": { "type": "number" },
+        "purpose": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "DEPARTMENT_REVIEW", "FLEET_REVIEW", "APPROVED", "VEHICLE_ASSIGNED", "DISPATCHED", "RETURNED", "COMPLETED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "vehicleId", "startDate", "endDate", "passengerCount", "status", "createdAt", "createdBy", "version"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Recipient-scoped in-app notification (never leaks confidential payroll or employee values)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 64 },
+        "titleLo": { "type": "string", "maxLength": 200 },
+        "titleEn": { "type": "string", "maxLength": 200 },
+        "messageLo": { "type": "string", "maxLength": 500 },
+        "messageEn": { "type": "string", "maxLength": 500 },
+        "targetRoute": { "type": "string", "maxLength": 200 },
+        "isRead": { "type": "boolean" },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "organizationId", "departmentId", "recipientUid", "category", "titleLo", "titleEn", "isRead", "idempotencyKey", "createdAt", "createdBy"]
+    },
+    "WorkflowDelegation": {
+      "title": "WorkflowDelegation",
+      "description": "Time-bound approval delegation record with expiry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "delegatorUid": { "type": "string", "maxLength": 128 },
+        "delegateUid": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["ACTIVE", "EXPIRED", "REVOKED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "organizationId", "departmentId", "delegatorUid", "delegateUid", "expiresAt", "status", "createdAt", "createdBy"]
+    },
+    "IntegrationEvent": {
+      "title": "IntegrationEvent",
+      "description": "Idempotent cross-module integration event record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "sourceModule": { "type": "string", "maxLength": 64 },
+        "targetModule": { "type": "string", "maxLength": 64 },
+        "eventType": { "type": "string", "maxLength": 80 },
+        "sourceEntityId": { "type": "string", "maxLength": 128 },
+        "targetEntityId": { "type": "string", "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["PROCESSED", "PENDING_RETRY", "FAILED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "organizationId", "departmentId", "sourceModule", "targetModule", "eventType", "sourceEntityId", "idempotencyKey", "status", "createdAt", "createdBy"]
+    },
+    "DepartmentBudget": {
+      "title": "DepartmentBudget",
+      "description": "Fiscal-year departmental budget allocation ceiling across procurement, operations/travel, and payroll",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fiscalYear": { "type": "number" },
+        "procurementBudgetLak": { "type": "number" },
+        "travelAndOpsBudgetLak": { "type": "number" },
+        "payrollBudgetLak": { "type": "number" },
+        "totalBudgetLak": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "fiscalYear", "procurementBudgetLak", "travelAndOpsBudgetLak", "payrollBudgetLak", "totalBudgetLak", "status", "createdAt", "createdBy", "version"]
+    },
+    "EmployeeSkill": {
+      "title": "EmployeeSkill",
+      "description": "Employee competency skill level and certification expiry tracking record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "linkedUserId": { "type": "string", "maxLength": 128 },
+        "skillName": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["TECHNICAL", "FINANCE_AUDIT", "LEADERSHIP", "SAFETY_COMPLIANCE", "LANGUAGE_IT", "OPERATIONS"] },
+        "proficiencyLevel": { "type": "number" },
+        "targetLevel": { "type": "number" },
+        "certified": { "type": "boolean" },
+        "certificationName": { "type": "string", "maxLength": 160 },
+        "certificateNumber": { "type": "string", "maxLength": 64 },
+        "issuedDate": { "type": "string", "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "skillName", "category", "proficiencyLevel", "certified", "status", "createdAt", "createdBy", "version"]
+    }
+  },
+  "firestore": {
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "LHSE root organization master document"
+    },
+    "/organizational_units/{unitId}": {
+      "schema": { "$ref": "#/entities/OrganizationalUnit" },
+      "description": "Five official departments and separate Executive Management unit"
+    },
+    "/offices/{officeId}": {
+      "schema": { "$ref": "#/entities/Office" },
+      "description": "Offices assigned to organizational units"
+    },
+    "/job_positions/{positionId}": {
+      "schema": { "$ref": "#/entities/JobPosition" },
+      "description": "Approved job position registry and descriptions"
+    },
+    "/reporting_relationships/{relId}": {
+      "schema": { "$ref": "#/entities/ReportingRelationship" },
+      "description": "HR-configured hierarchical reporting relationships"
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Sanitized employee registry records"
+    },
+    "/employment_contracts/{contractId}": {
+      "schema": { "$ref": "#/entities/EmploymentContract" },
+      "description": "Employee employment contracts"
+    },
+    "/employee_transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/EmployeeTransfer" },
+      "description": "Employee transfer requests and multi-stage approvals"
+    },
+    "/employee_appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/EmployeeAppointment" },
+      "description": "Employee job position appointments"
+    },
+    "/employee_status_history/{historyId}": {
+      "schema": { "$ref": "#/entities/EmployeeStatusHistory" },
+      "description": "Immutable employee status and position history"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authenticated user account and role/department scope bindings"
+    },
+    "/import_jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/ImportJob" },
+      "description": "Excel data import jobs and reconciliation metadata"
+    },
+    "/import_jobs/{jobId}/rows/{rowId}": {
+      "schema": { "$ref": "#/entities/ImportJobRow" },
+      "description": "Sanitized staging rows scoped under a parent import job"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable security and workflow audit logs"
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSetting" },
+      "description": "System configuration and provisional approval records"
+    },
+    "/attendance_events/{eventId}": {
+      "schema": { "$ref": "#/entities/AttendanceEvent" },
+      "description": "Immutable check-in/check-out attendance events"
+    },
+    "/attendance_corrections/{correctionId}": {
+      "schema": { "$ref": "#/entities/AttendanceCorrection" },
+      "description": "Approval-gated attendance correction requests"
+    },
+    "/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/AttendanceDevice" },
+      "description": "Registered attendance devices (biometric & face-recognition terminal adapters)"
+    },
+    "/device_sync_logs/{logId}": {
+      "schema": { "$ref": "#/entities/DeviceSyncLog" },
+      "description": "Real-time biometric and face-recognition attendance device sync logs and manual retry records"
+    },
+    "/qr_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/QrSession" },
+      "description": "Signed dynamic QR attendance sessions"
+    },
+    "/geofences/{geofenceId}": {
+      "schema": { "$ref": "#/entities/Geofence" },
+      "description": "Office geofence coordinates and radius"
+    },
+    "/shift_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/ShiftTemplate" },
+      "description": "Configurable shift templates"
+    },
+    "/shift_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/ShiftAssignment" },
+      "description": "Effective-date shift assignments"
+    },
+    "/holidays/{holidayId}": {
+      "schema": { "$ref": "#/entities/Holiday" },
+      "description": "Public and organization-specific holidays"
+    },
+    "/leave_types/{leaveTypeId}": {
+      "schema": { "$ref": "#/entities/LeaveType" },
+      "description": "HR-approved leave types"
+    },
+    "/leave_requests/{leaveRequestId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Employee leave requests"
+    },
+    "/leave_balances/{balanceId}": {
+      "schema": { "$ref": "#/entities/LeaveBalance" },
+      "description": "Transactional employee leave balances"
+    },
+    "/overtime_requests/{otRequestId}": {
+      "schema": { "$ref": "#/entities/OvertimeRequest" },
+      "description": "Overtime requests and approvals"
+    },
+    "/payroll_policies/{policyId}": {
+      "schema": { "$ref": "#/entities/PayrollPolicy" },
+      "description": "Effective-dated payroll tax and social security policies"
+    },
+    "/payroll_records/{recordId}": {
+      "schema": { "$ref": "#/entities/PayrollRecord" },
+      "description": "Calculated and locked payroll records"
+    },
+    "/kpi_evaluations/{evalId}": {
+      "schema": { "$ref": "#/entities/KpiEvaluation" },
+      "description": "Weighted KPI performance evaluations"
+    },
+    "/training_enrollments/{enrollmentId}": {
+      "schema": { "$ref": "#/entities/TrainingEnrollment" },
+      "description": "Training enrollments and certificate records"
+    },
+    "/benefit_requests/{benefitId}": {
+      "schema": { "$ref": "#/entities/BenefitRequest" },
+      "description": "Employee welfare benefit requests"
+    },
+    "/business_trips/{tripId}": {
+      "schema": { "$ref": "#/entities/BusinessTrip" },
+      "description": "Business travel requests and expense reconciliation"
+    },
+    "/documents/{docId}": {
+      "schema": { "$ref": "#/entities/DocumentRecord" },
+      "description": "Electronic documents and routing records"
+    },
+    "/purchase_requests/{prId}": {
+      "schema": { "$ref": "#/entities/PurchaseRequest" },
+      "description": "Procurement requisitions and purchase order lifecycle"
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Approved procurement supplier registry"
+    },
+    "/contracts/{contractId}": {
+      "schema": { "$ref": "#/entities/Contract" },
+      "description": "Centralized commercial, service, and lease contracts"
+    },
+    "/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/Asset" },
+      "description": "Enterprise asset lifecycle records"
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Corporate fleet vehicles"
+    },
+    "/vehicle_bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/VehicleBooking" },
+      "description": "Fleet vehicle reservations"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Recipient-scoped in-app notifications"
+    },
+    "/workflow_delegations/{delegationId}": {
+      "schema": { "$ref": "#/entities/WorkflowDelegation" },
+      "description": "Time-bound workflow approval delegations"
+    },
+    "/integration_events/{eventId}": {
+      "schema": { "$ref": "#/entities/IntegrationEvent" },
+      "description": "Cross-module durable integration events"
+    },
+    "/department_budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/DepartmentBudget" },
+      "description": "Fiscal-year departmental budget allocations for executive budget vs. actual expenditure tracking"
+    },
+    "/employee_skills/{skillId}": {
+      "schema": { "$ref": "#/entities/EmployeeSkill" },
+      "description": "Employee competency skills matrix ratings and certification expiry records"
+    }
+  }
+}

@@ -1,11 +1,15 @@
-<div align="center">
+# Smart-HR-Time Flow V3.0 Enterprise Edition
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Integrated Enterprise Management System for **Lao State Enterprise Holding (LHSE / ລັດວິສາຫະກິດຖືຮຸ້ນລາວ)**.
 
-  <h1>Built with AI Studio</h2>
+## Architecture Summary
+- **Frontend:** React 19, TypeScript, Tailwind CSS v4, Recharts, i18next (Lao primary `lo`, English `en`), Light & Dark theme.
+- **Backend API:** Node.js v22 + Express (`server.ts`, port `3000`), Helmet security headers, rate limiting, strict CORS allowlist, Firebase ID token verification (`firebase-admin/auth`), Zod request validation, ExcelJS zero-formula workbook scrubbing.
+- **Persistence & Rules:** Cloud Firestore (`firestore.rules` validated via `@firebase/eslint-plugin-security-rules` and deployed cleanly).
 
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+## Running & Testing
+- Development: `npm run dev` (`tsx server.ts`)
+- Production Start: `npm run start` (`node server.ts`)
+- Type Check: `npm run lint` (`tsc --noEmit`)
+- Build SPA: `npm run build` (`vite build`)
+- Automated Tests: `npm test` (`vitest run`)

@@ -1,0 +1,770 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PRIMITIVE HELPERS
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrapSuperAdmin() {
+      return isVerified() && request.auth.token.email == 'nokohn@gmail.com';
+    }
+
+    function hasUserRecord() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRecord() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isVerified() && (isBootstrapSuperAdmin() || (hasUserRecord() && userRecord().status == 'ACTIVE'));
+    }
+
+    function isSuperAdmin() {
+      return isBootstrapSuperAdmin() || (isActiveUser() && userRecord().roleTemplate == 'SUPER_ADMIN');
+    }
+
+    function isHrAdmin() {
+      return isActiveUser() && (isSuperAdmin() || userRecord().roleTemplate == 'HR_ADMIN');
+    }
+
+    function isAdmin() {
+      return isActiveUser() && (isSuperAdmin() || userRecord().category == 'ADMIN');
+    }
+
+    function isPayrollAuthorized() {
+      return isActiveUser() && (isSuperAdmin() || userRecord().roleTemplate in ['PAYROLL_ADMIN', 'FINANCE_REVIEWER']);
+    }
+
+    function hasDepartmentScope(deptId) {
+      return isActiveUser() && (
+        isSuperAdmin() ||
+        isHrAdmin() ||
+        userRecord().roleTemplate in ['EXECUTIVE_USER', 'AUDITOR'] ||
+        userRecord().departmentId == deptId ||
+        (userRecord().departmentScopes is list && deptId in userRecord().departmentScopes)
+      );
+    }
+
+    function isDepartmentAdmin(deptId) {
+      return isActiveUser() && (
+        isSuperAdmin() ||
+        isHrAdmin() ||
+        (userRecord().roleTemplate == 'DEPARTMENT_ADMIN' && (userRecord().departmentId == deptId || (userRecord().departmentScopes is list && deptId in userRecord().departmentScopes)))
+      );
+    }
+
+    function canListScopedResource() {
+      return isActiveUser() && (
+        isSuperAdmin() ||
+        isHrAdmin() ||
+        userRecord().roleTemplate in ['EXECUTIVE_USER', 'AUDITOR'] ||
+        resource.data.createdBy == request.auth.uid ||
+        (userRecord().category == 'ADMIN' && resource.data.departmentId == userRecord().departmentId)
+      );
+    }
+
+    function isValidOrgMeta(data) {
+      return data.organizationId is string &&
+        data.organizationId == 'LHSE' &&
+        data.departmentId is string &&
+        data.departmentId.size() >= 2 &&
+        data.departmentId.size() <= 64 &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 64 &&
+        data.createdBy is string &&
+        data.createdBy.size() >= 1 &&
+        data.createdBy.size() <= 128;
+    }
+
+    function hasNoRestrictedKeys(data) {
+      return !data.keys().hasAny([
+        'youth', 'union', 'partyReserve', 'partyFull', 'ethnicity', 'religion',
+        'party', 'womenUnion', 'civilServant', 'birthDateRestricted',
+        'ຊາວໜຸ່ມ', 'ກຳມະບານ', 'ພັກສຳຮອງ', 'ພັກສົມບູນ', 'ຊົນເຜົ່າ', 'ສາສະໜາ', 'ພັກ'
+      ]);
+    }
+
+    // =========================================================================
+    // TEST CONNECTION DOC
+    // =========================================================================
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // =========================================================================
+    // USERS & RBAC PROFILES (PII ISOLATION + NO SELF-ESCALATION)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        isSuperAdmin() ||
+        isHrAdmin()
+      );
+      allow list: if isVerified() && (
+        resource.data.uid == request.auth.uid ||
+        isSuperAdmin() ||
+        isHrAdmin()
+      );
+      allow create: if isVerified() && isValidId(userId) &&
+        incoming().keys().hasAll(['uid', 'organizationId', 'departmentId', 'category', 'roleTemplate', 'email', 'status', 'tokenVersion', 'createdAt', 'version']) &&
+        incoming().keys().hasOnly(['uid', 'organizationId', 'departmentId', 'category', 'roleTemplate', 'displayName', 'email', 'departmentScopes', 'allowedModules', 'canViewSensitive', 'status', 'tokenVersion', 'mfaEnforced', 'createdAt', 'updatedAt', 'version']) &&
+        incoming().uid is string && incoming().uid == userId &&
+        incoming().email is string && incoming().email.size() <= 200 &&
+        incoming().organizationId == 'LHSE' &&
+        incoming().departmentId is string && incoming().departmentId.size() <= 64 &&
+        incoming().tokenVersion is number &&
+        incoming().version is number &&
+        (
+          (isBootstrapSuperAdmin() && userId == request.auth.uid && incoming().roleTemplate == 'SUPER_ADMIN' && incoming().category == 'ADMIN') ||
+          (isSuperAdmin() && incoming().roleTemplate in ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'PAYROLL_ADMIN', 'DOCUMENT_ADMIN', 'PROCUREMENT_ADMIN', 'CONTRACT_ADMIN', 'ASSET_ADMIN', 'FLEET_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER', 'AUDITOR', 'EMPLOYEE_USER']) ||
+          (userId == request.auth.uid && incoming().roleTemplate == 'EMPLOYEE_USER' && incoming().category == 'USER' && incoming().canViewSensitive == false && incoming().status == 'ACTIVE')
+        );
+      allow update: if isVerified() && isValidId(userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['departmentId', 'category', 'roleTemplate', 'displayName', 'departmentScopes', 'allowedModules', 'canViewSensitive', 'status', 'tokenVersion', 'mfaEnforced', 'updatedAt', 'version'])) ||
+          (userId == request.auth.uid && existing().status == 'ACTIVE' && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // ORGANIZATIONS & ORGANIZATIONAL UNITS (PHASE 03)
+    // =========================================================================
+    match /organizations/{orgId} {
+      allow get: if isActiveUser() && isValidId(orgId);
+      allow list: if isActiveUser() && resource.data.code == 'LHSE';
+      allow create, update: if isSuperAdmin() && isValidId(orgId) &&
+        incoming().code is string && incoming().code.size() <= 32 &&
+        incoming().nameLo is string && incoming().nameLo.size() <= 200 &&
+        incoming().nameEn is string && incoming().nameEn.size() <= 200;
+      allow delete: if false;
+    }
+
+    match /organizational_units/{unitId} {
+      allow get: if isActiveUser() && isValidId(unitId) && hasDepartmentScope(existing().departmentId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if (isSuperAdmin() || isHrAdmin()) && isValidId(unitId) &&
+        isValidOrgMeta(incoming()) &&
+        incoming().code is string && incoming().code.size() <= 32 &&
+        incoming().nameLo is string && incoming().nameLo.size() <= 200 &&
+        incoming().nameEn is string && incoming().nameEn.size() <= 200;
+      allow update: if (isSuperAdmin() || isHrAdmin()) && isValidId(unitId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nameLo', 'nameEn', 'parentUnitId', 'managerEmployeeId', 'officeLocation', 'effectiveDate', 'approvalStatus', 'isProvisionalCode', 'status', 'updatedAt', 'updatedBy', 'version']);
+      allow delete: if false;
+    }
+
+    match /offices/{officeId} {
+      allow get: if isActiveUser() && isValidId(officeId) && hasDepartmentScope(existing().departmentId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if (isSuperAdmin() || isHrAdmin()) && isValidId(officeId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /job_positions/{positionId} {
+      allow get: if isActiveUser() && isValidId(positionId) && hasDepartmentScope(existing().departmentId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if (isSuperAdmin() || isHrAdmin()) && isValidId(positionId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /reporting_relationships/{relId} {
+      allow get: if isActiveUser() && isValidId(relId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if (isSuperAdmin() || isHrAdmin()) && isValidId(relId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // EMPLOYEES & LIFECYCLE (PHASE 04 & 05) — STRICT DEPARTMENT ISOLATION
+    // =========================================================================
+    match /employees/{employeeId} {
+      allow get: if isActiveUser() && isValidId(employeeId) && (
+        existing().linkedUserId == request.auth.uid ||
+        isSuperAdmin() ||
+        isHrAdmin() ||
+        userRecord().roleTemplate in ['EXECUTIVE_USER', 'AUDITOR'] ||
+        (userRecord().category == 'ADMIN' && existing().departmentId == userRecord().departmentId)
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin() ||
+        isHrAdmin() ||
+        userRecord().roleTemplate in ['EXECUTIVE_USER', 'AUDITOR'] ||
+        resource.data.linkedUserId == request.auth.uid ||
+        resource.data.createdBy == request.auth.uid ||
+        (userRecord().category == 'ADMIN' && resource.data.departmentId == userRecord().departmentId)
+      );
+      allow create: if isActiveUser() && isValidId(employeeId) &&
+        isHrAdmin() &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().keys().hasAll(['id', 'employeeCode', 'organizationId', 'departmentId', 'fullNameLo', 'employmentStatus', 'accountStatus', 'status', 'createdAt', 'createdBy', 'version']) &&
+        incoming().fullNameLo is string && incoming().fullNameLo.size() >= 1 && incoming().fullNameLo.size() <= 200;
+      allow update: if isActiveUser() && isValidId(employeeId) &&
+        (isHrAdmin() || isDepartmentAdmin(existing().departmentId)) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().employeeCode == existing().employeeCode &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['fullNameLo', 'fullNameEn', 'gender', 'birthDate', 'ageYears', 'educationLevel', 'generalEducation', 'email', 'phone', 'departmentId', 'unitType', 'jobPositionTitle', 'positionId', 'hireDate', 'sourceRefNo', 'employmentStatus', 'accountStatus', 'linkedUserId', 'status', 'updatedAt', 'updatedBy', 'version']);
+      allow delete: if false;
+    }
+
+    match /employment_contracts/{contractId} {
+      allow get: if isActiveUser() && isValidId(contractId) && (isHrAdmin() || existing().createdBy == request.auth.uid);
+      allow list: if isActiveUser() && (isHrAdmin() || resource.data.createdBy == request.auth.uid);
+      allow create, update: if isHrAdmin() && isValidId(contractId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /employee_transfers/{transferId} {
+      allow get: if isActiveUser() && isValidId(transferId) && (hasDepartmentScope(existing().fromDepartmentId) || hasDepartmentScope(existing().toDepartmentId));
+      allow list: if canListScopedResource();
+      allow create: if (isHrAdmin() || isDepartmentAdmin(incoming().fromDepartmentId)) && isValidId(transferId) && isValidOrgMeta(incoming());
+      allow update: if (isHrAdmin() || isDepartmentAdmin(existing().fromDepartmentId) || isDepartmentAdmin(existing().toDepartmentId)) && isValidId(transferId) && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    match /employee_appointments/{appointmentId} {
+      allow get: if isActiveUser() && isValidId(appointmentId) && hasDepartmentScope(existing().departmentId);
+      allow list: if canListScopedResource();
+      allow create, update: if isHrAdmin() && isValidId(appointmentId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /employee_status_history/{historyId} {
+      allow get: if isActiveUser() && isValidId(historyId) && hasDepartmentScope(existing().departmentId);
+      allow list: if canListScopedResource();
+      allow create: if isHrAdmin() && isValidId(historyId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // DATA IMPORT CENTER (PHASE 04)
+    // =========================================================================
+    match /import_jobs/{jobId} {
+      allow get: if (isHrAdmin() || isSuperAdmin()) && isValidId(jobId);
+      allow list: if isHrAdmin() || isSuperAdmin();
+      allow create: if (isHrAdmin() || isSuperAdmin()) && isValidId(jobId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if (isHrAdmin() || isSuperAdmin()) && isValidId(jobId) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'approvedBy', 'updatedAt', 'version', 'validRows', 'invalidRows', 'duplicateRows']);
+      allow delete: if false;
+
+      match /rows/{rowId} {
+        allow get: if (isHrAdmin() || isSuperAdmin()) && isValidId(jobId) && isValidId(rowId) &&
+          exists(/databases/$(database)/documents/import_jobs/$(jobId));
+        allow list: if isHrAdmin() || isSuperAdmin();
+        allow create: if (isHrAdmin() || isSuperAdmin()) && isValidId(jobId) && isValidId(rowId) &&
+          exists(/databases/$(database)/documents/import_jobs/$(jobId)) &&
+          hasNoRestrictedKeys(incoming()) &&
+          incoming().jobId == jobId &&
+          incoming().createdBy == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // ATTENDANCE, SCHEDULES, HOLIDAYS, LEAVE, OT (PHASES 06, 07, 08)
+    // =========================================================================
+    match /attendance_events/{eventId} {
+      allow get: if isActiveUser() && isValidId(eventId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource();
+      allow create: if isActiveUser() && isValidId(eventId) &&
+        isValidOrgMeta(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().sourceMethod in ['WEB', 'QR', 'GPS', 'USB_IMPORT', 'ZKTECO_K50', 'CORRECTION'];
+      allow update, delete: if false;
+    }
+
+    match /attendance_corrections/{correctionId} {
+      allow get: if isActiveUser() && isValidId(correctionId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource();
+      allow create: if isActiveUser() && isValidId(correctionId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid && incoming().status == 'SUBMITTED';
+      allow update: if isActiveUser() && isValidId(correctionId) && (isHrAdmin() || isDepartmentAdmin(existing().departmentId)) && incoming().createdBy != request.auth.uid;
+      allow delete: if false;
+    }
+
+    function isValidDeviceSyncLog(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'deviceId', 'deviceIdentifier', 'deviceModel',
+          'modality', 'syncTrigger', 'status', 'recordsFetched', 'recordsCommitted',
+          'duplicatesSkipped', 'retryCount', 'maxRetries', 'latencyMs',
+          'biometricTemplatesCollected', 'startedAt', 'createdAt', 'createdBy'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'deviceId', 'deviceIdentifier', 'deviceModel',
+          'modality', 'syncTrigger', 'status', 'recordsFetched', 'recordsCommitted',
+          'duplicatesSkipped', 'retryCount', 'maxRetries', 'latencyMs',
+          'errorCode', 'errorMessage', 'biometricTemplatesCollected', 'parentLogId',
+          'retriedByUid', 'retriedAt', 'startedAt', 'completedAt', 'createdAt', 'createdBy'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 64 &&
+        data.deviceIdentifier is string && data.deviceIdentifier.size() >= 1 && data.deviceIdentifier.size() <= 64 &&
+        data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 64 &&
+        data.modality in ['FINGERPRINT', 'FACE_RECOGNITION', 'MULTI_BIOMETRIC', 'USB_FALLBACK'] &&
+        data.syncTrigger in ['SCHEDULED', 'WEBHOOK', 'MANUAL_SYNC', 'MANUAL_RETRY', 'USB_FALLBACK'] &&
+        data.status in ['SUCCESS', 'PARTIAL', 'FAILED', 'RETRYING', 'QUEUED'] &&
+        data.recordsFetched is number && data.recordsFetched >= 0 &&
+        data.recordsCommitted is number && data.recordsCommitted >= 0 &&
+        data.duplicatesSkipped is number && data.duplicatesSkipped >= 0 &&
+        data.retryCount is number && data.retryCount >= 0 && data.retryCount <= 100 &&
+        data.maxRetries is number && data.maxRetries >= 0 && data.maxRetries <= 100 &&
+        data.latencyMs is number && data.latencyMs >= 0 &&
+        data.biometricTemplatesCollected is number && data.biometricTemplatesCollected == 0 &&
+        data.startedAt is string && data.startedAt.size() <= 64 &&
+        (!('errorCode' in data) || (data.errorCode is string && data.errorCode.size() <= 64)) &&
+        (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 500)) &&
+        (!('parentLogId' in data) || (data.parentLogId is string && data.parentLogId.size() <= 64)) &&
+        (!('retriedByUid' in data) || (data.retriedByUid is string && data.retriedByUid.size() <= 128)) &&
+        (!('retriedAt' in data) || (data.retriedAt is string && data.retriedAt.size() <= 64)) &&
+        (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 64));
+    }
+
+    match /devices/{deviceId} {
+      allow get: if isActiveUser() && isValidId(deviceId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if (isSuperAdmin() || isHrAdmin()) && isValidId(deviceId) && isValidOrgMeta(incoming()) && hasNoRestrictedKeys(incoming());
+      allow update: if (isSuperAdmin() || isHrAdmin() || isDepartmentAdmin(existing().departmentId)) &&
+        isValidId(deviceId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    match /device_sync_logs/{logId} {
+      allow get: if isActiveUser() && isValidId(logId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource();
+      allow create: if (isSuperAdmin() || isHrAdmin() || isDepartmentAdmin(incoming().departmentId)) &&
+        isValidId(logId) &&
+        isValidDeviceSyncLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if (isSuperAdmin() || isHrAdmin() || isDepartmentAdmin(existing().departmentId)) &&
+        isValidId(logId) &&
+        isValidDeviceSyncLog(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'recordsFetched', 'recordsCommitted', 'duplicatesSkipped',
+          'retryCount', 'latencyMs', 'errorCode', 'errorMessage',
+          'retriedByUid', 'retriedAt', 'completedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /qr_sessions/{sessionId} {
+      allow get: if isActiveUser() && isValidId(sessionId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if (isSuperAdmin() || isHrAdmin() || isDepartmentAdmin(incoming().departmentId)) && isValidId(sessionId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /geofences/{geofenceId} {
+      allow get: if isActiveUser() && isValidId(geofenceId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if (isSuperAdmin() || isHrAdmin()) && isValidId(geofenceId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /shift_templates/{templateId} {
+      allow get: if isActiveUser() && isValidId(templateId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if (isSuperAdmin() || isHrAdmin()) && isValidId(templateId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /shift_assignments/{assignmentId} {
+      allow get: if isActiveUser() && isValidId(assignmentId) && hasDepartmentScope(existing().departmentId);
+      allow list: if canListScopedResource();
+      allow create, update: if (isHrAdmin() || isDepartmentAdmin(incoming().departmentId)) && isValidId(assignmentId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /holidays/{holidayId} {
+      allow get: if isActiveUser() && isValidId(holidayId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if (isSuperAdmin() || isHrAdmin()) && isValidId(holidayId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /leave_types/{leaveTypeId} {
+      allow get: if isActiveUser() && isValidId(leaveTypeId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if (isSuperAdmin() || isHrAdmin()) && isValidId(leaveTypeId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /leave_requests/{leaveRequestId} {
+      allow get: if isActiveUser() && isValidId(leaveRequestId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource();
+      allow create: if isActiveUser() && isValidId(leaveRequestId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if isActiveUser() && isValidId(leaveRequestId) && (
+        (existing().createdBy == request.auth.uid && incoming().status == 'CANCELLED') ||
+        ((isHrAdmin() || isDepartmentAdmin(existing().departmentId)) && incoming().createdBy != request.auth.uid)
+      );
+      allow delete: if false;
+    }
+
+    match /leave_balances/{balanceId} {
+      allow get: if isActiveUser() && isValidId(balanceId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource();
+      allow create, update: if (isHrAdmin() || isDepartmentAdmin(incoming().departmentId)) && isValidId(balanceId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /overtime_requests/{otRequestId} {
+      allow get: if isActiveUser() && isValidId(otRequestId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource();
+      allow create: if isActiveUser() && isValidId(otRequestId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if isActiveUser() && isValidId(otRequestId) && (isHrAdmin() || isDepartmentAdmin(existing().departmentId)) && incoming().createdBy != request.auth.uid;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // PAYROLL & PAYSLIPS (PHASE 09) — STRICT MAKER-CHECKER & FIELD PROTECTION
+    // =========================================================================
+    match /payroll_policies/{policyId} {
+      allow get: if isActiveUser() && isValidId(policyId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if (isPayrollAuthorized() || isSuperAdmin()) && isValidId(policyId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /payroll_records/{recordId} {
+      allow get: if isActiveUser() && isValidId(recordId) && (
+        existing().linkedUserId == request.auth.uid ||
+        isPayrollAuthorized()
+      );
+      allow list: if isActiveUser() && (
+        isPayrollAuthorized() ||
+        resource.data.linkedUserId == request.auth.uid
+      );
+      allow create: if isPayrollAuthorized() && isValidId(recordId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if isPayrollAuthorized() && isValidId(recordId) &&
+        existing().status != 'LOCKED' &&
+        existing().status != 'PAID' &&
+        (incoming().status != 'APPROVED' || existing().createdBy != request.auth.uid);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // KPI, TRAINING, WELFARE, TRAVEL (PHASES 10, 11, 12)
+    // =========================================================================
+    match /kpi_evaluations/{evalId} {
+      allow get: if isActiveUser() && isValidId(evalId) && (existing().linkedUserId == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource() || (isActiveUser() && resource.data.linkedUserId == request.auth.uid);
+      allow create: if isActiveUser() && isValidId(evalId) && isValidOrgMeta(incoming()) && hasNoRestrictedKeys(incoming());
+      allow update: if isActiveUser() && isValidId(evalId) && hasNoRestrictedKeys(incoming()) && (existing().linkedUserId == request.auth.uid || isHrAdmin() || isDepartmentAdmin(existing().departmentId));
+      allow delete: if false;
+    }
+
+    match /training_enrollments/{enrollmentId} {
+      allow get: if isActiveUser() && isValidId(enrollmentId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource();
+      allow create, update: if (isHrAdmin() || isDepartmentAdmin(incoming().departmentId) || incoming().createdBy == request.auth.uid) && isValidId(enrollmentId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /benefit_requests/{benefitId} {
+      allow get: if isActiveUser() && isValidId(benefitId) && (existing().createdBy == request.auth.uid || isHrAdmin() || isDepartmentAdmin(existing().departmentId));
+      allow list: if canListScopedResource();
+      allow create: if isActiveUser() && isValidId(benefitId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if (isHrAdmin() || isDepartmentAdmin(existing().departmentId)) && isValidId(benefitId) && incoming().createdBy != request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /business_trips/{tripId} {
+      allow get: if isActiveUser() && isValidId(tripId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource();
+      allow create: if isActiveUser() && isValidId(tripId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if (isHrAdmin() || isDepartmentAdmin(existing().departmentId) || isPayrollAuthorized() || existing().createdBy == request.auth.uid) && isValidId(tripId);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // DOCUMENTS, PROCUREMENT, CONTRACTS, ASSETS, FLEET (PHASES 13-17)
+    // =========================================================================
+    match /documents/{docId} {
+      allow get: if isActiveUser() && isValidId(docId) && (
+        existing().classification == 'PUBLIC' ||
+        existing().createdBy == request.auth.uid ||
+        hasDepartmentScope(existing().departmentId)
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin() ||
+        isHrAdmin() ||
+        userRecord().roleTemplate in ['DOCUMENT_ADMIN', 'EXECUTIVE_USER', 'AUDITOR'] ||
+        resource.data.classification == 'PUBLIC' ||
+        resource.data.createdBy == request.auth.uid ||
+        resource.data.departmentId == userRecord().departmentId
+      );
+      allow create: if isActiveUser() && isValidId(docId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if isActiveUser() && isValidId(docId) && (isAdmin() || isDepartmentAdmin(existing().departmentId) || existing().createdBy == request.auth.uid);
+      allow delete: if false;
+    }
+
+    match /purchase_requests/{prId} {
+      allow get: if isActiveUser() && isValidId(prId) && hasDepartmentScope(existing().departmentId);
+      allow list: if canListScopedResource() || (isActiveUser() && userRecord().roleTemplate in ['PROCUREMENT_ADMIN', 'FINANCE_REVIEWER']);
+      allow create: if isActiveUser() && isValidId(prId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if isActiveUser() && isValidId(prId) && (isAdmin() || isDepartmentAdmin(existing().departmentId) || isPayrollAuthorized() || existing().createdBy == request.auth.uid);
+      allow delete: if false;
+    }
+
+    match /suppliers/{supplierId} {
+      allow get: if isActiveUser() && isValidId(supplierId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if isAdmin() && isValidId(supplierId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /contracts/{contractId} {
+      allow get: if isActiveUser() && isValidId(contractId) && hasDepartmentScope(existing().departmentId);
+      allow list: if canListScopedResource() || (isActiveUser() && userRecord().roleTemplate == 'CONTRACT_ADMIN');
+      allow create, update: if isAdmin() && isValidId(contractId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /assets/{assetId} {
+      allow get: if isActiveUser() && isValidId(assetId) && hasDepartmentScope(existing().departmentId);
+      allow list: if canListScopedResource() || (isActiveUser() && userRecord().roleTemplate == 'ASSET_ADMIN');
+      allow create, update: if isAdmin() && isValidId(assetId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /vehicles/{vehicleId} {
+      allow get: if isActiveUser() && isValidId(vehicleId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if isAdmin() && isValidId(vehicleId) && isValidOrgMeta(incoming());
+      allow delete: if false;
+    }
+
+    match /vehicle_bookings/{bookingId} {
+      allow get: if isActiveUser() && isValidId(bookingId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource() || (isActiveUser() && userRecord().roleTemplate == 'FLEET_ADMIN');
+      allow create: if isActiveUser() && isValidId(bookingId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if isActiveUser() && isValidId(bookingId) && (isAdmin() || isDepartmentAdmin(existing().departmentId) || existing().createdBy == request.auth.uid);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // NOTIFICATIONS, DELEGATIONS, INTEGRATION EVENTS, AUDIT LOGS, SETTINGS
+    // =========================================================================
+    match /notifications/{notificationId} {
+      allow get: if isActiveUser() && isValidId(notificationId) && (existing().recipientUid == request.auth.uid || isSuperAdmin());
+      allow list: if isActiveUser() && (resource.data.recipientUid == request.auth.uid || isSuperAdmin());
+      allow create: if isActiveUser() && isValidId(notificationId) && isValidOrgMeta(incoming());
+      allow update: if isActiveUser() && isValidId(notificationId) && existing().recipientUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if false;
+    }
+
+    match /workflow_delegations/{delegationId} {
+      allow get: if isActiveUser() && isValidId(delegationId) && (existing().delegatorUid == request.auth.uid || existing().delegateUid == request.auth.uid || isSuperAdmin());
+      allow list: if isActiveUser() && (resource.data.delegatorUid == request.auth.uid || resource.data.delegateUid == request.auth.uid || isSuperAdmin());
+      allow create, update: if isActiveUser() && isValidId(delegationId) && (incoming().delegatorUid == request.auth.uid || isSuperAdmin());
+      allow delete: if false;
+    }
+
+    match /integration_events/{eventId} {
+      allow get: if isActiveUser() && isValidId(eventId);
+      allow list: if isActiveUser() && (isSuperAdmin() || isHrAdmin() || userRecord().category == 'ADMIN');
+      allow create: if isActiveUser() && isValidId(eventId) && isValidOrgMeta(incoming());
+      allow update: if isAdmin() && isValidId(eventId);
+      allow delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if (isSuperAdmin() || isHrAdmin() || (isActiveUser() && userRecord().roleTemplate == 'AUDITOR')) && isValidId(logId);
+      allow list: if isSuperAdmin() || isHrAdmin() || (isActiveUser() && userRecord().roleTemplate == 'AUDITOR');
+      allow create: if isActiveUser() && isValidId(logId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /system_settings/{settingId} {
+      allow get: if isActiveUser() && isValidId(settingId);
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create, update: if isSuperAdmin() && isValidId(settingId) && incoming().organizationId == 'LHSE';
+      allow delete: if false;
+    }
+
+    function isValidDepartmentBudget(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'fiscalYear',
+          'procurementBudgetLak', 'travelAndOpsBudgetLak', 'payrollBudgetLak',
+          'totalBudgetLak', 'status', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'fiscalYear',
+          'procurementBudgetLak', 'travelAndOpsBudgetLak', 'payrollBudgetLak',
+          'totalBudgetLak', 'notes', 'status', 'approvedBy',
+          'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.departmentId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.fiscalYear is number && data.fiscalYear >= 2020 && data.fiscalYear <= 2100 &&
+        data.procurementBudgetLak is number && data.procurementBudgetLak >= 0 && data.procurementBudgetLak <= 1000000000000 &&
+        data.travelAndOpsBudgetLak is number && data.travelAndOpsBudgetLak >= 0 && data.travelAndOpsBudgetLak <= 1000000000000 &&
+        data.payrollBudgetLak is number && data.payrollBudgetLak >= 0 && data.payrollBudgetLak <= 1000000000000 &&
+        data.totalBudgetLak is number && data.totalBudgetLak >= 0 && data.totalBudgetLak <= 3000000000000 &&
+        data.status in ['ACTIVE', 'ARCHIVED'] &&
+        data.version is number && data.version >= 1 && data.version <= 1000000 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 128)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    match /department_budgets/{budgetId} {
+      allow get: if isActiveUser() && isValidId(budgetId) && (
+        hasDepartmentScope(existing().departmentId) ||
+        userRecord().roleTemplate in ['FINANCE_REVIEWER', 'PAYROLL_ADMIN', 'PROCUREMENT_ADMIN']
+      );
+      allow list: if canListScopedResource() || (
+        isActiveUser() &&
+        userRecord().roleTemplate in ['FINANCE_REVIEWER', 'PAYROLL_ADMIN', 'PROCUREMENT_ADMIN']
+      );
+      allow create: if (isSuperAdmin() || isHrAdmin() || isPayrollAuthorized()) &&
+        isValidId(budgetId) &&
+        isValidDepartmentBudget(incoming()) &&
+        incoming().id == budgetId &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if (isSuperAdmin() || isHrAdmin() || isPayrollAuthorized()) &&
+        isValidId(budgetId) &&
+        isValidDepartmentBudget(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fiscalYear', 'procurementBudgetLak', 'travelAndOpsBudgetLak',
+          'payrollBudgetLak', 'totalBudgetLak', 'notes', 'status',
+          'approvedBy', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidEmployeeSkill(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'employeeId',
+          'skillName', 'category', 'proficiencyLevel', 'certified',
+          'status', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'employeeId', 'linkedUserId',
+          'skillName', 'category', 'proficiencyLevel', 'targetLevel',
+          'certified', 'certificationName', 'certificateNumber',
+          'issuedDate', 'expiryDate', 'status', 'verifiedBy',
+          'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.departmentId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 64 &&
+        data.skillName is string && data.skillName.size() >= 1 && data.skillName.size() <= 120 &&
+        data.category in ['TECHNICAL', 'FINANCE_AUDIT', 'LEADERSHIP', 'SAFETY_COMPLIANCE', 'LANGUAGE_IT', 'OPERATIONS'] &&
+        data.proficiencyLevel is number && data.proficiencyLevel >= 1 && data.proficiencyLevel <= 4 &&
+        (!('targetLevel' in data) || (data.targetLevel is number && data.targetLevel >= 1 && data.targetLevel <= 4)) &&
+        data.certified is bool &&
+        (!('linkedUserId' in data) || (data.linkedUserId is string && data.linkedUserId.size() <= 128)) &&
+        (!('certificationName' in data) || (data.certificationName is string && data.certificationName.size() <= 160)) &&
+        (!('certificateNumber' in data) || (data.certificateNumber is string && data.certificateNumber.size() <= 64)) &&
+        (!('issuedDate' in data) || (data.issuedDate is string && data.issuedDate.size() <= 32)) &&
+        (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 32)) &&
+        (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 128)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.status in ['ACTIVE', 'ARCHIVED'] &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /employee_skills/{skillId} {
+      allow get: if isActiveUser() && isValidId(skillId) && (
+        existing().linkedUserId == request.auth.uid ||
+        existing().createdBy == request.auth.uid ||
+        hasDepartmentScope(existing().departmentId)
+      );
+      allow list: if canListScopedResource() || (
+        isActiveUser() &&
+        resource.data.linkedUserId == request.auth.uid
+      );
+      allow create: if isActiveUser() &&
+        isValidId(skillId) &&
+        isValidEmployeeSkill(incoming()) &&
+        incoming().id == skillId &&
+        incoming().createdBy == request.auth.uid &&
+        (
+          isHrAdmin() ||
+          isDepartmentAdmin(incoming().departmentId) ||
+          incoming().linkedUserId == request.auth.uid
+        );
+      allow update: if isActiveUser() &&
+        isValidId(skillId) &&
+        isValidEmployeeSkill(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        (
+          isHrAdmin() ||
+          isDepartmentAdmin(existing().departmentId) ||
+          (existing().createdBy == request.auth.uid && existing().linkedUserId == request.auth.uid)
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'departmentId', 'linkedUserId', 'skillName', 'category',
+          'proficiencyLevel', 'targetLevel', 'certified',
+          'certificationName', 'certificateNumber', 'issuedDate',
+          'expiryDate', 'status', 'verifiedBy', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+  }
+}

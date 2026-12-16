@@ -1,0 +1,470 @@
+import crypto from 'node:crypto';
+import type {
+  KpiIndicatorScore,
+  ReportingRelationship,
+  ShiftTemplateRecord,
+  VehicleBookingRecord,
+  EmploymentStatus
+} from '../../src/types/enterprise.ts';
+
+/**
+ * PHASE 03: Acyclic Reporting Relationship Guard
+ */
+export function wouldCreateReportingCycle(
+  existingEdges: ReportingRelationship[],
+  unitId: string,
+  reportsToUnitId: string
+): boolean {
+  if (unitId === reportsToUnitId) return true;
+  const activeEdges = existingEdges.filter((e) => e.status === 'ACTIVE');
+  const adjacency = new Map<string, string>();
+  for (const edge of activeEdges) {
+    adjacency.set(edge.unitId, edge.reportsToUnitId);
+  }
+  adjacency.set(unitId, reportsToUnitId);
+
+  const visited = new Set<string>();
+  let current: string | undefined = unitId;
+  while (current) {
+    if (visited.has(current)) return true;
+    visited.add(current);
+    current = adjacency.get(current);
+  }
+  return false;
+}
+
+/**
+ * PHASE 05: Approved Employee Lifecycle State Transitions
+ */
+const ALLOWED_STATUS_TRANSITIONS: Record<EmploymentStatus, EmploymentStatus[]> = {
+  ACTIVE: ['ON_LEAVE', 'SUSPENDED', 'RESIGNED', 'RETIRED', 'TERMINATED'],
+  ON_LEAVE: ['ACTIVE', 'SUSPENDED', 'RESIGNED', 'RETIRED', 'TERMINATED'],
+  SUSPENDED: ['ACTIVE', 'RESIGNED', 'TERMINATED'],
+  RESIGNED: [],
+  RETIRED: [],
+  TERMINATED: []
+};
+
+export function isAllowedEmploymentTransition(from: EmploymentStatus, to: EmploymentStatus): boolean {
+  if (from === to) return true;
+  return ALLOWED_STATUS_TRANSITIONS[from]?.includes(to) ?? false;
+}
+
+/**
+ * PHASE 06: Signed QR Attendance Sessions + Haversine Geofence + ZKTeco USB Log Parser
+ */
+const QR_SIGNING_SECRET = process.env.QR_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+export function signQrPayload(sessionId: string, departmentId: string, nonce: string, expiresAt: string): string {
+  return crypto
+    .createHmac('sha256', QR_SIGNING_SECRET)
+    .update(`${sessionId}|${departmentId}|${nonce}|${expiresAt}`)
+    .digest('hex');
+}
+
+export function verifyQrSignature(
+  sessionId: string,
+  departmentId: string,
+  nonce: string,
+  expiresAt: string,
+  signature: string
+): boolean {
+  const expected = signQrPayload(sessionId, departmentId, nonce, expiresAt);
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(signature || '', 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function calculateHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c);
+}
+
+export interface ParsedUsbAttendanceRow {
+  devicePin: string;
+  timestampIso: string;
+  workDate: string;
+  eventType: 'CHECK_IN' | 'CHECK_OUT';
+}
+
+export function parseZktecoUsbLog(rawText: string): ParsedUsbAttendanceRow[] {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const results: ParsedUsbAttendanceRow[] = [];
+
+  for (const line of lines) {
+    // Support standard ZKTeco attlog.dat (tab-separated) or CSV: pin, datetime, state
+    const parts = line.includes('\t') ? line.split('\t') : line.split(',');
+    if (parts.length < 2) continue;
+    const devicePin = parts[0].trim();
+    const rawTime = parts[1].trim();
+    if (!devicePin || !/^\d{4}-\d{2}-\d{2}/.test(rawTime)) continue;
+    const stateCode = (parts[3] ?? parts[2] ?? '0').trim();
+    const parsedDate = new Date(rawTime.includes('T') ? rawTime : `${rawTime.replace(' ', 'T')}+07:00`);
+    if (Number.isNaN(parsedDate.getTime())) continue;
+    results.push({
+      devicePin,
+      timestampIso: parsedDate.toISOString(),
+      workDate: rawTime.slice(0, 10),
+      eventType: stateCode === '1' || stateCode.toUpperCase() === 'OUT' ? 'CHECK_OUT' : 'CHECK_IN'
+    });
+  }
+  return results;
+}
+
+export interface DeviceSyncEvaluationInput {
+  deviceId: string;
+  deviceIdentifier: string;
+  deviceModel: string;
+  modality: 'FINGERPRINT' | 'FACE_RECOGNITION' | 'MULTI_BIOMETRIC' | 'USB_FALLBACK';
+  connectionStatus: 'NOT_CONFIGURED' | 'DISCONNECTED' | 'ONLINE';
+  gatewayEndpoint?: string;
+  syncTrigger: 'SCHEDULED' | 'WEBHOOK' | 'MANUAL_SYNC' | 'MANUAL_RETRY' | 'USB_FALLBACK';
+  retryCount: number;
+  maxRetries: number;
+  forceOverride?: boolean;
+  rawBatchText?: string;
+  existingIdempotencyKeys?: string[];
+  gatewayReachable?: boolean;
+  gatewayErrorCode?: string;
+  gatewayErrorMessage?: string;
+}
+
+export interface DeviceSyncEvaluationResult {
+  status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
+  recordsFetched: number;
+  recordsCommitted: number;
+  duplicatesSkipped: number;
+  nextRetryCount: number;
+  biometricTemplatesCollected: 0;
+  errorCode?: string;
+  errorMessage?: string;
+  parsedEvents: ParsedUsbAttendanceRow[];
+}
+
+export function evaluateDeviceSyncAttempt(
+  input: DeviceSyncEvaluationInput
+): DeviceSyncEvaluationResult {
+  const nextRetryCount =
+    input.syncTrigger === 'MANUAL_RETRY' ? input.retryCount + 1 : input.retryCount;
+
+  if (
+    input.syncTrigger === 'MANUAL_RETRY' &&
+    input.retryCount >= input.maxRetries &&
+    !input.forceOverride
+  ) {
+    return {
+      status: 'FAILED',
+      recordsFetched: 0,
+      recordsCommitted: 0,
+      duplicatesSkipped: 0,
+      nextRetryCount: input.retryCount,
+      biometricTemplatesCollected: 0,
+      errorCode: 'MAX_RETRIES_EXCEEDED',
+      errorMessage: `Retry limit (${input.maxRetries}) reached for ${input.deviceIdentifier}. Use Force Retry or inspect local gateway connection.`,
+      parsedEvents: []
+    };
+  }
+
+  if (input.connectionStatus === 'NOT_CONFIGURED' && !input.rawBatchText?.trim()) {
+    return {
+      status: 'FAILED',
+      recordsFetched: 0,
+      recordsCommitted: 0,
+      duplicatesSkipped: 0,
+      nextRetryCount,
+      biometricTemplatesCollected: 0,
+      errorCode: 'GATEWAY_NOT_CONFIGURED',
+      errorMessage: `Terminal ${input.deviceIdentifier} (${input.deviceModel}) is marked NOT_CONFIGURED. Set Gateway Endpoint & ONLINE status or attach buffered punch log.`,
+      parsedEvents: []
+    };
+  }
+
+  if (input.connectionStatus === 'DISCONNECTED' && !input.rawBatchText?.trim()) {
+    return {
+      status: 'FAILED',
+      recordsFetched: 0,
+      recordsCommitted: 0,
+      duplicatesSkipped: 0,
+      nextRetryCount,
+      biometricTemplatesCollected: 0,
+      errorCode: 'DEVICE_UNREACHABLE',
+      errorMessage: `Terminal ${input.deviceIdentifier} heartbeat is DISCONNECTED. Verify LAN/ADMS gateway reachability and retry.`,
+      parsedEvents: []
+    };
+  }
+
+  if (input.gatewayReachable === false) {
+    return {
+      status: 'FAILED',
+      recordsFetched: 0,
+      recordsCommitted: 0,
+      duplicatesSkipped: 0,
+      nextRetryCount,
+      biometricTemplatesCollected: 0,
+      errorCode: input.gatewayErrorCode || 'GATEWAY_UNREACHABLE',
+      errorMessage:
+        input.gatewayErrorMessage ||
+        `Gateway endpoint for ${input.deviceIdentifier} did not respond.`,
+      parsedEvents: []
+    };
+  }
+
+  if (input.rawBatchText && input.rawBatchText.trim()) {
+    const rawLines = input.rawBatchText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const parsed = parseZktecoUsbLog(input.rawBatchText);
+    const existingSet = new Set(input.existingIdempotencyKeys || []);
+    const newEvents: ParsedUsbAttendanceRow[] = [];
+    let duplicatesSkipped = 0;
+
+    for (const row of parsed) {
+      const key = `${row.devicePin}_${row.workDate}_${row.eventType}_${row.timestampIso}`;
+      if (existingSet.has(key)) {
+        duplicatesSkipped++;
+      } else {
+        existingSet.add(key);
+        newEvents.push(row);
+      }
+    }
+
+    const hadMalformedLines = rawLines.length > parsed.length;
+    return {
+      status: parsed.length === 0 ? 'FAILED' : hadMalformedLines ? 'PARTIAL' : 'SUCCESS',
+      recordsFetched: parsed.length,
+      recordsCommitted: newEvents.length,
+      duplicatesSkipped,
+      nextRetryCount,
+      biometricTemplatesCollected: 0,
+      errorCode:
+        parsed.length === 0
+          ? 'EMPTY_OR_MALFORMED_BATCH'
+          : hadMalformedLines
+          ? 'PARTIAL_PARSE_SKIPPED'
+          : undefined,
+      errorMessage:
+        parsed.length === 0
+          ? 'No valid timestamp/PIN attendance rows detected in terminal batch payload.'
+          : hadMalformedLines
+          ? `Skipped ${rawLines.length - parsed.length} malformed line(s) while keeping valid punches.`
+          : undefined,
+      parsedEvents: newEvents
+    };
+  }
+
+  if (!input.gatewayEndpoint?.trim()) {
+    return {
+      status: 'FAILED',
+      recordsFetched: 0,
+      recordsCommitted: 0,
+      duplicatesSkipped: 0,
+      nextRetryCount,
+      biometricTemplatesCollected: 0,
+      errorCode: 'MISSING_GATEWAY_ENDPOINT',
+      errorMessage: `Terminal ${input.deviceIdentifier} is ONLINE but has no gateway endpoint configured.`,
+      parsedEvents: []
+    };
+  }
+
+  return {
+    status: 'SUCCESS',
+    recordsFetched: 0,
+    recordsCommitted: 0,
+    duplicatesSkipped: 0,
+    nextRetryCount,
+    biometricTemplatesCollected: 0,
+    parsedEvents: []
+  };
+}
+
+/**
+ * PHASE 07: Schedule-to-Attendance Reproducible Calculator (supports overnight shifts)
+ */
+function parseTimeToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+export interface AttendanceScheduleCalculation {
+  scheduledMinutes: number;
+  actualWorkedMinutes: number;
+  lateMinutes: number;
+  earlyDepartureMinutes: number;
+  breakMinutes: number;
+  potentialOvertimeMinutes: number;
+  missingEvents: string[];
+}
+
+export function calculateScheduleAttendance(
+  shift: Pick<ShiftTemplateRecord, 'startTime' | 'endTime' | 'isOvernight' | 'breakMinutes' | 'graceMinutes'>,
+  checkInIso?: string,
+  checkOutIso?: string
+): AttendanceScheduleCalculation {
+  const startMins = parseTimeToMinutes(shift.startTime);
+  let endMins = parseTimeToMinutes(shift.endTime);
+  if (shift.isOvernight || endMins <= startMins) {
+    endMins += 24 * 60;
+  }
+  const scheduledGross = endMins - startMins;
+  const scheduledMinutes = Math.max(0, scheduledGross - shift.breakMinutes);
+
+  const missingEvents: string[] = [];
+  if (!checkInIso) missingEvents.push('MISSING_CHECK_IN');
+  if (!checkOutIso) missingEvents.push('MISSING_CHECK_OUT');
+
+  if (!checkInIso || !checkOutIso) {
+    return {
+      scheduledMinutes,
+      actualWorkedMinutes: 0,
+      lateMinutes: 0,
+      earlyDepartureMinutes: 0,
+      breakMinutes: shift.breakMinutes,
+      potentialOvertimeMinutes: 0,
+      missingEvents
+    };
+  }
+
+  const inDate = new Date(checkInIso);
+  const outDate = new Date(checkOutIso);
+  // Convert UTC date to Asia/Vientiane (+07:00) minutes of day
+  const toVientianeMins = (d: Date) => {
+    const shifted = new Date(d.getTime() + 7 * 3600 * 1000);
+    return shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
+  };
+
+  const inMins = toVientianeMins(inDate);
+  let outMins = toVientianeMins(outDate);
+  if (outDate.getTime() < inDate.getTime()) {
+    outMins = inMins;
+  } else if (outMins < inMins || shift.isOvernight) {
+    const dayDiff = Math.round((outDate.getTime() - inDate.getTime()) / 60000);
+    outMins = inMins + dayDiff;
+  }
+
+  const grossWorked = Math.max(0, outMins - inMins);
+  const actualWorkedMinutes = Math.max(0, grossWorked - shift.breakMinutes);
+  const lateMinutes = Math.max(0, inMins - (startMins + shift.graceMinutes));
+  const earlyDepartureMinutes = Math.max(0, endMins - outMins);
+  const potentialOvertimeMinutes = Math.max(0, actualWorkedMinutes - scheduledMinutes);
+
+  return {
+    scheduledMinutes,
+    actualWorkedMinutes,
+    lateMinutes,
+    earlyDepartureMinutes,
+    breakMinutes: shift.breakMinutes,
+    potentialOvertimeMinutes,
+    missingEvents
+  };
+}
+
+/**
+ * PHASE 09: Decimal-safe LAK Payroll Engine
+ */
+export interface PayrollInput {
+  baseSalaryLak: number;
+  allowancesLak: number;
+  approvedOtLak: number;
+  bonusesLak: number;
+  deductionsLak: number;
+  taxRatePercent: number;
+  socialSecurityRatePercent: number;
+}
+
+export interface PayrollOutput {
+  grossEarningsLak: number;
+  taxLak: number;
+  socialSecurityLak: number;
+  netSalaryLak: number;
+}
+
+export function calculateDecimalSafePayroll(input: PayrollInput): PayrollOutput {
+  const base = Math.round(input.baseSalaryLak);
+  const allow = Math.round(input.allowancesLak);
+  const ot = Math.round(input.approvedOtLak);
+  const bonus = Math.round(input.bonusesLak);
+  const deductions = Math.round(input.deductionsLak);
+
+  const grossEarningsLak = base + allow + ot + bonus;
+  const taxLak = Math.round((grossEarningsLak * Math.round(input.taxRatePercent * 100)) / 10000);
+  const socialSecurityLak = Math.round((grossEarningsLak * Math.round(input.socialSecurityRatePercent * 100)) / 10000);
+  const netSalaryLak = Math.max(0, grossEarningsLak - deductions - taxLak - socialSecurityLak);
+
+  return {
+    grossEarningsLak,
+    taxLak,
+    socialSecurityLak,
+    netSalaryLak
+  };
+}
+
+/**
+ * PHASE 10: Weighted KPI Validator & Calculator
+ */
+export function calculateWeightedKpiScore(indicators: KpiIndicatorScore[]): {
+  validWeightSum: boolean;
+  totalWeight: number;
+  weightedScore: number;
+} {
+  const totalWeight = indicators.reduce((acc, item) => acc + Number(item.weightPercent || 0), 0);
+  const validWeightSum = Math.abs(totalWeight - 100) < 0.001;
+  const weightedScore = Number(
+    indicators
+      .reduce((acc, item) => acc + (Number(item.supervisorScore || 0) * Number(item.weightPercent || 0)) / 100, 0)
+      .toFixed(2)
+  );
+  return { validWeightSum, totalWeight, weightedScore };
+}
+
+/**
+ * PHASE 16: Reproducible Asset Depreciation Calculator (non-posting)
+ */
+export function calculateStraightLineDepreciation(
+  acquisitionCostLak: number,
+  residualValueLak: number,
+  usefulLifeYears: number,
+  monthsElapsed: number
+): { annualDepreciationLak: number; monthlyDepreciationLak: number; bookValueLak: number } {
+  if (usefulLifeYears <= 0) {
+    return { annualDepreciationLak: 0, monthlyDepreciationLak: 0, bookValueLak: acquisitionCostLak };
+  }
+  const depreciable = Math.max(0, Math.round(acquisitionCostLak - residualValueLak));
+  const annualDepreciationLak = Math.round(depreciable / usefulLifeYears);
+  const monthlyDepreciationLak = Math.round(depreciable / (usefulLifeYears * 12));
+  const accumulated = Math.min(depreciable, monthlyDepreciationLak * Math.max(0, monthsElapsed));
+  return {
+    annualDepreciationLak,
+    monthlyDepreciationLak,
+    bookValueLak: Math.max(residualValueLak, Math.round(acquisitionCostLak - accumulated))
+  };
+}
+
+/**
+ * PHASE 17: Fleet Booking Conflict Guard
+ */
+export function hasVehicleBookingConflict(
+  existingBookings: VehicleBookingRecord[],
+  vehicleId: string,
+  startDate: string,
+  endDate: string,
+  excludeBookingId?: string
+): boolean {
+  return existingBookings.some((b) => {
+    if (b.id === excludeBookingId) return false;
+    if (b.vehicleId !== vehicleId) return false;
+    if (b.status === 'REJECTED' || b.status === 'COMPLETED' || b.status === 'RETURNED') return false;
+    return !(endDate < b.startDate || startDate > b.endDate);
+  });
+}

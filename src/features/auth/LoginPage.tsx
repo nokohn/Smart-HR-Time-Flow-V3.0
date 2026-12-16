@@ -1,0 +1,97 @@
+import React from 'react';
+import { useTranslation } from 'react-i18next';
+import { ShieldCheck, Globe, Sun, Moon, Building2, LockKeyhole } from 'lucide-react';
+import { signInWithPopup } from 'firebase/auth';
+import { auth, googleProvider } from '../../firebase';
+import { Button } from '../../components/ui';
+import type { LanguageCode, ThemeMode } from '../../types/enterprise';
+
+export const LoginPage: React.FC<{
+  lang: LanguageCode;
+  onToggleLang: () => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  errorMsg?: string | null;
+}> = ({ lang, onToggleLang, theme, onToggleTheme, errorMsg }) => {
+  const { t } = useTranslation();
+  const [loading, setLoading] = React.useState(false);
+  const [localError, setLocalError] = React.useState<string | null>(null);
+
+  const handleGoogleSignIn = async () => {
+    setLoading(true);
+    setLocalError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Sign-in cancelled or failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const activeError = errorMsg || localError;
+
+  return (
+    <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 flex flex-col justify-between p-4 sm:p-8">
+      <div className="flex items-center justify-between max-w-5xl w-full mx-auto">
+        <div className="flex items-center gap-2.5 text-[#0B2447] dark:text-slate-100">
+          <Building2 className="w-6 h-6 text-[#0755AD]" />
+          <span className="font-bold text-base tracking-tight whitespace-nowrap">
+            {t('app.name')}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={onToggleLang}>
+            <Globe className="w-4 h-4" />
+            <span>{lang === 'lo' ? 'LO / EN' : 'EN / LO'}</span>
+          </Button>
+          <Button variant="outline" size="sm" onClick={onToggleTheme} aria-label="Toggle theme">
+            {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+          </Button>
+        </div>
+      </div>
+
+      <main className="max-w-lg w-full mx-auto my-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 sm:p-8 space-y-6">
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-[#0755AD] dark:text-[#2196D3]">
+            {t('app.orgName')}
+          </p>
+          <h1 className="text-2xl font-bold text-[#0B2447] dark:text-slate-100 leading-snug">
+            {t('auth.signInTitle')}
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            {t('auth.signInSubtitle')}
+          </p>
+        </div>
+
+        <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-4">
+          {activeError && (
+            <div className="p-3.5 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-[#D64545] dark:text-rose-300">
+              {activeError}
+            </div>
+          )}
+
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
+            disabled={loading}
+            onClick={handleGoogleSignIn}
+          >
+            <LockKeyhole className="w-4 h-4" />
+            <span>{loading ? t('auth.signingIn') : t('auth.signInGoogle')}</span>
+          </Button>
+
+          <div className="flex items-start gap-2.5 text-xs text-slate-500 dark:text-slate-400 pt-2">
+            <ShieldCheck className="w-4 h-4 text-[#15966B] shrink-0 mt-0.5" />
+            <span>{t('auth.securityNotice')}</span>
+          </div>
+        </div>
+      </main>
+
+      <footer className="max-w-5xl w-full mx-auto text-center text-xs text-slate-500 dark:text-slate-400">
+        {t('app.orgName')} · {t('app.timezone')} · {t('app.currency')}
+      </footer>
+    </div>
+  );
+};

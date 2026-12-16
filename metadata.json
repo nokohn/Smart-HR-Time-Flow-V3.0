@@ -1,0 +1,6 @@
+{
+  "name": "Smart-HR-Time Flow V3.0 — LHSE Enterprise Management System",
+  "description": "Integrated Enterprise Management System for Lao State Enterprise Holding (LHSE) featuring HRM, Organization Master Data, Secure Data Import Center, RBAC, and bilingual Lao/English support.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

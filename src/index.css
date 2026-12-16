@@ -1,0 +1,67 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --lhse-navy: #0B2447;
+  --lhse-blue: #0755AD;
+  --lhse-accent: #2196D3;
+  --lhse-success: #15966B;
+  --lhse-warning: #E6A126;
+  --lhse-danger: #D64545;
+  --lhse-bg: #F3F6FA;
+  --lhse-surface: #FFFFFF;
+  --lhse-text: #172B4D;
+  --font-display: 'Plus Jakarta Sans', 'Noto Sans Lao', sans-serif;
+  --font-body: 'Plus Jakarta Sans', 'Noto Sans Lao', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+.dark {
+  --lhse-bg: #020617;
+  --lhse-surface: #0F172A;
+  --lhse-text: #F1F5F9;
+}
+
+body {
+  font-family: var(--font-body);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Ensure Lao vowels and tone marks render without clipping */
+:lang(lo),
+.font-lao {
+  font-family: 'Noto Sans Lao', 'Plus Jakarta Sans', sans-serif;
+  line-height: 1.65;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+}
