@@ -232,13 +232,15 @@ export const OrgHierarchyTree: React.FC<{
           }`}
         >
           <div className="flex items-center justify-between gap-2 mb-1.5">
-            <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-bold ${codeClass}`}>
+            <span className={`px-1.5 py-0.5 rounded text-xs font-mono-tabular font-bold ${codeClass}`}>
               {node.code}
             </span>
             {node.unitType !== 'ROOT' ? (
               <StatusBadge status={node.approvalStatus} />
             ) : (
-              <span className="text-[10px] font-mono-tabular text-sky-200 uppercase">Enterprise Root</span>
+              <span className="text-xs font-mono-tabular text-sky-200">
+                {lang === 'lo' ? 'ສູນກາງອົງກອນ' : 'Enterprise Root'}
+              </span>
             )}
           </div>
 
@@ -250,15 +252,15 @@ export const OrgHierarchyTree: React.FC<{
             {lang === 'lo' ? node.nameLo : node.nameEn}
           </div>
           <div
-            className={`text-[11px] truncate mt-0.5 ${
-              node.unitType === 'ROOT' ? 'text-sky-100/85' : 'text-slate-500 dark:text-slate-400'
+            className={`text-xs truncate mt-0.5 ${
+              node.unitType === 'ROOT' ? 'text-sky-100/85' : 'text-slate-700 dark:text-slate-300'
             }`}
           >
             {lang === 'lo' ? node.nameEn : node.nameLo}
           </div>
 
           <div
-            className={`mt-2.5 pt-2 border-t flex items-center justify-between text-[11px] font-mono-tabular ${
+            className={`mt-2.5 pt-2 border-t flex items-center justify-between text-xs font-mono-tabular ${
               node.unitType === 'ROOT'
                 ? 'border-white/20 text-sky-100'
                 : 'border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-300'
@@ -286,7 +288,7 @@ export const OrgHierarchyTree: React.FC<{
                 toggleCollapse(node.id);
               }}
               aria-label={isCollapsed ? 'Expand sub-units' : 'Collapse sub-units'}
-              className="mt-2 w-full flex items-center justify-center gap-1 py-1 rounded text-[10px] font-semibold bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/10 dark:hover:bg-white/15 transition-colors"
+              className="mt-2 w-full flex items-center justify-center gap-1 py-1 rounded text-xs font-semibold bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/10 dark:hover:bg-white/15 transition-colors"
             >
               {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
               <span>
@@ -313,7 +315,7 @@ export const OrgHierarchyTree: React.FC<{
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative w-60">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="search"
               value={treeSearch}
@@ -399,14 +401,14 @@ export const OrgHierarchyTree: React.FC<{
                 <StatusBadge status={selectedNode.approvalStatus} />
               </div>
               <h3 className="text-sm font-bold text-[#0B2447] dark:text-slate-100 mt-1.5">{selectedNode.nameLo}</h3>
-              <p className="text-xs text-slate-500">{selectedNode.nameEn}</p>
+              <p className="text-xs text-slate-700 dark:text-slate-300">{selectedNode.nameEn}</p>
             </div>
           </div>
 
           {/* Parent & Direct Children Navigation */}
           <div className="grid grid-cols-2 gap-2.5 text-xs">
             <div className="p-2.5 rounded-md bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-              <div className="text-[11px] text-slate-500">{lang === 'lo' ? 'ລາຍງານຕໍ່' : 'Reports To'}</div>
+              <div className="text-xs text-slate-700 dark:text-slate-300">{lang === 'lo' ? 'ລາຍງານຕໍ່' : 'Reports To'}</div>
               {selectedNode.parentId && nodeMap[selectedNode.parentId] ? (
                 <button
                   type="button"
@@ -420,8 +422,10 @@ export const OrgHierarchyTree: React.FC<{
               )}
             </div>
             <div className="p-2.5 rounded-md bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-              <div className="text-[11px] text-slate-500">{lang === 'lo' ? 'ໜ່ວຍງານລຸ່ມ' : 'Direct Reports'}</div>
-              <div className="font-mono-tabular font-semibold mt-0.5">{selectedNode.children.length} units</div>
+              <div className="text-xs text-slate-700 dark:text-slate-300">{lang === 'lo' ? 'ໜ່ວຍງານລຸ່ມ' : 'Direct Reports'}</div>
+              <div className="font-mono-tabular font-semibold mt-0.5">
+                {selectedNode.children.length} {lang === 'lo' ? 'ໜ່ວຍງານ' : 'units'}
+              </div>
             </div>
           </div>
 
@@ -455,7 +459,7 @@ export const OrgHierarchyTree: React.FC<{
                     key={ch.id}
                     type="button"
                     onClick={() => setSelectedId(ch.id)}
-                    className="px-2 py-1 rounded text-[11px] font-mono-tabular border border-slate-200 dark:border-slate-700 hover:border-[#0755AD] hover:bg-blue-50/50 dark:hover:bg-slate-800 transition-colors"
+                    className="px-2 py-1 rounded text-xs font-mono-tabular border border-slate-200 dark:border-slate-700 hover:border-[#0755AD] hover:bg-blue-50/50 dark:hover:bg-slate-800 transition-colors"
                   >
                     {ch.code} ({ch.employeeCount})
                   </button>
@@ -468,10 +472,10 @@ export const OrgHierarchyTree: React.FC<{
           <div className="space-y-2">
             <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
               <Users className="w-3.5 h-3.5 text-[#0755AD]" />
-              {lang === 'lo' ? 'ພະນັກງານໃນໜ່ວຍງານ (Live DB)' : 'Unit Staff Roster (Live DB)'} ({selectedNode.employeeCount})
+              {lang === 'lo' ? 'ພະນັກງານໃນໜ່ວຍງານ' : 'Unit Staff Roster (Live DB)'} ({selectedNode.employeeCount})
             </div>
             {selectedNode.employees.length === 0 ? (
-              <div className="text-[11px] text-slate-500 py-2">
+              <div className="text-xs text-slate-700 dark:text-slate-300 py-2">
                 {selectedNode.unitType === 'ROOT'
                   ? lang === 'lo'
                     ? `ພະນັກງານທັງໝົດໃນລະບົບ: ${employees.length} ຄົນ (ເລືອກພະແນກເພື່ອເບິ່ງລາຍຊື່)`
@@ -488,11 +492,11 @@ export const OrgHierarchyTree: React.FC<{
                     <div key={emp.id} className="px-3 py-2 text-xs flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="font-semibold truncate">{emp.fullNameLo}</div>
-                        <div className="text-[11px] text-slate-500 truncate">
+                        <div className="text-xs text-slate-700 dark:text-slate-300 truncate">
                           <span className="font-mono-tabular">{emp.employeeCode}</span> · {emp.jobPositionTitle || '—'}
                         </div>
                       </div>
-                      <div className="text-right text-[11px] text-slate-500 shrink-0 font-mono-tabular">
+                      <div className="text-right text-xs text-slate-700 dark:text-slate-300 shrink-0 font-mono-tabular">
                         <div>{formatGenderLabel(emp.gender, lang)}</div>
                         <div>{age !== null ? `${age} ${lang === 'lo' ? 'ປີ' : 'y'}` : '—'}</div>
                       </div>
@@ -512,9 +516,9 @@ export const OrgHierarchyTree: React.FC<{
                   {lang === 'lo' ? 'ຕຳແໜ່ງ' : 'Positions'} ({selectedNode.positions.length})
                 </div>
                 {selectedNode.positions.length === 0 ? (
-                  <div className="text-[11px] text-slate-400">—</div>
+                  <div className="text-xs text-slate-600 dark:text-slate-300">—</div>
                 ) : (
-                  <ul className="space-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                  <ul className="space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
                     {selectedNode.positions.slice(0, 4).map((p) => (
                       <li key={p.id} className="truncate">
                         <span className="font-mono-tabular font-semibold">{p.code}</span> · {lang === 'lo' ? p.titleLo : p.titleEn}
@@ -529,9 +533,9 @@ export const OrgHierarchyTree: React.FC<{
                   {lang === 'lo' ? 'ຫ້ອງການ' : 'Offices'} ({selectedNode.offices.length})
                 </div>
                 {selectedNode.offices.length === 0 ? (
-                  <div className="text-[11px] text-slate-400">—</div>
+                  <div className="text-xs text-slate-600 dark:text-slate-300">—</div>
                 ) : (
-                  <ul className="space-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                  <ul className="space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
                     {selectedNode.offices.slice(0, 4).map((o) => (
                       <li key={o.id} className="truncate">
                         <span className="font-mono-tabular font-semibold">{o.code}</span> · {lang === 'lo' ? o.nameLo : o.nameEn}

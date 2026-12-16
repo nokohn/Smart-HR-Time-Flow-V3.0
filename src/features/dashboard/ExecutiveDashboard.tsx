@@ -21,25 +21,43 @@ import {
   ShoppingCart,
   FileSignature,
   Package,
-  LayoutDashboard
+  LayoutDashboard,
+  Building2,
+  Layers,
+  GraduationCap,
+  UsersRound
 } from 'lucide-react';
 import { ChartCard, KpiCard, ModuleBanner, StatusBadge } from '../../components/ui';
 import { DepartmentBudgetChart } from '../../components/charts/DepartmentBudgetChart';
 import { DepartmentKpiTrendChart } from '../../components/charts/DepartmentKpiTrendChart';
+import { KpiEvaluationScorecards } from '../../components/charts/KpiEvaluationScorecards';
 import { LHSE_CHART_COLORS } from '../../components/charts/ModuleAnalyticsSection';
-import { formatLak } from '../../services/firestoreService';
+import { formatCurrencyLak, formatHours, translateRole } from '../../utils/laoLabels';
+import { formatDepartmentCode } from '../../services/firestoreService';
 import {
   categorizeEducationLevel,
   computeAgeYears,
   getAgeBracket
 } from '../../utils/demographics';
+import { buildDepartmentBudgetTracking } from '../../utils/budgetTracking';
+import { buildKpiEvaluationScorecards } from '../../utils/kpiScorecards';
+import { buildDepartmentalKpiTrends } from '../../utils/kpiTrends';
+import {
+  ExecutiveExportActions,
+  ExecutivePrintableReport,
+  type ExecutiveExportDataset
+} from './ExecutiveExportGenerator';
+import { DepartmentSummaryPdfModal } from '../reports/DepartmentSummaryPdfModal';
+import { BiometricSyncMonitorWidget } from '../../components/charts/BiometricSyncMonitorWidget';
 import type {
   AssetRecord,
+  AttendanceDeviceRecord,
   AttendanceEventRecord,
   BenefitRequestRecord,
   BusinessTripRecord,
   ContractRecord,
   DepartmentBudgetRecord,
+  DeviceSyncLogRecord,
   DocumentRecord,
   EmployeeRecord,
   KpiEvaluationRecord,
@@ -60,6 +78,8 @@ export const ExecutiveDashboard: React.FC<{
   units: OrganizationalUnit[];
   employees: EmployeeRecord[];
   attendanceEvents: AttendanceEventRecord[];
+  devices?: AttendanceDeviceRecord[];
+  deviceSyncLogs?: DeviceSyncLogRecord[];
   leaveRequests: LeaveRequestRecord[];
   overtimeRequests: OvertimeRequestRecord[];
   payrollRecords: PayrollRecordItem[];
@@ -74,12 +94,15 @@ export const ExecutiveDashboard: React.FC<{
   benefitRequests?: BenefitRequestRecord[];
   kpiEvaluations?: KpiEvaluationRecord[];
   selectedDepartment: string;
+  onOpenAttendanceMonitor?: () => void;
 }> = ({
   profile,
   lang,
   units,
   employees,
   attendanceEvents,
+  devices = [],
+  deviceSyncLogs = [],
   leaveRequests,
   overtimeRequests,
   payrollRecords,
@@ -93,9 +116,11 @@ export const ExecutiveDashboard: React.FC<{
   trainingEnrollments = [],
   benefitRequests = [],
   kpiEvaluations = [],
-  selectedDepartment
+  selectedDepartment,
+  onOpenAttendanceMonitor
 }) => {
   const { t } = useTranslation();
+  const [deptPdfOpen, setDeptPdfOpen] = React.useState(false);
 
   const filterByDept = <T extends { departmentId: string }>(arr: T[]) =>
     selectedDepartment === 'ALL' ? arr : arr.filter((i) => i.departmentId === selectedDepartment);
@@ -142,13 +167,13 @@ export const ExecutiveDashboard: React.FC<{
 
   const moduleCountChart = React.useMemo(() => {
     return [
-      { name: 'Documents', value: scopedDocs.length },
-      { name: 'Procurement', value: scopedPrs.length },
-      { name: 'Contracts', value: scopedContracts.length },
-      { name: 'Assets', value: scopedAssets.length },
-      { name: 'Vehicles', value: vehicles.length }
+      { name: lang === 'lo' ? 'ເອກະສານ' : 'Documents', value: scopedDocs.length },
+      { name: lang === 'lo' ? 'ຈັດຊື້-ຈັດຈ້າງ' : 'Procurement', value: scopedPrs.length },
+      { name: lang === 'lo' ? 'ສັນຍາ' : 'Contracts', value: scopedContracts.length },
+      { name: lang === 'lo' ? 'ຊັບສິນ' : 'Assets', value: scopedAssets.length },
+      { name: lang === 'lo' ? 'ພາຫະນະ' : 'Vehicles', value: vehicles.length }
     ].filter((x) => x.value > 0);
-  }, [scopedDocs.length, scopedPrs.length, scopedContracts.length, scopedAssets.length, vehicles.length]);
+  }, [scopedDocs.length, scopedPrs.length, scopedContracts.length, scopedAssets.length, vehicles.length, lang]);
 
   const genderBreakdown = React.useMemo(() => {
     const male = scopedEmployees.filter((e) => e.gender === 'MALE').length;
@@ -199,19 +224,162 @@ export const ExecutiveDashboard: React.FC<{
       .sort((a, b) => b.employees - a.employees);
   }, [scopedEmployees, lang]);
 
+  const scopeLabel = React.useMemo(() => {
+    if (selectedDepartment === 'ALL') return t('common.allDepartments');
+    const unit = units.find((u) => u.departmentId === selectedDepartment);
+    return unit ? (lang === 'lo' ? unit.nameLo : unit.nameEn) : selectedDepartment;
+  }, [selectedDepartment, units, lang, t]);
+
+  const currentFiscalYear = React.useMemo(() => {
+    try {
+      const y = Number(
+        new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Vientiane', year: 'numeric' }).format(new Date())
+      );
+      if (Number.isFinite(y) && y >= 2020) return y;
+    } catch {
+      // fallback below
+    }
+    return new Date().getFullYear();
+  }, []);
+
+  const exportDataset = React.useMemo<ExecutiveExportDataset>(() => {
+    const kpiScorecards = buildKpiEvaluationScorecards({
+      units,
+      kpiEvaluations,
+      selectedDepartment,
+      finalApprovedOnly: false,
+      includeUnratedUnits: true,
+      lang
+    });
+    const kpiTrends = buildDepartmentalKpiTrends({
+      units,
+      kpiEvaluations,
+      selectedDepartment,
+      selectedYear: 'ALL',
+      finalApprovedOnly: false,
+      lang
+    });
+    const includePayrollInBudget = Boolean(profile.canViewSensitive);
+    const includeCommittedInBudget = true;
+    const budgetTracking = buildDepartmentBudgetTracking({
+      units,
+      departmentBudgets,
+      purchaseRequests,
+      contracts,
+      businessTrips,
+      trainingEnrollments,
+      benefitRequests,
+      assets,
+      payrollRecords,
+      canViewSensitive: profile.canViewSensitive,
+      includePayroll: includePayrollInBudget,
+      includeCommitted: includeCommittedInBudget,
+      selectedDepartment,
+      fiscalYear: currentFiscalYear,
+      lang
+    });
+
+    return {
+      organizationName: t('app.orgName'),
+      scopeLabel,
+      fiscalYear: currentFiscalYear,
+      summary: {
+        activeEmployees: activeEmployees.length,
+        totalEmployees: scopedEmployees.length,
+        todayAttendanceEvents: todayEvents.length,
+        todayIso,
+        pendingLeaves: pendingLeaves.length,
+        approvedOtHours,
+        totalNetPayrollLak: totalNetPayroll,
+        payrollRecordCount: scopedPayroll.length,
+        scopedDocuments: scopedDocs.length,
+        inReviewDocuments: scopedDocs.filter((d) => d.status === 'IN_REVIEW').length,
+        openProcurementLak: openPrTotal,
+        procurementCount: scopedPrs.length,
+        activeContracts: activeContracts.length,
+        totalContracts: scopedContracts.length,
+        scopedAssets: scopedAssets.length,
+        availableVehicles: availableVehicles.length,
+        totalVehicles: vehicles.length
+      },
+      workforceByDepartment: deptChartData,
+      genderBreakdown,
+      kpiScorecards,
+      kpiTrends,
+      budgetTracking,
+      includePayrollInBudget,
+      includeCommittedInBudget
+    };
+  }, [
+    units,
+    kpiEvaluations,
+    selectedDepartment,
+    lang,
+    profile.canViewSensitive,
+    departmentBudgets,
+    purchaseRequests,
+    contracts,
+    businessTrips,
+    trainingEnrollments,
+    benefitRequests,
+    assets,
+    payrollRecords,
+    currentFiscalYear,
+    t,
+    scopeLabel,
+    activeEmployees.length,
+    scopedEmployees.length,
+    todayEvents.length,
+    todayIso,
+    pendingLeaves.length,
+    approvedOtHours,
+    totalNetPayroll,
+    scopedPayroll.length,
+    scopedDocs,
+    openPrTotal,
+    scopedPrs.length,
+    activeContracts.length,
+    scopedContracts.length,
+    scopedAssets.length,
+    availableVehicles.length,
+    vehicles.length,
+    deptChartData,
+    genderBreakdown
+  ]);
+
   return (
-    <div className="space-y-6">
-      <ModuleBanner
-        tone="navy"
-        icon={<LayoutDashboard className="w-5 h-5" />}
-        title={t('modules.dashboard')}
-        subtitle={`${t('app.orgName')} · ${selectedDepartment === 'ALL' ? t('common.allDepartments') : selectedDepartment}`}
-        rightContent={
-          <div className="px-3 py-1.5 rounded-md bg-white/15 border border-white/20 text-xs font-medium text-white">
-            <StatusBadge status="ACTIVE" label={`${profile.roleTemplate} · ${profile.departmentId}`} />
-          </div>
-        }
-      />
+    <>
+      <div className="no-print space-y-6">
+        <ModuleBanner
+          tone="navy"
+          icon={<LayoutDashboard className="w-5 h-5" />}
+          title={t('modules.dashboard')}
+          subtitle={`${t('app.orgName')} · ${scopeLabel}`}
+          rightContent={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeptPdfOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300/60 shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title={
+                  lang === 'lo'
+                    ? 'ສົ່ງອອກ PDF ບົດລາຍງານສະຫຼຸບພະແນກ (ກາປະທັບທາງການ LHSE & ຊ່ອງລາຍເຊັນ)'
+                    : 'Export Official LHSE-Sealed Department Summary PDF with Signature Blocks'
+                }
+              >
+                <FileSignature className="w-3.5 h-3.5" />
+                <span>{lang === 'lo' ? 'PDF ສະຫຼຸບພະແນກ (LHSE)' : 'Dept Summary PDF'}</span>
+              </button>
+              <ExecutiveExportActions profile={profile} lang={lang} dataset={exportDataset} />
+              <div className="px-3 py-1.5 rounded-md bg-white/95 dark:bg-slate-900/95 border border-white/40 dark:border-slate-700 shadow-xs">
+                <StatusBadge
+                  status="ACTIVE"
+                  label={`${translateRole(profile.roleTemplate, lang)} · ${units.find((u) => u.departmentId === profile.departmentId)?.code || formatDepartmentCode(profile.departmentId)}`}
+                />
+              </div>
+            </div>
+          }
+        />
 
       {/* Primary KPI Grid — calculated dynamically from Firestore records, never hardcoded */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -234,13 +402,13 @@ export const ExecutiveDashboard: React.FC<{
           icon={<CalendarClock className="w-4 h-4" />}
           title={lang === 'lo' ? 'ຄຳຮ້ອງລາພັກລໍຖ້າອະນຸມັດ' : 'Pending Leave Approvals'}
           value={pendingLeaves.length}
-          subtitle={`${approvedOtHours}h ${lang === 'lo' ? 'OT ທີ່ອະນຸມັດແລ້ວ' : 'approved OT'}`}
+          subtitle={`${formatHours(approvedOtHours, lang)} ${lang === 'lo' ? 'ລ່ວງເວລາທີ່ອະນຸມັດແລ້ວ' : 'approved OT'}`}
         />
         <KpiCard
           tone="indigo"
           icon={<Banknote className="w-4 h-4" />}
           title={lang === 'lo' ? 'ຍອດເງິນເດືອນສຸດທິ (ຕາມສິດ)' : 'Authorized Payroll Total'}
-          value={profile.canViewSensitive ? formatLak(totalNetPayroll) : t('common.unauthorizedField')}
+          value={profile.canViewSensitive ? formatCurrencyLak(totalNetPayroll, lang) : t('common.unauthorizedField')}
           subtitle={`${scopedPayroll.length} ${lang === 'lo' ? 'ລາຍການ' : 'records'}`}
         />
       </div>
@@ -251,28 +419,28 @@ export const ExecutiveDashboard: React.FC<{
           icon={<FileText className="w-4 h-4" />}
           title={lang === 'lo' ? 'ເອກະສານໃນຂອບເຂດສິດ' : 'Scoped Documents'}
           value={scopedDocs.length}
-          subtitle={`${scopedDocs.filter((d) => d.status === 'IN_REVIEW').length} in review`}
+          subtitle={`${scopedDocs.filter((d) => d.status === 'IN_REVIEW').length} ${lang === 'lo' ? 'ລໍຖ້າກວດສອບ' : 'in review'}`}
         />
         <KpiCard
           tone="warning"
           icon={<ShoppingCart className="w-4 h-4" />}
           title={lang === 'lo' ? 'ຄຳຮ້ອງຈັດຊື້ທີ່ເປີດຢູ່' : 'Open Procurement Total'}
-          value={formatLak(openPrTotal)}
-          subtitle={`${scopedPrs.length} PRs`}
+          value={formatCurrencyLak(openPrTotal, lang)}
+          subtitle={`${scopedPrs.length} ${lang === 'lo' ? 'ໃບສະເໜີຈັດຊື້' : 'PRs'}`}
         />
         <KpiCard
           tone="teal"
           icon={<FileSignature className="w-4 h-4" />}
           title={lang === 'lo' ? 'ສັນຍາທີ່ມີຜົນບັງຄັບໃຊ້' : 'Active Contracts'}
           value={activeContracts.length}
-          subtitle={`${scopedContracts.length} total`}
+          subtitle={`${scopedContracts.length} ${lang === 'lo' ? 'ລາຍການທັງໝົດ' : 'total'}`}
         />
         <KpiCard
           tone="indigo"
           icon={<Package className="w-4 h-4" />}
           title={lang === 'lo' ? 'ຊັບສິນ & ພາຫະນະພ້ອມໃຊ້' : 'Assets & Available Fleet'}
           value={`${scopedAssets.length} / ${availableVehicles.length}`}
-          subtitle={`${vehicles.length} total vehicles`}
+          subtitle={`${vehicles.length} ${lang === 'lo' ? 'ພາຫະນະທັງໝົດ' : 'total vehicles'}`}
         />
       </div>
 
@@ -292,6 +460,14 @@ export const ExecutiveDashboard: React.FC<{
         selectedDepartment={selectedDepartment}
       />
 
+      {/* Animated KPI Evaluation Scorecards with Smooth Fill Bars & Glowing Status Indicators */}
+      <KpiEvaluationScorecards
+        lang={lang}
+        units={units}
+        kpiEvaluations={kpiEvaluations}
+        selectedDepartment={selectedDepartment}
+      />
+
       {/* Historical Quarterly KPI Performance Trends (Recharts) */}
       <DepartmentKpiTrendChart
         lang={lang}
@@ -304,11 +480,12 @@ export const ExecutiveDashboard: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <ChartCard
           accent="blue"
+          icon={<Building2 className="w-4 h-4" />}
           title={lang === 'lo' ? 'ການກະຈາຍພະນັກງານຕາມໜ່ວຍງານ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Employee Distribution by Unit (Live DB)'}
           subtitle={lang === 'lo' ? 'ຄຳນວນຈາກທະບຽນພະນັກງານທີ່ບັນທຶກແລ້ວ (ບໍ່ໄດ້ກຳນົດຄ່າຕາຍຕົວ)' : 'Computed dynamically from approved Firestore employee records'}
         >
           {deptChartData.every((d) => d.employees === 0) ? (
-            <div className="h-60 flex items-center justify-center text-xs text-slate-500">
+            <div className="h-60 flex items-center justify-center text-xs text-slate-700 dark:text-slate-300">
               {t('common.noData')}
             </div>
           ) : (
@@ -316,10 +493,10 @@ export const ExecutiveDashboard: React.FC<{
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={deptChartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                  <XAxis dataKey="code" tick={{ fontSize: 11 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <XAxis dataKey="code" tick={{ fontSize: 12 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                   <Tooltip />
-                  <Bar dataKey="employees" radius={[5, 5, 0, 0]}>
+                  <Bar dataKey="employees" name={lang === 'lo' ? 'ພະນັກງານ' : 'Employees'} radius={[5, 5, 0, 0]}>
                     {deptChartData.map((entry, idx) => (
                       <Cell key={entry.code} fill={LHSE_CHART_COLORS[idx % LHSE_CHART_COLORS.length]} />
                     ))}
@@ -332,11 +509,12 @@ export const ExecutiveDashboard: React.FC<{
 
         <ChartCard
           accent="emerald"
+          icon={<Layers className="w-4 h-4" />}
           title={lang === 'lo' ? 'ສັດສ່ວນຂໍ້ມູນປະຕິບັດງານຕາມໂມດູນ' : 'Operational Records Across Modules'}
-          subtitle={lang === 'lo' ? 'ສະແດງ NO_DATA ເມື່ອຍັງບໍ່ມີຂໍ້ມູນໃນຖານຂໍ້ມູນ' : 'Displays NO_DATA when zero records exist'}
+          subtitle={lang === 'lo' ? 'ສະແດງຂໍ້ມູນຈິງຕາມຈຳນວນລາຍການໃນແຕ່ລະໂມດູນ' : 'Displays live operational counts across enterprise modules'}
         >
           {moduleCountChart.length === 0 ? (
-            <div className="h-60 flex items-center justify-center text-xs text-slate-500">
+            <div className="h-60 flex items-center justify-center text-xs text-slate-700 dark:text-slate-300">
               {t('common.noData')}
             </div>
           ) : (
@@ -360,6 +538,7 @@ export const ExecutiveDashboard: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <ChartCard
           accent="indigo"
+          icon={<UsersRound className="w-4 h-4" />}
           title={lang === 'lo' ? 'ສັດສ່ວນພະນັກງານຕາມເພດ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Gender Distribution (Live DB)'}
           subtitle={
             scopedEmployees.length === 0
@@ -368,7 +547,7 @@ export const ExecutiveDashboard: React.FC<{
           }
         >
           {genderBreakdown.length === 0 ? (
-            <div className="h-60 flex items-center justify-center text-xs text-slate-500">
+            <div className="h-60 flex items-center justify-center text-xs text-slate-700 dark:text-slate-300">
               {t('common.noData')}
             </div>
           ) : (
@@ -389,6 +568,7 @@ export const ExecutiveDashboard: React.FC<{
 
         <ChartCard
           accent="teal"
+          icon={<CalendarClock className="w-4 h-4" />}
           title={lang === 'lo' ? 'ການກະຈາຍຕາມຊ່ວງອາຍຸ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Age Distribution (Live DB)'}
           subtitle={
             ageAnalytics.avgAge !== null
@@ -399,7 +579,7 @@ export const ExecutiveDashboard: React.FC<{
           }
         >
           {ageAnalytics.data.length === 0 ? (
-            <div className="h-60 flex items-center justify-center text-xs text-slate-500">
+            <div className="h-60 flex items-center justify-center text-xs text-slate-700 dark:text-slate-300">
               {t('common.noData')}
             </div>
           ) : (
@@ -407,10 +587,10 @@ export const ExecutiveDashboard: React.FC<{
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={ageAnalytics.data}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                  <XAxis dataKey="bracket" tick={{ fontSize: 11 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <XAxis dataKey="bracket" tick={{ fontSize: 12 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                   <Tooltip />
-                  <Bar dataKey="employees" radius={[5, 5, 0, 0]}>
+                  <Bar dataKey="employees" name={lang === 'lo' ? 'ພະນັກງານ' : 'Employees'} radius={[5, 5, 0, 0]}>
                     {ageAnalytics.data.map((entry, idx) => (
                       <Cell key={entry.bracket} fill={LHSE_CHART_COLORS[(idx + 2) % LHSE_CHART_COLORS.length]} />
                     ))}
@@ -423,11 +603,12 @@ export const ExecutiveDashboard: React.FC<{
 
         <ChartCard
           accent="amber"
+          icon={<GraduationCap className="w-4 h-4" />}
           title={lang === 'lo' ? 'ລະດັບການສຶກສາ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Education Level (Live DB)'}
           subtitle={lang === 'lo' ? 'ສະຫຼຸບຈາກທະບຽນພະນັກງານໃນຖານຂໍ້ມູນຈິງ' : 'Aggregated from live Firestore employee records'}
         >
           {educationChartData.length === 0 ? (
-            <div className="h-60 flex items-center justify-center text-xs text-slate-500">
+            <div className="h-60 flex items-center justify-center text-xs text-slate-700 dark:text-slate-300">
               {t('common.noData')}
             </div>
           ) : (
@@ -435,10 +616,10 @@ export const ExecutiveDashboard: React.FC<{
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={educationChartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                  <XAxis dataKey="level" tick={{ fontSize: 10 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <XAxis dataKey="level" tick={{ fontSize: 12 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                   <Tooltip />
-                  <Bar dataKey="employees" radius={[5, 5, 0, 0]}>
+                  <Bar dataKey="employees" name={lang === 'lo' ? 'ພະນັກງານ' : 'Employees'} radius={[5, 5, 0, 0]}>
                     {educationChartData.map((entry, idx) => (
                       <Cell key={entry.level} fill={LHSE_CHART_COLORS[(idx + 1) % LHSE_CHART_COLORS.length]} />
                     ))}
@@ -449,6 +630,46 @@ export const ExecutiveDashboard: React.FC<{
           )}
         </ChartCard>
       </div>
-    </div>
+
+      {/* Real-Time Biometric Attendance Sync Monitor Widget */}
+      <BiometricSyncMonitorWidget
+        profile={profile}
+        lang={lang}
+        devices={devices}
+        deviceSyncLogs={deviceSyncLogs}
+        attendanceEvents={attendanceEvents}
+        employees={employees}
+        canManageHr={['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate)}
+        compact
+        onOpenFullLogs={onOpenAttendanceMonitor}
+      />
+      </div>
+
+      <ExecutivePrintableReport profile={profile} lang={lang} dataset={exportDataset} />
+
+      <DepartmentSummaryPdfModal
+        open={deptPdfOpen}
+        onClose={() => setDeptPdfOpen(false)}
+        profile={profile}
+        lang={lang}
+        initialDepartmentId={selectedDepartment}
+        units={units}
+        employees={employees}
+        attendanceEvents={attendanceEvents}
+        leaveRequests={leaveRequests}
+        overtimeRequests={overtimeRequests}
+        payrollRecords={payrollRecords}
+        kpiEvaluations={kpiEvaluations}
+        documents={documents}
+        purchaseRequests={purchaseRequests}
+        contracts={contracts}
+        assets={assets}
+        vehicles={vehicles}
+        departmentBudgets={departmentBudgets}
+        businessTrips={businessTrips}
+        trainingEnrollments={trainingEnrollments}
+        benefitRequests={benefitRequests}
+      />
+    </>
   );
 };

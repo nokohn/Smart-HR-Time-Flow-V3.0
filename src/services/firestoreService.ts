@@ -40,9 +40,9 @@ export const LHSE_DEPARTMENTS_SEED: Array<
     nameEn: 'Administration, Accounting & Finance Department'
   },
   {
-    id: 'BIZ-PLAN',
-    departmentId: 'BIZ-PLAN',
-    code: 'BIZ-PLAN',
+    id: 'B-PLAN',
+    departmentId: 'B-PLAN',
+    code: 'B-PLAN',
     unitType: 'DEPARTMENT',
     isProvisionalCode: false,
     approvalStatus: 'APPROVED',
@@ -90,6 +90,14 @@ export const LHSE_DEPARTMENTS_SEED: Array<
     nameEn: 'Executive Management (Provisional Code: BOD)'
   }
 ];
+
+export function formatDepartmentCode(codeOrId?: string | null): string {
+  if (!codeOrId) return '—';
+  const trimmed = codeOrId.trim();
+  if (!trimmed) return '—';
+  if (trimmed.toUpperCase() === 'BIZ-PLAN') return 'B-PLAN';
+  return trimmed;
+}
 
 export function formatVientianeDateTime(iso?: string): string {
   if (!iso) return '—';
@@ -207,7 +215,7 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
       displayName: currentUser.displayName || currentUser.email || 'LHSE User',
       email: currentUser.email || '',
       departmentScopes: isBootstrapAdmin
-        ? ['ADM-FIN', 'BIZ-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD']
+        ? ['ADM-FIN', 'B-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD']
         : ['ADM-FIN'],
       allowedModules: ROLE_MODULE_MATRIX[roleTemplate],
       canViewSensitive: isBootstrapAdmin,
@@ -349,6 +357,26 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'geofences/geo-lhse-hq');
+    }
+
+    // Upgrade legacy organizational unit display code BIZ-PLAN -> B-PLAN in-place
+    // while preserving existing relational departmentId links across historical collections.
+    try {
+      const legacyBizRef = doc(db, 'organizational_units', 'BIZ-PLAN');
+      const legacyBizSnap = await getDoc(legacyBizRef);
+      if (legacyBizSnap.exists()) {
+        const legacyData = legacyBizSnap.data();
+        if (legacyData?.code === 'BIZ-PLAN') {
+          await updateDoc(legacyBizRef, {
+            code: 'B-PLAN',
+            updatedAt: now,
+            updatedBy: currentUser.uid,
+            version: (Number(legacyData.version) || 1) + 1
+          });
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'organizational_units/BIZ-PLAN');
     }
   }
 

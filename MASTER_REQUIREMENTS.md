@@ -7,7 +7,7 @@
 | Unit Code | Lao Name | English Name | Type | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | `ADM-FIN` | ພະແນກບໍລິຫານບັນຊີການເງິນ | Administration, Accounting & Finance | Department | `APPROVED` |
-| `BIZ-PLAN` | ພະແນກທຸລະກິດແຜນການ | Business & Planning | Department | `APPROVED` |
+| `B-PLAN` | ພະແນກທຸລະກິດແຜນການ | Business & Planning | Department | `APPROVED` |
 | `FLY-ASH` | ພະແນກທຸລະກິດຂີ້ເທົ່າລອຍ | Fly Ash Business | Department | `APPROVED` |
 | `DEV` | ພະແນກພັດທະນາ | Development | Department | `APPROVED` |
 | `AUDIT` | ຫ້ອງການກວດສອບພາຍໃນ | Internal Audit Office | Department | `APPROVED` |

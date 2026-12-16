@@ -1,17 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  LayoutDashboard,
-  Users,
-  FileText,
-  ShoppingCart,
-  FileSignature,
-  Package,
-  Truck,
-  FileSpreadsheet,
-  BarChart3,
-  Settings,
-  Inbox,
   UserCheck,
   Bell,
   Sun,
@@ -24,8 +13,7 @@ import {
   LogOut,
   Building2,
   PanelLeftClose,
-  PanelLeftOpen,
-  ShieldCheck
+  PanelLeftOpen
 } from 'lucide-react';
 import type {
   HrmSubmoduleId,
@@ -37,7 +25,9 @@ import type {
   UserProfile
 } from '../types/enterprise';
 import { Drawer, SearchBox, StatusBadge } from '../components/ui';
-import { formatVientianeDateTime } from '../services/firestoreService';
+import { HRM_SUBMODULE_ICONS, MAIN_MODULE_ICONS } from '../config/moduleIcons';
+import { formatDepartmentCode, formatVientianeDateTime } from '../services/firestoreService';
+import { translateDomainEnum, translateRole } from '../utils/laoLabels';
 
 export const HRM_SUBMODULES: Array<{ id: HrmSubmoduleId }> = [
   { id: 'hr-overview' },
@@ -62,20 +52,21 @@ export const HRM_SUBMODULES: Array<{ id: HrmSubmoduleId }> = [
   { id: 'hrm-reports' }
 ];
 
-const MODULE_ITEMS: Array<{ id: MainModuleId; icon: React.FC<{ className?: string }> }> = [
-  { id: 'dashboard', icon: LayoutDashboard },
-  { id: 'hrm', icon: Users },
-  { id: 'documents', icon: FileText },
-  { id: 'procurement', icon: ShoppingCart },
-  { id: 'contracts', icon: FileSignature },
-  { id: 'assets', icon: Package },
-  { id: 'fleet', icon: Truck },
-  { id: 'imports', icon: FileSpreadsheet },
-  { id: 'reports', icon: BarChart3 },
-  { id: 'admin', icon: Settings },
-  { id: 'audit', icon: ShieldCheck },
-  { id: 'approvals', icon: Inbox },
-  { id: 'portal', icon: UserCheck }
+const MODULE_IDS: MainModuleId[] = [
+  'hub',
+  'dashboard',
+  'hrm',
+  'documents',
+  'procurement',
+  'contracts',
+  'assets',
+  'fleet',
+  'imports',
+  'reports',
+  'admin',
+  'audit',
+  'approvals',
+  'portal'
 ];
 
 export const AppShell: React.FC<{
@@ -122,7 +113,7 @@ export const AppShell: React.FC<{
   const [notifOpen, setNotifOpen] = React.useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = React.useState(false);
 
-  const visibleModules = MODULE_ITEMS.filter((m) => profile.allowedModules.includes(m.id));
+  const visibleModules = MODULE_IDS.filter((id) => id === 'hub' || profile.allowedModules.includes(id));
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   const isCrossDept = ['SUPER_ADMIN', 'HR_ADMIN', 'EXECUTIVE_USER', 'AUDITOR'].includes(profile.roleTemplate);
@@ -130,45 +121,67 @@ export const AppShell: React.FC<{
     ? units
     : units.filter((u) => u.departmentId === profile.departmentId || profile.departmentScopes.includes(u.departmentId));
 
+  const activeModuleMeta = MAIN_MODULE_ICONS[activeModule];
+  const ActiveModuleIcon = activeModuleMeta.icon;
+  const activeSubMeta = HRM_SUBMODULE_ICONS[activeHrmSub];
+  const ActiveSubIcon = activeSubMeta.icon;
+
   const renderNavContent = (isMobile: boolean) => (
     <nav aria-label="Primary Navigation" className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
-      {visibleModules.map((mod) => {
-        const Icon = mod.icon;
-        const isActive = activeModule === mod.id;
-        const isHrm = mod.id === 'hrm';
+      {visibleModules.map((modId) => {
+        const meta = MAIN_MODULE_ICONS[modId];
+        const Icon = meta.icon;
+        const isActive = activeModule === modId;
+        const isHrm = modId === 'hrm';
+        const showLabels = !sidebarCollapsed || isMobile;
         return (
-          <div key={mod.id} className="space-y-0.5">
+          <div key={modId} className="space-y-0.5">
             <button
               type="button"
+              title={!showLabels ? t(`modules.${modId}`) : undefined}
               onClick={() => {
                 if (isHrm) {
                   setHrmExpanded((e) => !e);
                   onNavigate('hrm', activeHrmSub);
                 } else {
-                  onNavigate(mod.id);
+                  onNavigate(modId);
                   if (isMobile) setMobileMenuOpen(false);
                 }
               }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs font-medium transition-colors text-left ${
+              className={`group w-full flex items-center ${
+                showLabels ? 'gap-2.5 px-2.5' : 'justify-center px-1.5'
+              } py-2 rounded-lg text-[13px] font-medium transition-all text-left ${
                 isActive
-                  ? 'bg-[#0755AD] text-white'
-                  : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                  ? 'bg-gradient-to-r from-[#0755AD] to-[#136BC9] text-white font-semibold shadow-sm ring-1 ring-white/20'
+                  : 'text-slate-100 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <Icon className="w-4 h-4 shrink-0" />
-              {(!sidebarCollapsed || isMobile) && (
+              <span
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${
+                  isActive ? meta.sidebarActiveBadge : meta.sidebarBadge
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+              </span>
+              {showLabels && (
                 <>
-                  <span className="flex-1 truncate">{t(`modules.${mod.id}`)}</span>
+                  <span className="flex-1 truncate">{t(`modules.${modId}`)}</span>
                   {isHrm && (
-                    hrmExpanded ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                    hrmExpanded ? (
+                      <ChevronDown className="w-4 h-4 shrink-0 text-white/90" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 shrink-0 text-white/90" />
+                    )
                   )}
                 </>
               )}
             </button>
 
-            {isHrm && hrmExpanded && (!sidebarCollapsed || isMobile) && (
-              <div className="pl-4 space-y-0.5 pt-0.5">
+            {isHrm && hrmExpanded && showLabels && (
+              <div className="ml-4 pl-2.5 border-l border-white/15 space-y-0.5 pt-1 pb-1">
                 {HRM_SUBMODULES.map((sub) => {
+                  const subMeta = HRM_SUBMODULE_ICONS[sub.id];
+                  const SubIcon = subMeta.icon;
                   const subActive = activeModule === 'hrm' && activeHrmSub === sub.id;
                   return (
                     <button
@@ -178,13 +191,20 @@ export const AppShell: React.FC<{
                         onNavigate('hrm', sub.id);
                         if (isMobile) setMobileMenuOpen(false);
                       }}
-                      className={`w-full text-left px-3 py-1.5 rounded text-[11px] transition-colors truncate ${
+                      className={`group w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-xs transition-colors ${
                         subActive
-                          ? 'bg-[#2196D3]/25 text-white font-semibold'
-                          : 'text-slate-300 hover:text-white hover:bg-white/5'
+                          ? 'bg-[#2196D3]/30 text-white font-semibold ring-1 ring-[#2196D3]/45'
+                          : 'text-slate-100/95 hover:text-white hover:bg-white/10'
                       }`}
                     >
-                      {t(`hrmSub.${sub.id}`)}
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                          subActive ? subMeta.sidebarActiveBadge : subMeta.sidebarBadge
+                        }`}
+                      >
+                        <SubIcon className="w-3.5 h-3.5 shrink-0" />
+                      </span>
+                      <span className="truncate">{t(`hrmSub.${sub.id}`)}</span>
                     </button>
                   );
                 })}
@@ -197,27 +217,34 @@ export const AppShell: React.FC<{
   );
 
   return (
-    <div className="min-h-screen flex bg-[#F3F6FA] dark:bg-slate-950 text-[#172B4D] dark:text-slate-100">
+    <div className="min-h-screen flex bg-[#F3F6FA] dark:bg-slate-950 text-slate-900 dark:text-slate-50">
       {/* Desktop / Tablet Sidebar */}
       <aside
-        className={`hidden md:flex flex-col bg-[#0B2447] text-white shrink-0 transition-all duration-200 border-r border-slate-800 ${
-          sidebarCollapsed ? 'w-16' : 'w-[272px]'
+        className={`hidden md:flex flex-col bg-gradient-to-b from-[#091D3A] via-[#0B2447] to-[#081A33] text-white shrink-0 transition-all duration-200 border-r border-slate-800/90 ${
+          sidebarCollapsed ? 'w-[72px]' : 'w-[284px]'
         }`}
       >
-        <div className="h-14 px-3.5 flex items-center justify-between border-b border-white/10">
+        <div className="h-14 px-3 flex items-center justify-between border-b border-white/15">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Building2 className="w-5 h-5 text-[#2196D3] shrink-0" />
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#2196D3] to-[#0755AD] ring-1 ring-white/25 shadow-sm flex items-center justify-center shrink-0">
+              <Building2 className="w-4 h-4 text-white shrink-0" />
+            </div>
             {!sidebarCollapsed && (
-              <span className="font-bold text-sm tracking-tight truncate">
-                {t('app.name')}
-              </span>
+              <div className="min-w-0">
+                <span className="block font-bold text-sm text-white tracking-tight truncate leading-tight">
+                  {t('app.name')}
+                </span>
+                <span className="block text-xs text-sky-200 font-medium truncate">
+                  {t('app.orgShort')}
+                </span>
+              </div>
             )}
           </div>
           <button
             type="button"
             onClick={() => setSidebarCollapsed((c) => !c)}
             aria-label="Toggle sidebar"
-            className="p-1.5 rounded hover:bg-white/10 text-slate-300"
+            className="p-1.5 rounded-md hover:bg-white/15 text-slate-100 transition-colors"
           >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
@@ -226,9 +253,9 @@ export const AppShell: React.FC<{
         {renderNavContent(false)}
 
         {!sidebarCollapsed && (
-          <div className="p-3 border-t border-white/10 text-[11px] text-slate-300 space-y-0.5">
+          <div className="p-3 border-t border-white/15 text-xs text-slate-100 space-y-0.5 bg-black/15">
             <div className="font-semibold text-white truncate">{t('app.orgShort')}</div>
-            <div className="truncate">{profile.roleTemplate}</div>
+            <div className="truncate text-sky-200 text-xs">{translateRole(profile.roleTemplate, lang)}</div>
           </div>
         )}
       </aside>
@@ -236,17 +263,19 @@ export const AppShell: React.FC<{
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden bg-slate-950/60" role="dialog" aria-modal="true">
-          <aside className="w-72 bg-[#0B2447] text-white flex flex-col h-full">
+          <aside className="w-72 bg-gradient-to-b from-[#091D3A] via-[#0B2447] to-[#081A33] text-white flex flex-col h-full">
             <div className="h-14 px-4 flex items-center justify-between border-b border-white/10">
-              <div className="flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-[#2196D3]" />
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#2196D3] to-[#0755AD] ring-1 ring-white/25 flex items-center justify-center shrink-0">
+                  <Building2 className="w-4 h-4 text-white" />
+                </div>
                 <span className="font-bold text-sm">{t('app.name')}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close navigation menu"
-                className="p-1.5 rounded hover:bg-white/10"
+                className="p-1.5 rounded-md hover:bg-white/10"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -260,8 +289,8 @@ export const AppShell: React.FC<{
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Navigation Bar */}
-        <header className="sticky top-0 z-30 h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-3">
-          {/* Left: Mobile Menu Trigger + Breadcrumbs */}
+        <header className="sticky top-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-3">
+          {/* Left: Mobile Menu Trigger + Breadcrumbs with Active Module Icon */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -272,19 +301,27 @@ export const AppShell: React.FC<{
               <Menu className="w-5 h-5" />
             </button>
 
-            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs min-w-0">
-              <span className="font-semibold text-[#0B2447] dark:text-slate-100 whitespace-nowrap">
-                LHSE
+            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs min-w-0">
+              <span className="font-bold text-[#0B2447] dark:text-slate-100 whitespace-nowrap">
+                {t('app.orgShort')}
               </span>
-              <span className="text-slate-400">/</span>
-              <span className="text-slate-700 dark:text-slate-300 truncate font-medium">
-                {t(`modules.${activeModule}`)}
+              <span className="text-slate-300 dark:text-slate-600">/</span>
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <span
+                  className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${activeModuleMeta.surfaceBadge}`}
+                >
+                  <ActiveModuleIcon className="w-3.5 h-3.5 shrink-0" />
+                </span>
+                <span className="text-slate-800 dark:text-slate-200 truncate font-semibold">
+                  {t(`modules.${activeModule}`)}
+                </span>
               </span>
               {activeModule === 'hrm' && (
                 <>
-                  <span className="text-slate-400 hidden sm:inline">/</span>
-                  <span className="text-[#0755AD] dark:text-[#2196D3] truncate hidden sm:inline font-semibold">
-                    {t(`hrmSub.${activeHrmSub}`)}
+                  <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">/</span>
+                  <span className={`hidden sm:inline-flex items-center gap-1.5 min-w-0 font-semibold ${activeSubMeta.accentText}`}>
+                    <ActiveSubIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t(`hrmSub.${activeHrmSub}`)}</span>
                   </span>
                 </>
               )}
@@ -305,7 +342,7 @@ export const AppShell: React.FC<{
               aria-label={t('common.department')}
               value={selectedDepartment}
               onChange={(e) => onDepartmentChange(e.target.value)}
-              className="hidden sm:block h-9 px-2.5 text-xs rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 max-w-[180px]"
+              className="hidden sm:block h-9 px-2.5 text-xs font-medium rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 max-w-[200px]"
             >
               {isCrossDept && <option value="ALL">{t('common.allDepartments')}</option>}
               {authorizedUnits.map((u) => (
@@ -318,17 +355,17 @@ export const AppShell: React.FC<{
             <button
               type="button"
               onClick={onToggleLang}
-              className="h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 rounded-md border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
-              <Globe className="w-3.5 h-3.5 text-[#0755AD]" />
-              <span>{lang.toUpperCase()}</span>
+              <Globe className="w-3.5 h-3.5 text-[#0755AD] dark:text-sky-400" />
+              <span>{lang === 'lo' ? 'ລາວ' : 'EN'}</span>
             </button>
 
             <button
               type="button"
               onClick={onToggleTheme}
               aria-label="Toggle light/dark theme"
-              className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+              className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
             >
               {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
@@ -337,10 +374,10 @@ export const AppShell: React.FC<{
               type="button"
               onClick={() => setNotifOpen(true)}
               aria-label={t('common.notifications')}
-              className="relative h-9 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-mono-tabular shrink-0"
+              className="relative h-9 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-mono-tabular shrink-0"
             >
               <Bell className="w-4 h-4" />
-              {unreadCount > 0 && <span className="text-[#D64545] font-bold">{unreadCount}</span>}
+              {unreadCount > 0 && <span className="text-[#C52828] dark:text-rose-300 font-bold">{unreadCount}</span>}
             </button>
 
             {/* Profile Dropdown */}
@@ -348,21 +385,21 @@ export const AppShell: React.FC<{
               <button
                 type="button"
                 onClick={() => setProfileMenuOpen((p) => !p)}
-                className="h-9 px-2.5 inline-flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs whitespace-nowrap shrink-0"
+                className="h-9 px-2.5 inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs whitespace-nowrap shrink-0"
               >
-                <span className="font-semibold max-w-[110px] truncate">{profile.displayName}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                <span className="font-semibold max-w-[120px] truncate">{profile.displayName}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
               </button>
 
               {profileMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 z-50 space-y-2.5">
-                  <div className="space-y-0.5 border-b border-slate-100 dark:border-slate-800 pb-2.5">
-                    <div className="text-xs font-semibold truncate">{profile.displayName}</div>
-                    <div className="text-[11px] text-slate-500 truncate">{profile.email}</div>
-                    <div className="flex items-center gap-2 pt-1 text-[11px] text-slate-600 dark:text-slate-300">
-                      <span>{profile.roleTemplate}</span>
+                <div className="absolute right-0 mt-1.5 w-68 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-3 z-50 space-y-2.5 shadow-md">
+                  <div className="space-y-0.5 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                    <div className="text-xs font-bold text-slate-950 dark:text-white truncate">{profile.displayName}</div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300 truncate">{profile.email}</div>
+                    <div className="flex items-center gap-2 pt-1 text-xs font-medium text-slate-700 dark:text-slate-200">
+                      <span>{translateRole(profile.roleTemplate, lang)}</span>
                       <span>·</span>
-                      <span>{profile.departmentId}</span>
+                      <span>{units.find((u) => u.departmentId === profile.departmentId)?.[lang === 'lo' ? 'nameLo' : 'nameEn'] || formatDepartmentCode(profile.departmentId)}</span>
                     </div>
                   </div>
                   <button
@@ -371,9 +408,9 @@ export const AppShell: React.FC<{
                       setProfileMenuOpen(false);
                       onNavigate('portal');
                     }}
-                    className="w-full text-left px-2.5 py-1.5 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                    className="w-full text-left px-2.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
                   >
-                    <UserCheck className="w-3.5 h-3.5" />
+                    <UserCheck className="w-4 h-4" />
                     <span>{t('modules.portal')}</span>
                   </button>
                   <button
@@ -382,9 +419,9 @@ export const AppShell: React.FC<{
                       setProfileMenuOpen(false);
                       onSignOut();
                     }}
-                    className="w-full text-left px-2.5 py-1.5 text-xs rounded text-[#D64545] hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center gap-2"
+                    className="w-full text-left px-2.5 py-2 text-xs font-semibold rounded text-[#C52828] dark:text-rose-300 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center gap-2"
                   >
-                    <LogOut className="w-3.5 h-3.5" />
+                    <LogOut className="w-4 h-4" />
                     <span>{t('auth.signOut')}</span>
                   </button>
                 </div>
@@ -406,7 +443,7 @@ export const AppShell: React.FC<{
             aria-label={t('common.department')}
             value={selectedDepartment}
             onChange={(e) => onDepartmentChange(e.target.value)}
-            className="sm:hidden h-10 px-2.5 text-xs rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+            className="sm:hidden h-10 px-2.5 text-xs font-medium rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100"
           >
             {isCrossDept && <option value="ALL">{t('common.allDepartments')}</option>}
             {authorizedUnits.map((u) => (
@@ -427,33 +464,36 @@ export const AppShell: React.FC<{
       <Drawer open={notifOpen} onClose={() => setNotifOpen(false)} title={t('common.notifications')}>
         <div className="space-y-3">
           {notifications.length === 0 ? (
-            <p className="text-xs text-slate-500">{t('common.noNotifications')}</p>
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">{t('common.noNotifications')}</p>
           ) : (
             notifications.map((n) => (
               <div
                 key={n.id}
                 className={`p-3 rounded-md border text-xs space-y-1.5 ${
                   n.isRead
-                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900'
-                    : 'border-[#2196D3]/40 bg-blue-50/40 dark:bg-slate-800/60'
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900'
+                    : 'border-[#2196D3]/50 bg-blue-50/60 dark:bg-slate-800/80'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  <span className="font-semibold text-slate-950 dark:text-white">
                     {lang === 'lo' ? n.titleLo : n.titleEn}
                   </span>
-                  <StatusBadge status={n.isRead ? 'COMPLETED' : 'SUBMITTED'} label={n.isRead ? 'Read' : 'New'} />
+                  <StatusBadge
+                    status={n.isRead ? 'COMPLETED' : 'SUBMITTED'}
+                    label={n.isRead ? t('common.read') : t('common.new')}
+                  />
                 </div>
-                <div className="text-[11px] text-slate-500 font-mono-tabular">
-                  {n.category} · {formatVientianeDateTime(n.createdAt)}
+                <div className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular">
+                  {translateDomainEnum(n.category, lang)} · {formatVientianeDateTime(n.createdAt)}
                 </div>
                 {!n.isRead && (
                   <button
                     type="button"
                     onClick={() => onMarkNotificationRead(n.id)}
-                    className="text-[11px] font-semibold text-[#0755AD] hover:underline"
+                    className="text-xs font-semibold text-[#0755AD] dark:text-sky-300 hover:underline"
                   >
-                    Mark as read
+                    {t('common.markAsRead')}
                   </button>
                 )}
               </div>

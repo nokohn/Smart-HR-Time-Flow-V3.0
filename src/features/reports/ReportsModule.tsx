@@ -1,30 +1,37 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { BarChart3, Download, Printer, Users, FileText, ShoppingCart, Package } from 'lucide-react';
+import { BarChart3, Download, Printer, Users, FileText, ShoppingCart, Package, FileSignature } from 'lucide-react';
 import { Button, KpiCard, ModuleBanner } from '../../components/ui';
 import {
   ModuleBarChartCard,
   ModulePieChartCard,
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
-import { exportRowsToCsv, formatLak, writeAuditLog } from '../../services/firestoreService';
+import { DepartmentSummaryPdfModal, LhseOfficialSeal } from './DepartmentSummaryPdfModal';
+import { exportRowsToCsv, formatDepartmentCode, writeAuditLog } from '../../services/firestoreService';
 import {
   categorizeEducationLevel,
   computeAgeYears,
   formatGenderLabel
 } from '../../utils/demographics';
+import { formatCurrencyLak } from '../../utils/laoLabels';
 import type {
   AssetRecord,
   AttendanceEventRecord,
+  BenefitRequestRecord,
+  BusinessTripRecord,
   ContractRecord,
+  DepartmentBudgetRecord,
   DocumentRecord,
   EmployeeRecord,
   KpiEvaluationRecord,
   LanguageCode,
   LeaveRequestRecord,
+  OrganizationalUnit,
   OvertimeRequestRecord,
   PayrollRecordItem,
   PurchaseRequestRecord,
+  TrainingEnrollmentRecord,
   UserProfile,
   VehicleRecord
 } from '../../types/enterprise';
@@ -44,6 +51,7 @@ export const ReportsModule: React.FC<{
   profile: UserProfile;
   lang: LanguageCode;
   selectedDepartment: string;
+  units?: OrganizationalUnit[];
   employees: EmployeeRecord[];
   attendanceEvents: AttendanceEventRecord[];
   leaveRequests: LeaveRequestRecord[];
@@ -55,10 +63,15 @@ export const ReportsModule: React.FC<{
   contracts: ContractRecord[];
   assets: AssetRecord[];
   vehicles: VehicleRecord[];
+  departmentBudgets?: DepartmentBudgetRecord[];
+  businessTrips?: BusinessTripRecord[];
+  trainingEnrollments?: TrainingEnrollmentRecord[];
+  benefitRequests?: BenefitRequestRecord[];
 }> = ({
   profile,
   lang,
   selectedDepartment,
+  units = [],
   employees,
   attendanceEvents,
   leaveRequests,
@@ -69,9 +82,36 @@ export const ReportsModule: React.FC<{
   purchaseRequests,
   contracts,
   assets,
-  vehicles
+  vehicles,
+  departmentBudgets = [],
+  businessTrips = [],
+  trainingEnrollments = [],
+  benefitRequests = []
 }) => {
   const { t } = useTranslation();
+  const isLo = lang === 'lo';
+  const [pdfModalOpen, setPdfModalOpen] = React.useState(false);
+  const [pdfDeptTarget, setPdfDeptTarget] = React.useState<string>(selectedDepartment);
+
+  const isCrossDept = ['SUPER_ADMIN', 'HR_ADMIN', 'EXECUTIVE_USER', 'AUDITOR'].includes(
+    profile.roleTemplate
+  );
+  const authorizedUnits = React.useMemo(
+    () =>
+      isCrossDept
+        ? units
+        : units.filter(
+            (u) =>
+              u.departmentId === profile.departmentId ||
+              profile.departmentScopes.includes(u.departmentId)
+          ),
+    [isCrossDept, units, profile.departmentId, profile.departmentScopes]
+  );
+
+  const openDepartmentSummaryPdf = (deptId: string) => {
+    setPdfDeptTarget(deptId);
+    setPdfModalOpen(true);
+  };
 
   const scope = <T extends { departmentId: string }>(arr: T[]) =>
     selectedDepartment === 'ALL' ? arr : arr.filter((i) => i.departmentId === selectedDepartment);
@@ -94,9 +134,11 @@ export const ReportsModule: React.FC<{
 
   const cards = [
     {
-      title: '1. HRM Employee Directory Report',
+      title: isLo ? 'ລາຍງານທະບຽນພະນັກງານ' : 'HRM Employee Directory Report',
       count: scopedEmps.length,
-      subtitle: `${scopedEmps.length} scoped · ຊາຍ ${scopedEmps.filter((e) => e.gender === 'MALE').length} / ຍິງ ${scopedEmps.filter((e) => e.gender === 'FEMALE').length}`,
+      subtitle: isLo
+        ? `${scopedEmps.length} ລາຍການໃນຂອບເຂດ · ຊາຍ ${scopedEmps.filter((e) => e.gender === 'MALE').length} / ຍິງ ${scopedEmps.filter((e) => e.gender === 'FEMALE').length}`
+        : `${scopedEmps.length} scoped · Male ${scopedEmps.filter((e) => e.gender === 'MALE').length} / Female ${scopedEmps.filter((e) => e.gender === 'FEMALE').length}`,
       action: () =>
         exportWithAudit(
           'lhse-report-employees.csv',
@@ -109,14 +151,14 @@ export const ReportsModule: React.FC<{
             computeAgeYears(e.birthDate, e.ageYears) ?? '',
             e.educationLevel || categorizeEducationLevel(e.educationLevel, e.generalEducation, 'lo'),
             e.generalEducation || '',
-            e.departmentId,
+            formatDepartmentCode(e.departmentId),
             e.jobPositionTitle || '',
             e.employmentStatus
           ])
         )
     },
     {
-      title: '2. Attendance & Punctuality Report',
+      title: isLo ? 'ລາຍງານການເຂົ້າ-ອອກວຽກ ແລະ ຄວາມຕົງເວລາ' : 'Attendance & Punctuality Report',
       count: scopedAtt.length,
       action: () =>
         exportWithAudit(
@@ -126,73 +168,75 @@ export const ReportsModule: React.FC<{
         )
     },
     {
-      title: '3. Leave & Overtime Report',
+      title: isLo ? 'ລາຍງານການລາພັກ ແລະ ເຮັດວຽກລ່ວງເວລາ' : 'Leave & Overtime Report',
       count: scopedLeave.length + scopedOt.length,
       action: () =>
         exportWithAudit(
           'lhse-report-leave-ot.csv',
           ['Kind', 'Department', 'EmployeeId', 'DaysOrHours', 'Status'],
           [
-            ...scopedLeave.map((l) => ['LEAVE', l.departmentId, l.employeeId, l.daysRequested, l.status]),
-            ...scopedOt.map((o) => ['OVERTIME', o.departmentId, o.employeeId, o.approvedPayableHours ?? o.requestedHours, o.status])
+            ...scopedLeave.map((l) => ['LEAVE', formatDepartmentCode(l.departmentId), l.employeeId, l.daysRequested, l.status]),
+            ...scopedOt.map((o) => ['OVERTIME', formatDepartmentCode(o.departmentId), o.employeeId, o.approvedPayableHours ?? o.requestedHours, o.status])
           ]
         )
     },
     {
-      title: '4. Authorized Payroll Report',
+      title: isLo ? 'ລາຍງານເງິນເດືອນ (ສຳລັບຜູ້ມີສິດ)' : 'Authorized Payroll Report',
       count: profile.canViewSensitive ? scopedPayroll.length : 0,
       disabled: !profile.canViewSensitive,
-      subtitle: profile.canViewSensitive ? formatLak(scopedPayroll.reduce((a, b) => a + b.netSalaryLak, 0)) : t('common.unauthorizedField'),
+      subtitle: profile.canViewSensitive
+        ? formatCurrencyLak(scopedPayroll.reduce((a, b) => a + b.netSalaryLak, 0), lang)
+        : t('common.unauthorizedField'),
       action: () =>
         exportWithAudit(
           'lhse-report-payroll.csv',
           ['Period', 'Department', 'EmployeeId', 'GrossLAK', 'TaxLAK', 'SsoLAK', 'NetLAK', 'Status'],
-          scopedPayroll.map((p) => [p.periodCode, p.departmentId, p.employeeId, p.grossEarningsLak, p.taxLak, p.socialSecurityLak, p.netSalaryLak, p.status])
+          scopedPayroll.map((p) => [p.periodCode, formatDepartmentCode(p.departmentId), p.employeeId, p.grossEarningsLak, p.taxLak, p.socialSecurityLak, p.netSalaryLak, p.status])
         )
     },
     {
-      title: '5. KPI Performance Report',
+      title: isLo ? 'ລາຍງານຜົນການປະເມີນ KPI' : 'KPI Performance Report',
       count: scopedKpi.length,
       action: () =>
         exportWithAudit(
           'lhse-report-kpi.csv',
           ['Cycle', 'Department', 'EmployeeId', 'WeightedScore', 'Status'],
-          scopedKpi.map((k) => [k.cycleLabel, k.departmentId, k.employeeId, k.weightedScore, k.status])
+          scopedKpi.map((k) => [k.cycleLabel, formatDepartmentCode(k.departmentId), k.employeeId, k.weightedScore, k.status])
         )
     },
     {
-      title: '6. Document Register Report',
+      title: isLo ? 'ລາຍງານທະບຽນເອກະສານ' : 'Document Register Report',
       count: scopedDocs.length,
       action: () =>
         exportWithAudit(
           'lhse-report-documents.csv',
           ['RegNo', 'Title', 'Type', 'Classification', 'Department', 'Status'],
-          scopedDocs.map((d) => [d.registrationNumber, d.title, d.documentType, d.classification, d.departmentId, d.status])
+          scopedDocs.map((d) => [d.registrationNumber, d.title, d.documentType, d.classification, formatDepartmentCode(d.departmentId), d.status])
         )
     },
     {
-      title: '7. Procurement & Contracts Report',
+      title: isLo ? 'ລາຍງານການຈັດຊື້ ແລະ ສັນຍາ' : 'Procurement & Contracts Report',
       count: scopedPrs.length + scopedCtrs.length,
       action: () =>
         exportWithAudit(
           'lhse-report-procurement-contracts.csv',
           ['Kind', 'Number', 'Department', 'AmountLAK', 'Status'],
           [
-            ...scopedPrs.map((p) => ['PR', p.prNumber, p.departmentId, p.estimatedTotalLak, p.status]),
-            ...scopedCtrs.map((c) => ['CONTRACT', c.contractNumber, c.departmentId, c.valueLak, c.status])
+            ...scopedPrs.map((p) => ['PR', p.prNumber, formatDepartmentCode(p.departmentId), p.estimatedTotalLak, p.status]),
+            ...scopedCtrs.map((c) => ['CONTRACT', c.contractNumber, formatDepartmentCode(c.departmentId), c.valueLak, c.status])
           ]
         )
     },
     {
-      title: '8. Assets & Fleet Inventory Report',
+      title: isLo ? 'ລາຍງານຊັບສິນ ແລະ ຍານພາຫະນະ' : 'Assets & Fleet Inventory Report',
       count: scopedAsts.length + vehicles.length,
       action: () =>
         exportWithAudit(
           'lhse-report-assets-fleet.csv',
           ['Kind', 'Identifier', 'Label', 'Department', 'Status'],
           [
-            ...scopedAsts.map((a) => ['ASSET', a.assetCode, a.name, a.departmentId, a.status]),
-            ...vehicles.map((v) => ['VEHICLE', v.registrationPlate, `${v.brand} ${v.model}`, v.departmentId, v.status])
+            ...scopedAsts.map((a) => ['ASSET', a.assetCode, a.name, formatDepartmentCode(a.departmentId), a.status]),
+            ...vehicles.map((v) => ['VEHICLE', v.registrationPlate, `${v.brand} ${v.model}`, formatDepartmentCode(v.departmentId), v.status])
           ]
         )
     }
@@ -204,43 +248,156 @@ export const ReportsModule: React.FC<{
         tone="teal"
         icon={<BarChart3 className="w-5 h-5" />}
         title={t('modules.reports')}
-        subtitle="Permission-scoped enterprise analytics · Formula-safe UTF-8 CSV & Print/PDF"
+        subtitle={
+          isLo
+            ? 'ການວິເຄາະຂໍ້ມູນອົງກອນຕາມສິດເຂົ້າເຖິງ · ສົ່ງອອກ PDF ທາງການພ້ອມກາປະທັບ LHSE ແລະ CSV ພາສາລາວ'
+            : 'Permission-scoped enterprise analytics · Official LHSE-sealed Department PDF & UTF-8 CSV exports'
+        }
         rightContent={
-          <Button variant="secondary" size="sm" onClick={() => window.print()}>
-            <Printer className="w-4 h-4" /> {t('common.printReport')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => openDepartmentSummaryPdf(selectedDepartment)}
+              className="whitespace-nowrap shrink-0"
+            >
+              <FileSignature className="w-4 h-4" />
+              <span>{isLo ? 'PDF ສະຫຼຸບພະແນກ (LHSE)' : 'Department Summary PDF'}</span>
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => window.print()} className="whitespace-nowrap shrink-0">
+              <Printer className="w-4 h-4" /> {t('common.printReport')}
+            </Button>
+          </div>
         }
       />
 
+      {/* Official LHSE Department Summary PDF Center */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-3.5">
+            <LhseOfficialSeal size={52} variant="header" className="shrink-0" />
+            <div className="space-y-0.5">
+              <h2 className="text-base font-bold text-[#0B2447] dark:text-slate-100">
+                {isLo
+                  ? 'ບົດລາຍງານສະຫຼຸບພະແນກຢ່າງເປັນທາງການ (Official LHSE PDF)'
+                  : 'Official Department Summary Reports (LHSE Seal & Sign-Off)'}
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {isLo
+                  ? 'ຫົວເຈ້ຍທາງການພ້ອມກາປະທັບ ລັດວິສາຫະກິດຖືຮຸ້ນລາວ · ຄະແນນ KPI · ງົບປະມານ · ບຸກຄະລາກອນ · ຊ່ອງລາຍເຊັນອະນຸມັດ 3 ລະດັບ'
+                  : 'Formal LHSE seal letterhead · KPI scorecards · Budget vs. actuals · Personnel roster · 3-tier executive signature blocks'}
+              </p>
+            </div>
+          </div>
+
+          <Button
+            size="sm"
+            onClick={() => openDepartmentSummaryPdf(selectedDepartment)}
+            className="whitespace-nowrap shrink-0 self-start sm:self-center"
+          >
+            <FileText className="w-4 h-4" />
+            <span>{isLo ? 'ເປີດຕົວສ້າງ PDF ທາງການ' : 'Open Official PDF Builder'}</span>
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {isCrossDept && (
+            <div className="border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 bg-slate-50/70 dark:bg-slate-950/50 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-mono-tabular font-bold text-[#0755AD] dark:text-sky-400">
+                  ALL · CONSOLIDATED
+                </div>
+                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {isLo ? 'ສະຫຼຸບລວມທຸກພະແນກ (LHSE)' : 'All Authorized Departments'}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-400 font-mono-tabular">
+                  {employees.length} {isLo ? 'ພະນັກງານ' : 'employees'} · {authorizedUnits.length}{' '}
+                  {isLo ? 'ໜ່ວຍງານ' : 'units'}
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => openDepartmentSummaryPdf('ALL')}
+                className="whitespace-nowrap shrink-0"
+              >
+                <FileText className="w-3.5 h-3.5 text-rose-600" />
+                <span>PDF</span>
+              </Button>
+            </div>
+          )}
+
+          {authorizedUnits.map((unit) => {
+            const deptEmpCount = employees.filter(
+              (e) =>
+                formatDepartmentCode(e.departmentId) === formatDepartmentCode(unit.code) ||
+                e.departmentId === unit.departmentId
+            ).length;
+            const deptKpiCount = kpiEvaluations.filter(
+              (k) =>
+                formatDepartmentCode(k.departmentId) === formatDepartmentCode(unit.code) ||
+                k.departmentId === unit.departmentId
+            ).length;
+            return (
+              <div
+                key={unit.id}
+                className="border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 bg-white dark:bg-slate-900 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-mono-tabular font-bold text-[#0755AD] dark:text-sky-400">
+                    {formatDepartmentCode(unit.code)}
+                  </div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {isLo ? unit.nameLo : unit.nameEn}
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-slate-400 font-mono-tabular">
+                    {deptEmpCount} {isLo ? 'ຄົນ' : 'staff'} · {deptKpiCount} KPI
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openDepartmentSummaryPdf(unit.departmentId)}
+                  className="whitespace-nowrap shrink-0"
+                >
+                  <FileText className="w-3.5 h-3.5 text-rose-600" />
+                  <span>PDF</span>
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard tone="primary" icon={<Users className="w-4 h-4" />} title={lang === 'lo' ? 'ພະນັກງານໃນຂອບເຂດ' : 'Scoped Employees'} value={scopedEmps.length} />
-        <KpiCard tone="info" icon={<FileText className="w-4 h-4" />} title={lang === 'lo' ? 'ເອກະສານໃນຂອບເຂດ' : 'Scoped Documents'} value={scopedDocs.length} />
-        <KpiCard tone="warning" icon={<ShoppingCart className="w-4 h-4" />} title={lang === 'lo' ? 'ຈັດຊື້ & ສັນຍາ' : 'Procurement & Contracts'} value={scopedPrs.length + scopedCtrs.length} />
-        <KpiCard tone="success" icon={<Package className="w-4 h-4" />} title={lang === 'lo' ? 'ຊັບສິນ & ພາຫະນະ' : 'Assets & Fleet'} value={scopedAsts.length + vehicles.length} />
+        <KpiCard tone="primary" icon={<Users className="w-4 h-4" />} title={isLo ? 'ພະນັກງານໃນຂອບເຂດ' : 'Scoped Employees'} value={scopedEmps.length} />
+        <KpiCard tone="info" icon={<FileText className="w-4 h-4" />} title={isLo ? 'ເອກະສານໃນຂອບເຂດ' : 'Scoped Documents'} value={scopedDocs.length} />
+        <KpiCard tone="warning" icon={<ShoppingCart className="w-4 h-4" />} title={isLo ? 'ຈັດຊື້ & ສັນຍາ' : 'Procurement & Contracts'} value={scopedPrs.length + scopedCtrs.length} />
+        <KpiCard tone="success" icon={<Package className="w-4 h-4" />} title={isLo ? 'ຊັບສິນ & ພາຫະນະ' : 'Assets & Fleet'} value={scopedAsts.length + vehicles.length} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <ModuleBarChartCard
           accent="blue"
-          title={lang === 'lo' ? 'ປະລິມານຂໍ້ມູນລາຍງານຕາມໂມດູນ' : 'Scoped Records by Module'}
+          title={isLo ? 'ປະລິມານຂໍ້ມູນລາຍງານຕາມໂມດູນ' : 'Scoped Records by Module'}
           data={[
-            { name: 'HR', value: scopedEmps.length },
-            { name: 'Att', value: scopedAtt.length },
-            { name: 'Leave/OT', value: scopedLeave.length + scopedOt.length },
-            { name: 'KPI', value: scopedKpi.length },
-            { name: 'Docs', value: scopedDocs.length },
-            { name: 'PR/Ctr', value: scopedPrs.length + scopedCtrs.length },
-            { name: 'Assets', value: scopedAsts.length + vehicles.length }
+            { name: isLo ? 'ບຸກຄະລາກອນ' : 'HR', value: scopedEmps.length },
+            { name: isLo ? 'ເຂົ້າ-ອອກວຽກ' : 'Att', value: scopedAtt.length },
+            { name: isLo ? 'ລາພັກ/ລ່ວງເວລາ' : 'Leave/OT', value: scopedLeave.length + scopedOt.length },
+            { name: isLo ? 'ປະເມີນ KPI' : 'KPI', value: scopedKpi.length },
+            { name: isLo ? 'ເອກະສານ' : 'Docs', value: scopedDocs.length },
+            { name: isLo ? 'ຈັດຊື້/ສັນຍາ' : 'PR/Ctr', value: scopedPrs.length + scopedCtrs.length },
+            { name: isLo ? 'ຊັບສິນ/ລົດ' : 'Assets', value: scopedAsts.length + vehicles.length }
           ].filter((d) => d.value > 0)}
         />
         <ModulePieChartCard
           accent="indigo"
-          title={lang === 'lo' ? 'ສັດສ່ວນເພດພະນັກງານ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Workforce Gender Breakdown'}
+          title={isLo ? 'ສັດສ່ວນເພດພະນັກງານ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Workforce Gender Breakdown'}
           data={aggregateCounts(scopedEmps, (e) => formatGenderLabel(e.gender, lang))}
         />
         <ModuleBarChartCard
           accent="emerald"
-          title={lang === 'lo' ? 'ລະດັບການສຶກສາພະນັກງານ' : 'Workforce Education Level'}
+          title={isLo ? 'ລະດັບການສຶກສາພະນັກງານ' : 'Workforce Education Level'}
           data={aggregateCounts(scopedEmps, (e) => categorizeEducationLevel(e.educationLevel, e.generalEducation, lang))}
         />
       </div>
@@ -250,16 +407,40 @@ export const ReportsModule: React.FC<{
           <div key={c.title} className={`border rounded-lg p-4 flex items-center justify-between gap-4 ${REPORT_CARD_ACCENTS[idx % REPORT_CARD_ACCENTS.length]}`}>
             <div className="space-y-1">
               <div className="text-sm font-semibold text-[#0B2447] dark:text-slate-100">{c.title}</div>
-              <div className="text-xs text-slate-600 dark:text-slate-400 font-mono-tabular">
-                {c.subtitle ? c.subtitle : `${c.count} scoped records`}
+              <div className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular">
+                {c.subtitle ? c.subtitle : isLo ? `${c.count} ລາຍການໃນຂອບເຂດ` : `${c.count} scoped records`}
               </div>
             </div>
             <Button size="sm" variant="outline" disabled={c.disabled} onClick={c.action}>
-              <Download className="w-4 h-4" /> CSV
+              <Download className="w-4 h-4" /> {isLo ? 'ສົ່ງອອກ CSV' : 'CSV'}
             </Button>
           </div>
         ))}
       </div>
+
+      <DepartmentSummaryPdfModal
+        open={pdfModalOpen}
+        onClose={() => setPdfModalOpen(false)}
+        profile={profile}
+        lang={lang}
+        initialDepartmentId={pdfDeptTarget}
+        units={units}
+        employees={employees}
+        attendanceEvents={attendanceEvents}
+        leaveRequests={leaveRequests}
+        overtimeRequests={overtimeRequests}
+        payrollRecords={payrollRecords}
+        kpiEvaluations={kpiEvaluations}
+        documents={documents}
+        purchaseRequests={purchaseRequests}
+        contracts={contracts}
+        assets={assets}
+        vehicles={vehicles}
+        departmentBudgets={departmentBudgets}
+        businessTrips={businessTrips}
+        trainingEnrollments={trainingEnrollments}
+        benefitRequests={benefitRequests}
+      />
     </div>
   );
 };

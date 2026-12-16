@@ -14,6 +14,7 @@ import {
   YAxis
 } from 'recharts';
 import { ChartCard, type ChartAccent } from '../ui/EnterpriseUI';
+import { translateDomainEnum } from '../../utils/laoLabels';
 
 export const LHSE_CHART_COLORS = [
   '#0755AD',
@@ -81,22 +82,26 @@ export const ModuleBarChartCard: React.FC<{
   valueFormatter,
   allowDecimals = false
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const localizedData = React.useMemo(
+    () => data.map((d) => ({ ...d, name: translateDomainEnum(d.name, i18n.language) })),
+    [data, i18n.language]
+  );
   return (
     <ChartCard title={title} subtitle={subtitle} accent={accent}>
-      {data.length === 0 || data.every((d) => d.value === 0) ? (
-        <div className="h-60 flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
+      {localizedData.length === 0 || localizedData.every((d) => d.value === 0) ? (
+        <div className="h-60 flex items-center justify-center text-xs text-slate-700 dark:text-slate-300">
           {t('common.noData')}
         </div>
       ) : (
         <div className="h-60 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} margin={{ top: 8, right: 12, left: 4, bottom: 8 }}>
+            <BarChart data={localizedData} margin={{ top: 8, right: 12, left: 4, bottom: 8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-              <XAxis dataKey="name" tick={{ fontSize: 11 }} interval={0} />
+              <XAxis dataKey="name" tick={{ fontSize: 12 }} interval={0} />
               <YAxis
                 allowDecimals={allowDecimals}
-                tick={{ fontSize: 11 }}
+                tick={{ fontSize: 12 }}
                 tickFormatter={valueFormatter ? (v) => valueFormatter(Number(v)) : undefined}
               />
               <Tooltip
@@ -104,9 +109,14 @@ export const ModuleBarChartCard: React.FC<{
                   valueFormatter ? valueFormatter(Number(val ?? 0)) : String(val ?? '')
                 }
               />
-              <Bar dataKey="value" fill={color} radius={[5, 5, 0, 0]}>
+              <Bar
+                dataKey="value"
+                name={i18n.language === 'en' ? 'Count' : 'ຈຳນວນ'}
+                fill={color}
+                radius={[5, 5, 0, 0]}
+              >
                 {colorful &&
-                  data.map((entry, idx) => (
+                  localizedData.map((entry, idx) => (
                     <Cell
                       key={`${entry.name}-${idx}`}
                       fill={LHSE_CHART_COLORS[idx % LHSE_CHART_COLORS.length]}
@@ -128,11 +138,15 @@ export const ModulePieChartCard: React.FC<{
   accent?: ChartAccent;
   valueFormatter?: (v: number) => string;
 }> = ({ title, subtitle, data, accent = 'emerald', valueFormatter }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const localizedData = React.useMemo(
+    () => data.map((d) => ({ ...d, name: translateDomainEnum(d.name, i18n.language) })),
+    [data, i18n.language]
+  );
   return (
     <ChartCard title={title} subtitle={subtitle} accent={accent}>
-      {data.length === 0 || data.every((d) => d.value === 0) ? (
-        <div className="h-60 flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
+      {localizedData.length === 0 || localizedData.every((d) => d.value === 0) ? (
+        <div className="h-60 flex items-center justify-center text-xs text-slate-700 dark:text-slate-300">
           {t('common.noData')}
         </div>
       ) : (
@@ -140,7 +154,7 @@ export const ModulePieChartCard: React.FC<{
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
-                data={data}
+                data={localizedData}
                 dataKey="value"
                 nameKey="name"
                 cx="50%"
@@ -148,7 +162,7 @@ export const ModulePieChartCard: React.FC<{
                 outerRadius={76}
                 label
               >
-                {data.map((entry, idx) => (
+                {localizedData.map((entry, idx) => (
                   <Cell key={`${entry.name}-${idx}`} fill={LHSE_CHART_COLORS[idx % LHSE_CHART_COLORS.length]} />
                 ))}
               </Pie>
@@ -157,7 +171,7 @@ export const ModulePieChartCard: React.FC<{
                   valueFormatter ? valueFormatter(Number(val ?? 0)) : String(val ?? '')
                 }
               />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
             </PieChart>
           </ResponsiveContainer>
         </div>

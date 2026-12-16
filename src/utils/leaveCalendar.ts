@@ -1,10 +1,13 @@
 import type {
   EmployeeRecord,
+  EmploymentStatus,
   HolidayRecord,
   LeaveRequestRecord,
   LeaveTypeRecord,
   OrganizationalUnit
 } from '../types/enterprise';
+
+export type EmployeeStatusFilter = 'ALL' | EmploymentStatus;
 
 export interface CalendarDayCell {
   isoDate: string;
@@ -27,6 +30,7 @@ export interface EnrichedApprovedLeave {
   request: LeaveRequestRecord;
   employeeName: string;
   employeeCode: string;
+  employeeStatus: EmploymentStatus | 'UNKNOWN';
   departmentCode: string;
   departmentName: string;
   leaveTypeName: string;
@@ -49,6 +53,9 @@ export interface LeaveCalendarDayBucket {
   holidays: HolidayRecord[];
 }
 
+export type CalendarQuickFilterKey = 'ANNUAL' | 'SICK' | 'UNPAID' | 'PUBLIC_HOLIDAYS';
+export type LeaveCategoryBucket = 'ANNUAL' | 'SICK' | 'UNPAID' | 'OTHER';
+
 export interface LeaveCalendarResult {
   monthStartIso: string;
   monthEndIso: string;
@@ -59,6 +66,7 @@ export interface LeaveCalendarResult {
   monthLeaves: EnrichedApprovedLeave[];
   monthHolidays: HolidayRecord[];
   departmentSummary: DepartmentCoverageSummary[];
+  quickFilterCounts: Record<CalendarQuickFilterKey, number>;
   metrics: {
     approvedRequestsInMonth: number;
     employeesOnLeaveInMonth: number;
@@ -74,6 +82,13 @@ const DEPARTMENT_TONE_MAP: Record<string, DepartmentTone> = {
     dotClass: 'bg-[#0755AD] dark:bg-blue-400',
     matrixCellClass: 'bg-blue-500/20 text-[#0755AD] border-blue-300 dark:bg-blue-500/30 dark:text-blue-200 dark:border-blue-700',
     textClass: 'text-[#0755AD] dark:text-blue-300'
+  },
+  'B-PLAN': {
+    badgeClass: 'bg-indigo-50 text-[#4338CA] border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/80',
+    chipClass: 'bg-indigo-50/90 hover:bg-indigo-100/90 text-indigo-950 border-indigo-200 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-100 dark:border-indigo-800',
+    dotClass: 'bg-[#4338CA] dark:bg-indigo-400',
+    matrixCellClass: 'bg-indigo-500/20 text-[#4338CA] border-indigo-300 dark:bg-indigo-500/30 dark:text-indigo-200 dark:border-indigo-700',
+    textClass: 'text-[#4338CA] dark:text-indigo-300'
   },
   'BIZ-PLAN': {
     badgeClass: 'bg-indigo-50 text-[#4338CA] border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/80',
@@ -262,6 +277,47 @@ export function doesRangeOverlapMonth(
   return hi >= monthStartIso && lo <= monthEndIso;
 }
 
+export function classifyLeaveCategory(
+  leaveType?: Pick<LeaveTypeRecord, 'code' | 'nameEn' | 'nameLo' | 'isPaid'>,
+  fallbackId?: string
+): LeaveCategoryBucket {
+  const code = (leaveType?.code || fallbackId || '').trim().toUpperCase();
+  const nameEn = (leaveType?.nameEn || '').toLowerCase();
+  const nameLo = leaveType?.nameLo || '';
+
+  if (
+    leaveType?.isPaid === false ||
+    code.includes('UNPAID') ||
+    code === 'UL' ||
+    code === 'LWOP' ||
+    nameEn.includes('unpaid') ||
+    nameLo.includes('ບໍ່ຮັບເງິນ')
+  ) {
+    return 'UNPAID';
+  }
+
+  if (
+    code.includes('SICK') ||
+    code === 'SL' ||
+    nameEn.includes('sick') ||
+    nameEn.includes('medical') ||
+    nameLo.includes('ປ່ວຍ')
+  ) {
+    return 'SICK';
+  }
+
+  if (
+    code.includes('ANNUAL') ||
+    code === 'AL' ||
+    nameEn.includes('annual') ||
+    nameLo.includes('ປະຈຳປີ')
+  ) {
+    return 'ANNUAL';
+  }
+
+  return 'OTHER';
+}
+
 export function buildLeaveCalendarData(params: {
   year: number;
   monthIndex0: number;
@@ -271,7 +327,9 @@ export function buildLeaveCalendarData(params: {
   leaveTypes: LeaveTypeRecord[];
   units: OrganizationalUnit[];
   selectedDepartment?: string;
+  selectedEmployeeStatus?: EmployeeStatusFilter;
   selectedLeaveType?: string;
+  quickFilters?: CalendarQuickFilterKey[];
   verifiedHolidaysOnly?: boolean;
   todayIso?: string;
   lang?: 'lo' | 'en';
@@ -285,7 +343,9 @@ export function buildLeaveCalendarData(params: {
     leaveTypes,
     units,
     selectedDepartment = 'ALL',
+    selectedEmployeeStatus = 'ALL',
     selectedLeaveType = 'ALL',
+    quickFilters = [],
     verifiedHolidaysOnly = false,
     todayIso = getVientianeTodayIso(),
     lang = 'lo'
@@ -298,12 +358,59 @@ export function buildLeaveCalendarData(params: {
   const leaveTypeMap = new Map(leaveTypes.map((lt) => [lt.id, lt]));
   const unitMap = new Map(units.map((u) => [u.departmentId || u.id, u]));
 
-  const approvedLeavesInMonth = leaveRequests
+  const hasQuickFilters = quickFilters.length > 0;
+  const activeQuickSet = new Set<CalendarQuickFilterKey>(quickFilters);
+
+  const baseApprovedLeavesInMonth = leaveRequests.filter((req) => {
+    if (req.status !== 'APPROVED') return false;
+    if (selectedDepartment !== 'ALL' && req.departmentId !== selectedDepartment) return false;
+    if (selectedEmployeeStatus !== 'ALL') {
+      const emp = empMap.get(req.employeeId);
+      if (!emp || emp.employmentStatus !== selectedEmployeeStatus) return false;
+    }
+    return doesRangeOverlapMonth(req.startDate, req.endDate, monthStartIso, monthEndIso);
+  });
+
+  const baseFilteredHolidays = holidays.filter((h) => {
+    if (h.status === 'ARCHIVED') return false;
+    if (verifiedHolidaysOnly && !h.verifiedByHr) return false;
+    if (
+      selectedDepartment !== 'ALL' &&
+      h.calendarScope !== 'ORGANIZATION' &&
+      h.calendarScope !== 'PUBLIC' &&
+      h.departmentId !== selectedDepartment
+    ) {
+      return false;
+    }
+    return Boolean(normalizeIsoDateOnly(h.holidayDate));
+  });
+
+  const quickFilterCounts: Record<CalendarQuickFilterKey, number> = {
+    ANNUAL: 0,
+    SICK: 0,
+    UNPAID: 0,
+    PUBLIC_HOLIDAYS: baseFilteredHolidays.filter((h) => {
+      const d = normalizeIsoDateOnly(h.holidayDate);
+      return d >= monthStartIso && d <= monthEndIso;
+    }).length
+  };
+
+  for (const req of baseApprovedLeavesInMonth) {
+    const cat = classifyLeaveCategory(leaveTypeMap.get(req.leaveTypeId), req.leaveTypeId);
+    if (cat === 'ANNUAL' || cat === 'SICK' || cat === 'UNPAID') {
+      quickFilterCounts[cat] += 1;
+    }
+  }
+
+  const approvedLeavesInMonth = baseApprovedLeavesInMonth
     .filter((req) => {
-      if (req.status !== 'APPROVED') return false;
-      if (selectedDepartment !== 'ALL' && req.departmentId !== selectedDepartment) return false;
       if (selectedLeaveType !== 'ALL' && req.leaveTypeId !== selectedLeaveType) return false;
-      return doesRangeOverlapMonth(req.startDate, req.endDate, monthStartIso, monthEndIso);
+      if (hasQuickFilters) {
+        const cat = classifyLeaveCategory(leaveTypeMap.get(req.leaveTypeId), req.leaveTypeId);
+        if (cat === 'OTHER') return false;
+        if (!activeQuickSet.has(cat)) return false;
+      }
+      return true;
     })
     .map<EnrichedApprovedLeave>((req) => {
       const emp = empMap.get(req.employeeId);
@@ -317,7 +424,11 @@ export function buildLeaveCalendarData(params: {
             ? emp?.fullNameEn || emp?.fullNameLo || req.employeeId
             : emp?.fullNameLo || emp?.fullNameEn || req.employeeId,
         employeeCode: emp?.employeeCode || '—',
-        departmentCode: unit?.code || deptId,
+        employeeStatus: emp?.employmentStatus || 'UNKNOWN',
+        departmentCode:
+          unit?.code === 'BIZ-PLAN'
+            ? 'B-PLAN'
+            : unit?.code || (deptId.toUpperCase() === 'BIZ-PLAN' ? 'B-PLAN' : deptId),
         departmentName:
           lang === 'en' ? unit?.nameEn || unit?.nameLo || deptId : unit?.nameLo || unit?.nameEn || deptId,
         leaveTypeName:
@@ -330,19 +441,8 @@ export function buildLeaveCalendarData(params: {
     })
     .sort((a, b) => (a.request.startDate || '').localeCompare(b.request.startDate || ''));
 
-  const filteredHolidays = holidays.filter((h) => {
-    if (h.status === 'ARCHIVED') return false;
-    if (verifiedHolidaysOnly && !h.verifiedByHr) return false;
-    if (
-      selectedDepartment !== 'ALL' &&
-      h.calendarScope !== 'ORGANIZATION' &&
-      h.calendarScope !== 'PUBLIC' &&
-      h.departmentId !== selectedDepartment
-    ) {
-      return false;
-    }
-    return Boolean(normalizeIsoDateOnly(h.holidayDate));
-  });
+  const showHolidays = !hasQuickFilters || activeQuickSet.has('PUBLIC_HOLIDAYS');
+  const filteredHolidays = showHolidays ? baseFilteredHolidays : [];
 
   const dayEntriesMap: Record<string, LeaveCalendarDayBucket> = {};
   for (const week of weeks) {
@@ -436,11 +536,263 @@ export function buildLeaveCalendarData(params: {
     monthLeaves: approvedLeavesInMonth,
     monthHolidays,
     departmentSummary,
+    quickFilterCounts,
     metrics: {
       approvedRequestsInMonth: approvedLeavesInMonth.length,
       employeesOnLeaveInMonth: uniqueEmployees.size,
       holidaysInMonth: monthHolidays.length,
       departmentsAffected: affectedDepartments.size
     }
+  };
+}
+
+export interface MonthlyLeaveDepartmentBreakdown {
+  departmentId: string;
+  code: string;
+  days: number;
+  requests: number;
+}
+
+export interface MonthlyLeaveTrendPoint {
+  monthIndex0: number;
+  monthKey: string; // YYYY-MM
+  label: string;
+  fullLabel: string;
+  // Leave days by category
+  ANNUAL: number;
+  SICK: number;
+  UNPAID: number;
+  OTHER: number;
+  totalDays: number;
+  // Request counts by category
+  annualRequests: number;
+  sickRequests: number;
+  unpaidRequests: number;
+  otherRequests: number;
+  totalRequests: number;
+  departments: MonthlyLeaveDepartmentBreakdown[];
+}
+
+export interface MonthlyLeaveTrendsResult {
+  year: number;
+  months: MonthlyLeaveTrendPoint[];
+  totals: {
+    ANNUAL: number;
+    SICK: number;
+    UNPAID: number;
+    OTHER: number;
+    totalDays: number;
+    totalRequests: number;
+  };
+  peakMonth: MonthlyLeaveTrendPoint | null;
+}
+
+const SHORT_MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FULL_MONTHS_EN = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+const SHORT_MONTHS_LO = [
+  'ມ.ກ.', 'ກ.ພ.', 'ມ.ນ.', 'ມ.ສ.', 'ພ.ພ.', 'ມິ.ຖ.',
+  'ກ.ລ.', 'ສ.ຫ.', 'ກ.ຍ.', 'ຕ.ລ.', 'ພ.ຈ.', 'ທ.ວ.'
+];
+const FULL_MONTHS_LO = [
+  'ມັງກອນ', 'ກຸມພາ', 'ມີນາ', 'ເມສາ', 'ພຶດສະພາ', 'ມິຖຸນາ',
+  'ກໍລະກົດ', 'ສິງຫາ', 'ກັນຍາ', 'ຕຸລາ', 'ພະຈິກ', 'ທັນວາ'
+];
+
+function countInclusiveOverlapDays(
+  startIso: string,
+  endIso: string,
+  rangeStartIso: string,
+  rangeEndIso: string
+): number {
+  const lo = startIso > rangeStartIso ? startIso : rangeStartIso;
+  const hi = endIso < rangeEndIso ? endIso : rangeEndIso;
+  if (hi < lo) return 0;
+  const loMs = Date.parse(`${lo}T00:00:00Z`);
+  const hiMs = Date.parse(`${hi}T00:00:00Z`);
+  if (!Number.isFinite(loMs) || !Number.isFinite(hiMs) || hiMs < loMs) return 0;
+  return Math.floor((hiMs - loMs) / 86_400_000) + 1;
+}
+
+export function buildMonthlyLeaveTrends(params: {
+  year: number;
+  leaveRequests: LeaveRequestRecord[];
+  leaveTypes: LeaveTypeRecord[];
+  units: OrganizationalUnit[];
+  employees?: EmployeeRecord[];
+  selectedDepartment?: string;
+  selectedEmployeeStatus?: EmployeeStatusFilter;
+  selectedLeaveType?: string;
+  quickFilters?: CalendarQuickFilterKey[];
+  includePending?: boolean;
+  lang?: 'lo' | 'en';
+}): MonthlyLeaveTrendsResult {
+  const {
+    year,
+    leaveRequests,
+    leaveTypes,
+    units,
+    employees = [],
+    selectedDepartment = 'ALL',
+    selectedEmployeeStatus = 'ALL',
+    selectedLeaveType = 'ALL',
+    quickFilters = [],
+    includePending = false,
+    lang = 'lo'
+  } = params;
+
+  const empMap = new Map(employees.map((e) => [e.id, e]));
+  const leaveTypeMap = new Map(leaveTypes.map((lt) => [lt.id, lt]));
+  const unitMap = new Map(units.map((u) => [u.departmentId || u.id, u]));
+
+  // Only leave-type quick filters apply to leave bars (PUBLIC_HOLIDAYS alone doesn't zero out leave trends unless leave filters are selected)
+  const leaveQuickFilters = quickFilters.filter(
+    (k): k is 'ANNUAL' | 'SICK' | 'UNPAID' => k === 'ANNUAL' || k === 'SICK' || k === 'UNPAID'
+  );
+  const activeLeaveQuickSet = new Set(leaveQuickFilters);
+  const hasLeaveQuickFilter = activeLeaveQuickSet.size > 0;
+
+  const allowedStatuses = new Set<LeaveRequestRecord['status']>(
+    includePending
+      ? ['APPROVED', 'SUBMITTED', 'DEPARTMENT_REVIEW', 'HR_REVIEW']
+      : ['APPROVED']
+  );
+
+  const eligibleRequests = leaveRequests.filter((req) => {
+    if (!allowedStatuses.has(req.status)) return false;
+    if (selectedDepartment !== 'ALL' && req.departmentId !== selectedDepartment) return false;
+    if (selectedEmployeeStatus !== 'ALL') {
+      const emp = empMap.get(req.employeeId);
+      if (!emp || emp.employmentStatus !== selectedEmployeeStatus) return false;
+    }
+    if (selectedLeaveType !== 'ALL' && req.leaveTypeId !== selectedLeaveType) return false;
+    const cat = classifyLeaveCategory(leaveTypeMap.get(req.leaveTypeId), req.leaveTypeId);
+    if (hasLeaveQuickFilter && (cat === 'OTHER' || !activeLeaveQuickSet.has(cat))) {
+      return false;
+    }
+    return Boolean(normalizeIsoDateOnly(req.startDate));
+  });
+
+  const months: MonthlyLeaveTrendPoint[] = [];
+  const totals = {
+    ANNUAL: 0,
+    SICK: 0,
+    UNPAID: 0,
+    OTHER: 0,
+    totalDays: 0,
+    totalRequests: 0
+  };
+
+  for (let m0 = 0; m0 < 12; m0++) {
+    const { monthStartIso, monthEndIso } = getMonthIsoRange(year, m0);
+    const catDays: Record<LeaveCategoryBucket, number> = {
+      ANNUAL: 0,
+      SICK: 0,
+      UNPAID: 0,
+      OTHER: 0
+    };
+    const catReqs: Record<LeaveCategoryBucket, number> = {
+      ANNUAL: 0,
+      SICK: 0,
+      UNPAID: 0,
+      OTHER: 0
+    };
+    const deptMap = new Map<string, MonthlyLeaveDepartmentBreakdown>();
+
+    for (const req of eligibleRequests) {
+      const start = normalizeIsoDateOnly(req.startDate);
+      const end = normalizeIsoDateOnly(req.endDate) || start;
+      const lo = start <= end ? start : end;
+      const hi = start <= end ? end : start;
+
+      if (hi < monthStartIso || lo > monthEndIso) continue;
+
+      const overlapDays = countInclusiveOverlapDays(lo, hi, monthStartIso, monthEndIso);
+      if (overlapDays <= 0) continue;
+
+      const totalSpanDays = countInclusiveOverlapDays(lo, hi, lo, hi);
+      let attributedDays = overlapDays;
+      if (req.isPartialDay && totalSpanDays === 1) {
+        attributedDays = req.daysRequested > 0 ? req.daysRequested : 0.5;
+      } else if (
+        Number.isFinite(req.daysRequested) &&
+        req.daysRequested > 0 &&
+        req.daysRequested < totalSpanDays
+      ) {
+        // Proportionally allocate requested working days when weekend days were excluded from daysRequested
+        attributedDays = (req.daysRequested * overlapDays) / totalSpanDays;
+      }
+
+      const cat = classifyLeaveCategory(leaveTypeMap.get(req.leaveTypeId), req.leaveTypeId);
+      catDays[cat] += attributedDays;
+      catReqs[cat] += 1;
+
+      const deptId = req.departmentId || 'UNKNOWN';
+      const unit = unitMap.get(deptId);
+      const rawCode = unit?.code || deptId;
+      const deptCode = rawCode.toUpperCase() === 'BIZ-PLAN' ? 'B-PLAN' : rawCode;
+      const curDept = deptMap.get(deptId) || {
+        departmentId: deptId,
+        code: deptCode,
+        days: 0,
+        requests: 0
+      };
+      curDept.days += attributedDays;
+      curDept.requests += 1;
+      deptMap.set(deptId, curDept);
+    }
+
+    const round1 = (v: number) => Math.round(v * 10) / 10;
+    const annual = round1(catDays.ANNUAL);
+    const sick = round1(catDays.SICK);
+    const unpaid = round1(catDays.UNPAID);
+    const other = round1(catDays.OTHER);
+    const totalDays = round1(annual + sick + unpaid + other);
+    const totalRequests = catReqs.ANNUAL + catReqs.SICK + catReqs.UNPAID + catReqs.OTHER;
+
+    totals.ANNUAL = round1(totals.ANNUAL + annual);
+    totals.SICK = round1(totals.SICK + sick);
+    totals.UNPAID = round1(totals.UNPAID + unpaid);
+    totals.OTHER = round1(totals.OTHER + other);
+    totals.totalDays = round1(totals.totalDays + totalDays);
+    totals.totalRequests += totalRequests;
+
+    const departments = Array.from(deptMap.values())
+      .map((d) => ({ ...d, days: round1(d.days) }))
+      .sort((a, b) => b.days - a.days);
+
+    months.push({
+      monthIndex0: m0,
+      monthKey: `${year}-${pad2(m0 + 1)}`,
+      label: lang === 'lo' ? SHORT_MONTHS_LO[m0] : SHORT_MONTHS_EN[m0],
+      fullLabel: lang === 'lo' ? FULL_MONTHS_LO[m0] : FULL_MONTHS_EN[m0],
+      ANNUAL: annual,
+      SICK: sick,
+      UNPAID: unpaid,
+      OTHER: other,
+      totalDays,
+      annualRequests: catReqs.ANNUAL,
+      sickRequests: catReqs.SICK,
+      unpaidRequests: catReqs.UNPAID,
+      otherRequests: catReqs.OTHER,
+      totalRequests,
+      departments
+    });
+  }
+
+  let peakMonth: MonthlyLeaveTrendPoint | null = null;
+  for (const m of months) {
+    if (m.totalDays > 0 && (!peakMonth || m.totalDays > peakMonth.totalDays)) {
+      peakMonth = m;
+    }
+  }
+
+  return {
+    year,
+    months,
+    totals,
+    peakMonth
   };
 }

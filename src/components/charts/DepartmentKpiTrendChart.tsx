@@ -63,25 +63,25 @@ const KpiTrendTooltip: React.FC<{
           <div className="font-bold text-[#0B2447] dark:text-slate-100">
             {point.quarterLabel}
           </div>
-          <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-mono-tabular text-slate-700 dark:text-slate-300">
             {point.evalCount}{' '}
             {lang === 'lo' ? 'ການປະເມີນ' : 'evaluations'}
           </div>
         </div>
         {showOrgAvg && point.orgAvg !== null && (
           <div className="text-right font-mono-tabular">
-            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+            <div className="text-xs text-slate-700 dark:text-slate-300">
               {lang === 'lo' ? 'ສະເລ່ຍອົງກອນ' : 'Org Avg'}
             </div>
             <div className="font-bold text-[#0B2447] dark:text-slate-100">
-              {point.orgAvg} pts
+              {point.orgAvg} {lang === 'lo' ? 'ຄະແນນ' : 'pts'}
             </div>
           </div>
         )}
       </div>
 
       {ranked.length === 0 ? (
-        <div className="text-slate-500 dark:text-slate-400">
+        <div className="text-slate-700 dark:text-slate-300">
           {lang === 'lo' ? 'ບໍ່ມີຄະແນນໃນຮອບນີ້' : 'No scores recorded in this cycle'}
         </div>
       ) : (
@@ -99,9 +99,9 @@ const KpiTrendTooltip: React.FC<{
               </div>
               <div className="font-mono-tabular text-right shrink-0">
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
-                  {score} pts
+                  {score} {lang === 'lo' ? 'ຄະແນນ' : 'pts'}
                 </span>
-                <span className="text-slate-400 dark:text-slate-500 ml-1.5">
+                <span className="text-slate-700 dark:text-slate-300 ml-1.5">
                   ({count})
                 </span>
               </div>
@@ -213,7 +213,7 @@ export const DepartmentKpiTrendChart: React.FC<{
                 : 'Historical Quarterly KPI Performance Trends'}
             </h3>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular flex flex-wrap items-center gap-2">
+          <p className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular flex flex-wrap items-center gap-2">
             <span>
               {lang === 'lo'
                 ? 'ຄຳນວນຈາກຄະແນນ KPI ຖ່ວງນ້ຳໜັກຕາມຮອບປະເມີນຈິງ'
@@ -319,23 +319,23 @@ export const DepartmentKpiTrendChart: React.FC<{
       {/* 4-column summary strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-slate-200 dark:border-slate-800 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
         <div className="py-2.5 px-3">
-          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ຄະແນນສະເລ່ຍໄຕມາດຫຼ້າສຸດ' : 'Latest Quarter Org Avg'}
           </div>
           <div className="flex items-baseline gap-2 mt-0.5 font-mono-tabular">
             <span className="text-base font-bold text-[#0B2447] dark:text-slate-100">
               {trend.summary.latestOrgAvg !== null
-                ? `${trend.summary.latestOrgAvg} pts`
+                ? `${trend.summary.latestOrgAvg} ${lang === 'lo' ? 'ຄະແນນ' : 'pts'}`
                 : '—'}
             </span>
             {trend.summary.orgQuarterDelta !== null && (
               <span
-                className={`inline-flex items-center gap-0.5 text-[11px] font-semibold ${
+                className={`inline-flex items-center gap-0.5 text-xs font-semibold ${
                   trend.summary.orgQuarterDelta > 0
                     ? 'text-[#15966B] dark:text-emerald-400'
                     : trend.summary.orgQuarterDelta < 0
                     ? 'text-[#D64545] dark:text-rose-400'
-                    : 'text-slate-500 dark:text-slate-400'
+                    : 'text-slate-700 dark:text-slate-300'
                 }`}
               >
                 {trend.summary.orgQuarterDelta > 0 ? (
@@ -346,37 +346,37 @@ export const DepartmentKpiTrendChart: React.FC<{
                   <Minus className="w-3 h-3" />
                 )}
                 {trend.summary.orgQuarterDelta > 0 ? '+' : ''}
-                {trend.summary.orgQuarterDelta} QoQ
+                {trend.summary.orgQuarterDelta} {lang === 'lo' ? 'ທຽບໄຕມາດກ່ອນ' : 'QoQ'}
               </span>
             )}
           </div>
         </div>
 
         <div className="py-2.5 px-3">
-          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ໄຕມາດຫຼ້າສຸດ / ຈຳນວນຮອບ' : 'Latest Cycle / Quarters'}
           </div>
           <div className="text-base font-bold text-[#4F46E5] dark:text-indigo-400 font-mono-tabular mt-0.5">
             {trend.summary.latestQuarterLabel || '—'}{' '}
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               ({trend.summary.quarterCount})
             </span>
           </div>
         </div>
 
         <div className="py-2.5 px-3">
-          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ພະແນກຄະແນນສູງສຸດ (ຫຼ້າສຸດ)' : 'Top Performing Unit'}
           </div>
           <div className="text-base font-bold text-[#15966B] dark:text-emerald-400 font-mono-tabular mt-0.5">
             {trend.summary.topDepartmentCode
-              ? `${trend.summary.topDepartmentCode} · ${trend.summary.topDepartmentScore} pts`
+              ? `${trend.summary.topDepartmentCode} · ${trend.summary.topDepartmentScore} ${lang === 'lo' ? 'ຄະແນນ' : 'pts'}`
               : '—'}
           </div>
         </div>
 
         <div className="py-2.5 px-3">
-          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ອະນຸມັດສົມບູນ / ທັງໝົດ' : 'Final Approved Rate'}
           </div>
           <div className="text-base font-bold text-[#0755AD] dark:text-[#2196D3] font-mono-tabular mt-0.5">
@@ -388,7 +388,7 @@ export const DepartmentKpiTrendChart: React.FC<{
       {/* Interactive Department Series Filter */}
       {trend.departmentSeries.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">
+          <span className="text-xs font-medium text-slate-700 dark:text-slate-300 mr-1">
             {lang === 'lo' ? 'ພະແນກທີ່ສະແດງ:' : 'Departments:'}
           </span>
           {trend.departmentSeries.map((s) => {
@@ -401,7 +401,7 @@ export const DepartmentKpiTrendChart: React.FC<{
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100'
-                    : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 line-through'
+                    : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 line-through'
                 }`}
               >
                 <span
@@ -413,7 +413,7 @@ export const DepartmentKpiTrendChart: React.FC<{
             );
           })}
           {showOrgAvg && selectedDepartment === 'ALL' && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 ml-2">
+            <span className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 ml-2">
               <span className="w-3 border-t-2 border-dashed border-slate-600 dark:border-slate-300" />
               <span>{lang === 'lo' ? 'ສະເລ່ຍອົງກອນ' : 'Org Avg'}</span>
             </span>
@@ -450,13 +450,13 @@ export const DepartmentKpiTrendChart: React.FC<{
                 />
                 <XAxis
                   dataKey="quarterLabel"
-                  tick={{ fontSize: 11, fill: '#64748B' }}
+                  tick={{ fontSize: 12, fill: '#64748B' }}
                   tickLine={false}
                 />
                 <YAxis
                   domain={[0, 100]}
                   ticks={[0, 20, 40, 60, 80, 100]}
-                  tick={{ fontSize: 11, fill: '#64748B' }}
+                  tick={{ fontSize: 12, fill: '#64748B' }}
                   tickFormatter={(v) => `${v}`}
                   width={36}
                 />
@@ -468,7 +468,7 @@ export const DepartmentKpiTrendChart: React.FC<{
                     value: lang === 'lo' ? 'ເປົ້າໝາຍ 80' : 'Target 80',
                     position: 'insideTopRight',
                     fill: '#15966B',
-                    fontSize: 10
+                    fontSize: 12
                   }}
                 />
                 <Tooltip
@@ -513,7 +513,7 @@ export const DepartmentKpiTrendChart: React.FC<{
           <div className="overflow-x-auto border-t border-slate-200 dark:border-slate-800 pt-3">
             <table className="w-full text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                   <th className="py-2 pr-3 text-left font-semibold">
                     {lang === 'lo' ? 'ພະແນກ / ໜ່ວຍງານ' : 'Department'}
                   </th>
@@ -529,7 +529,7 @@ export const DepartmentKpiTrendChart: React.FC<{
                     {lang === 'lo' ? 'ຈຳນວນ' : 'Evals'}
                   </th>
                   <th className="py-2 px-2.5 text-right font-semibold whitespace-nowrap">
-                    {lang === 'lo' ? 'ປ່ຽນແປງ QoQ' : 'QoQ Change'}
+                    {lang === 'lo' ? 'ປ່ຽນແປງທຽບໄຕມາດກ່ອນ' : 'QoQ Change'}
                   </th>
                   <th className="py-2 pl-2.5 text-right font-semibold whitespace-nowrap">
                     {lang === 'lo' ? 'ສະເລ່ຍລວມ' : 'Overall Avg'}
@@ -552,7 +552,7 @@ export const DepartmentKpiTrendChart: React.FC<{
                           <div className="font-semibold text-slate-900 dark:text-slate-100">
                             {s.code}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
+                          <div className="text-xs text-slate-700 dark:text-slate-300 truncate max-w-[200px]">
                             {s.name}
                           </div>
                         </div>
@@ -571,13 +571,13 @@ export const DepartmentKpiTrendChart: React.FC<{
                       );
                     })}
 
-                    <td className="py-2 px-2.5 text-right font-mono-tabular text-slate-600 dark:text-slate-400">
+                    <td className="py-2 px-2.5 text-right font-mono-tabular text-slate-700 dark:text-slate-300">
                       {s.evalCount}
                     </td>
 
                     <td className="py-2 px-2.5 text-right font-mono-tabular font-semibold">
                       {s.delta === null ? (
-                        <span className="text-slate-400">—</span>
+                        <span className="text-slate-600 dark:text-slate-300">—</span>
                       ) : (
                         <span
                           className={`inline-flex items-center gap-0.5 ${
@@ -585,7 +585,7 @@ export const DepartmentKpiTrendChart: React.FC<{
                               ? 'text-[#15966B] dark:text-emerald-400'
                               : s.delta < 0
                               ? 'text-[#D64545] dark:text-rose-400'
-                              : 'text-slate-500 dark:text-slate-400'
+                              : 'text-slate-700 dark:text-slate-300'
                           }`}
                         >
                           {s.delta > 0 ? (
@@ -611,7 +611,7 @@ export const DepartmentKpiTrendChart: React.FC<{
                               ? 'WARNING'
                               : 'FAILED'
                           }
-                          label={`${s.avgScore} pts`}
+                          label={`${s.avgScore} ${lang === 'lo' ? 'ຄະແນນ' : 'pts'}`}
                         />
                       ) : (
                         '—'

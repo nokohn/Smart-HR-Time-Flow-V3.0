@@ -24,6 +24,7 @@ import {
 } from '../ui';
 import {
   apiFetch,
+  formatDepartmentCode,
   formatVientianeDateTime,
   saveScopedDoc,
   updateScopedDoc,
@@ -458,7 +459,7 @@ export const DeviceSyncLogViewer: React.FC<{
                 : 'Biometric & Face-Recognition Device Sync Log Viewer'}
             </h3>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
+          <p className="text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 text-[#15966B] dark:text-emerald-400 font-medium">
               <ShieldCheck className="w-3.5 h-3.5" />
               {lang === 'lo'
@@ -506,7 +507,7 @@ export const DeviceSyncLogViewer: React.FC<{
         </div>
 
         {devices.length === 0 ? (
-          <div className="p-4 rounded-md border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+          <div className="p-4 rounded-md border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
             <span>
               {lang === 'lo'
                 ? 'ຍັງບໍ່ມີອຸປະກອນສະແກນລາຍນິ້ວມື ຫຼື ໃບໜ້າທີ່ລົງທະບຽນ.'
@@ -514,7 +515,7 @@ export const DeviceSyncLogViewer: React.FC<{
             </span>
             {canManageHr && (
               <Button size="sm" variant="outline" onClick={() => openRegisterDevice()}>
-                <Plus className="w-3.5 h-3.5" /> Register Terminal
+                <Plus className="w-3.5 h-3.5" /> {lang === 'lo' ? 'ລົງທະບຽນອຸປະກອນ' : 'Register Terminal'}
               </Button>
             )}
           </div>
@@ -537,7 +538,7 @@ export const DeviceSyncLogViewer: React.FC<{
                         <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate font-mono-tabular">
                           {dev.deviceIdentifier}
                         </div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                        <div className="text-xs text-slate-700 dark:text-slate-300 truncate">
                           {dev.model} · {MODALITY_LABELS[modality][lang]}
                         </div>
                       </div>
@@ -545,19 +546,19 @@ export const DeviceSyncLogViewer: React.FC<{
                     <StatusBadge status={dev.connectionStatus} />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600 dark:text-slate-400 font-mono-tabular">
-                    <div className="truncate" title={dev.gatewayEndpoint || 'Not configured'}>
-                      GW: {dev.gatewayEndpoint || 'Not configured'}
+                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-700 dark:text-slate-300 font-mono-tabular">
+                    <div className="truncate" title={dev.gatewayEndpoint || (lang === 'lo' ? 'ຍັງບໍ່ໄດ້ຕັ້ງຄ່າ' : 'Not configured')}>
+                      {lang === 'lo' ? 'ເຊື່ອມຕໍ່:' : 'GW:'} {dev.gatewayEndpoint || (lang === 'lo' ? 'ຍັງບໍ່ໄດ້ຕັ້ງຄ່າ' : 'Not configured')}
                     </div>
                     <div className="text-right truncate">
                       {dev.lastSyncAt
-                        ? `Sync: ${formatVientianeDateTime(dev.lastSyncAt)}`
-                        : `Sched: ${dev.syncSchedule || 'Manual'}`}
+                        ? `${lang === 'lo' ? 'ຊິງຄ໌:' : 'Sync:'} ${formatVientianeDateTime(dev.lastSyncAt)}`
+                        : `${lang === 'lo' ? 'ຮອບ:' : 'Sched:'} ${dev.syncSchedule || (lang === 'lo' ? 'ດ້ວຍມື' : 'Manual')}`}
                     </div>
                   </div>
 
                   {dev.lastSyncError && (
-                    <div className="text-[11px] text-[#D64545] dark:text-rose-400 bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 rounded px-2 py-1 truncate" title={dev.lastSyncError}>
+                    <div className="text-xs text-[#D64545] dark:text-rose-400 bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 rounded px-2 py-1 truncate" title={dev.lastSyncError}>
                       {dev.lastSyncError}
                     </div>
                   )}
@@ -597,7 +598,7 @@ export const DeviceSyncLogViewer: React.FC<{
       {/* Sync Stream Metrics & Filters */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
         <div className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/30">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ບັນທຶກ Sync ທັງໝົດ' : 'Total Sync Runs'}
           </div>
           <div className="text-lg font-bold font-mono-tabular text-[#0B2447] dark:text-slate-100">
@@ -605,7 +606,7 @@ export const DeviceSyncLogViewer: React.FC<{
           </div>
         </div>
         <div className="p-3 rounded-md border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20">
-          <div className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+          <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
             {lang === 'lo' ? 'ສຳເລັດ' : 'Succeeded'}
           </div>
           <div className="text-lg font-bold font-mono-tabular text-[#15966B] dark:text-emerald-300">
@@ -613,7 +614,7 @@ export const DeviceSyncLogViewer: React.FC<{
           </div>
         </div>
         <div className="p-3 rounded-md border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20">
-          <div className="text-[11px] font-semibold text-rose-800 dark:text-rose-300">
+          <div className="text-xs font-semibold text-rose-800 dark:text-rose-300">
             {lang === 'lo' ? 'ຜິດພາດ / ລໍຖ້າ Retry' : 'Failed / Needs Retry'}
           </div>
           <div className="text-lg font-bold font-mono-tabular text-[#D64545] dark:text-rose-300">
@@ -621,7 +622,7 @@ export const DeviceSyncLogViewer: React.FC<{
           </div>
         </div>
         <div className="p-3 rounded-md border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20">
-          <div className="text-[11px] font-semibold text-blue-800 dark:text-blue-300">
+          <div className="text-xs font-semibold text-blue-800 dark:text-blue-300">
             {lang === 'lo' ? 'ບັນທຶກເວລາທີ່ Sync ແລ້ວ' : 'Punches Committed'}
           </div>
           <div className="text-lg font-bold font-mono-tabular text-[#0755AD] dark:text-sky-300">
@@ -677,10 +678,10 @@ export const DeviceSyncLogViewer: React.FC<{
             onChange={(e) => setStatusFilter(e.target.value)}
             options={[
               { value: 'ALL', label: lang === 'lo' ? 'ທຸກສະຖານະ' : 'All Statuses' },
-              { value: 'SUCCESS', label: 'SUCCESS' },
-              { value: 'PARTIAL', label: 'PARTIAL' },
-              { value: 'FAILED', label: 'FAILED' },
-              { value: 'RETRYING', label: 'RETRYING' }
+              { value: 'SUCCESS', label: lang === 'lo' ? 'ສຳເລັດ' : 'SUCCESS' },
+              { value: 'PARTIAL', label: lang === 'lo' ? 'ສຳເລັດບາງສ່ວນ' : 'PARTIAL' },
+              { value: 'FAILED', label: lang === 'lo' ? 'ລົ້ມເຫຼວ' : 'FAILED' },
+              { value: 'RETRYING', label: lang === 'lo' ? 'ກຳລັງລອງໃໝ່' : 'RETRYING' }
             ]}
           />
         </div>
@@ -736,7 +737,7 @@ export const DeviceSyncLogViewer: React.FC<{
                             <div className="font-mono-tabular font-semibold text-slate-900 dark:text-slate-100">
                               {log.deviceIdentifier}
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            <div className="text-xs text-slate-700 dark:text-slate-300">
                               {log.deviceModel} · {MODALITY_LABELS[log.modality]?.[lang] || log.modality}
                             </div>
                           </div>
@@ -744,10 +745,22 @@ export const DeviceSyncLogViewer: React.FC<{
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <div className="font-mono-tabular font-medium text-slate-700 dark:text-slate-300">
-                          {log.syncTrigger}
+                          {lang === 'lo'
+                            ? log.syncTrigger === 'MANUAL_RETRY'
+                              ? 'ລອງຊິງຄ໌ຄືນດ້ວຍມື'
+                              : log.syncTrigger === 'MANUAL_SYNC'
+                              ? 'ສັ່ງຊິງຄ໌ດ້ວຍມື'
+                              : log.syncTrigger === 'SCHEDULED'
+                              ? 'ຊິງຄ໌ຕາມຕາຕະລາງ'
+                              : log.syncTrigger === 'WEBHOOK'
+                              ? 'ຊິງຄ໌ອັດຕະໂນມັດ'
+                              : log.syncTrigger === 'USB_FALLBACK'
+                              ? 'ນຳເຂົ້າຜ່ານ USB'
+                              : log.syncTrigger
+                            : log.syncTrigger}
                         </div>
                         {log.parentLogId && (
-                          <div className="text-[10px] font-mono-tabular text-slate-400">
+                          <div className="text-xs font-mono-tabular text-slate-600 dark:text-slate-300">
                             ↳ {log.parentLogId.slice(0, 14)}
                           </div>
                         )}
@@ -761,12 +774,12 @@ export const DeviceSyncLogViewer: React.FC<{
                           {log.recordsCommitted}
                         </span>
                         {' / '}
-                        <span className="text-slate-500">{log.duplicatesSkipped}</span>
+                        <span className="text-slate-700 dark:text-slate-300">{log.duplicatesSkipped}</span>
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono-tabular whitespace-nowrap text-slate-600 dark:text-slate-300">
                         <div>{log.latencyMs}ms</div>
-                        <div className="text-[10px] text-slate-500">
-                          {log.retryCount}/{log.maxRetries} retries
+                        <div className="text-xs text-slate-700 dark:text-slate-300">
+                          {log.retryCount}/{log.maxRetries} {lang === 'lo' ? 'ຄັ້ງ' : 'retries'}
                         </div>
                       </td>
                       <td className="px-3 py-2.5 max-w-[260px]">
@@ -774,7 +787,7 @@ export const DeviceSyncLogViewer: React.FC<{
                           <StatusBadge status={log.status} />
                           {(log.errorCode || log.errorMessage) && (
                             <div
-                              className="text-[11px] text-slate-600 dark:text-slate-400 truncate"
+                              className="text-xs text-slate-700 dark:text-slate-300 truncate"
                               title={log.errorMessage || log.errorCode}
                             >
                               {log.errorCode ? `${log.errorCode}: ` : ''}
@@ -886,7 +899,7 @@ export const DeviceSyncLogViewer: React.FC<{
                       value: u.departmentId || u.id,
                       label: `${u.code} — ${lang === 'en' ? u.nameEn || u.nameLo : u.nameLo}`
                     }))
-                  : [{ value: profile.departmentId || 'ADM-FIN', label: profile.departmentId || 'ADM-FIN' }]
+                  : [{ value: profile.departmentId || 'ADM-FIN', label: formatDepartmentCode(profile.departmentId || 'ADM-FIN') }]
               }
             />
           </div>
@@ -906,16 +919,16 @@ export const DeviceSyncLogViewer: React.FC<{
                 setDevStatus(e.target.value as AttendanceDeviceRecord['connectionStatus'])
               }
               options={[
-                { value: 'NOT_CONFIGURED', label: 'NOT_CONFIGURED' },
-                { value: 'ONLINE', label: 'ONLINE' },
-                { value: 'DISCONNECTED', label: 'DISCONNECTED' }
+                { value: 'NOT_CONFIGURED', label: lang === 'lo' ? 'ຍັງບໍ່ໄດ້ຕັ້ງຄ່າ' : 'NOT_CONFIGURED' },
+                { value: 'ONLINE', label: lang === 'lo' ? 'ອອນລາຍ' : 'ONLINE' },
+                { value: 'DISCONNECTED', label: lang === 'lo' ? 'ຂາດການເຊື່ອມຕໍ່' : 'DISCONNECTED' }
               ]}
             />
             <Input
               label={lang === 'lo' ? 'ຮອບການຊິງຄ໌' : 'Sync Schedule'}
               value={devSchedule}
               onChange={(e) => setDevSchedule(e.target.value)}
-              placeholder="Every 15m"
+              placeholder={lang === 'lo' ? 'ທຸກໆ 15 ນາທີ' : 'Every 15m'}
             />
           </div>
 
@@ -926,7 +939,7 @@ export const DeviceSyncLogViewer: React.FC<{
             placeholder="ADMS Push / LAN Gateway"
           />
 
-          <div className="p-2.5 rounded bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-[11px] text-emerald-900 dark:text-emerald-200 flex items-start gap-2">
+          <div className="p-2.5 rounded bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#15966B]" />
             <span>
               {lang === 'lo'
@@ -959,30 +972,30 @@ export const DeviceSyncLogViewer: React.FC<{
           <div className="space-y-4 text-xs">
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-md border border-slate-200 dark:border-slate-700 font-mono-tabular">
               <div>
-                <div className="text-[10px] text-slate-500">Status</div>
+                <div className="text-xs text-slate-700 dark:text-slate-300">{lang === 'lo' ? 'ສະຖານະ' : 'Status'}</div>
                 <StatusBadge status={inspectedLog.status} />
               </div>
               <div>
-                <div className="text-[10px] text-slate-500">Modality</div>
-                <div className="font-semibold">{inspectedLog.modality}</div>
+                <div className="text-xs text-slate-700 dark:text-slate-300">{lang === 'lo' ? 'ປະເພດຊີວະມິຕິ' : 'Modality'}</div>
+                <div className="font-semibold">{MODALITY_LABELS[inspectedLog.modality]?.[lang] || inspectedLog.modality}</div>
               </div>
               <div>
-                <div className="text-[10px] text-slate-500">Biometric Templates</div>
+                <div className="text-xs text-slate-700 dark:text-slate-300">{lang === 'lo' ? 'ຂໍ້ມູນຊີວະມິຕິທີ່ເກັບ' : 'Biometric Templates'}</div>
                 <div className="font-semibold text-[#15966B] flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{inspectedLog.biometricTemplatesCollected} stored</span>
+                  <span>{inspectedLog.biometricTemplatesCollected} {lang === 'lo' ? 'ລາຍການ' : 'stored'}</span>
                 </div>
               </div>
               <div>
-                <div className="text-[10px] text-slate-500">Started</div>
+                <div className="text-xs text-slate-700 dark:text-slate-300">{lang === 'lo' ? 'ເວລາເລີ່ມ' : 'Started'}</div>
                 <div>{formatVientianeDateTime(inspectedLog.startedAt)}</div>
               </div>
               <div>
-                <div className="text-[10px] text-slate-500">Latency</div>
+                <div className="text-xs text-slate-700 dark:text-slate-300">{lang === 'lo' ? 'ຄວາມໄວຕອບສະໜອງ' : 'Latency'}</div>
                 <div>{inspectedLog.latencyMs} ms</div>
               </div>
               <div>
-                <div className="text-[10px] text-slate-500">Retries</div>
+                <div className="text-xs text-slate-700 dark:text-slate-300">{lang === 'lo' ? 'ຈຳນວນລອງຄືນ' : 'Retries'}</div>
                 <div>
                   {inspectedLog.retryCount} / {inspectedLog.maxRetries}
                 </div>

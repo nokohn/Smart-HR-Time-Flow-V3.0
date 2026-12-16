@@ -21,7 +21,7 @@ export const WORKSHEET_DEPARTMENT_MAP: Record<
 > = {
   'ຄະນະອຳນວຍການ': { departmentId: 'BOD', unitType: 'EXECUTIVE_MANAGEMENT' },
   'ບໍລິຫານບັນຊີ-ການເງິນ': { departmentId: 'ADM-FIN', unitType: 'DEPARTMENT' },
-  'ທຸລະກິດແຜນການ': { departmentId: 'BIZ-PLAN', unitType: 'DEPARTMENT' },
+  'ທຸລະກິດແຜນການ': { departmentId: 'B-PLAN', unitType: 'DEPARTMENT' },
   'ທຸລະກິດຂີ້ເທົ່າລອຍ': { departmentId: 'FLY-ASH', unitType: 'DEPARTMENT' },
   'ພັດທະນາ': { departmentId: 'DEV', unitType: 'DEPARTMENT' },
   'ກວດສອບພາຍໃນ': { departmentId: 'AUDIT', unitType: 'DEPARTMENT' }
@@ -91,8 +91,13 @@ export function normalizeDepartmentInput(rawDept: string, fallbackDeptId: string
   if (upper === 'ADM-FIN' || norm.includes('ບໍລິຫານບັນຊີ')) {
     return { departmentId: 'ADM-FIN', unitType: 'DEPARTMENT', matched: true };
   }
-  if (upper === 'BIZ-PLAN' || norm.includes('ທຸລະກິດແຜນການ') || norm.includes('ແຜນການ')) {
-    return { departmentId: 'BIZ-PLAN', unitType: 'DEPARTMENT', matched: true };
+  if (
+    upper === 'B-PLAN' ||
+    upper === 'BIZ-PLAN' ||
+    norm.includes('ທຸລະກິດແຜນການ') ||
+    norm.includes('ແຜນການ')
+  ) {
+    return { departmentId: 'B-PLAN', unitType: 'DEPARTMENT', matched: true };
   }
   if (upper === 'FLY-ASH' || norm.includes('ຂີ້ເທົ່າລອຍ')) {
     return { departmentId: 'FLY-ASH', unitType: 'DEPARTMENT', matched: true };
@@ -503,7 +508,7 @@ export async function generateSyntheticExcelFixtureBuffer(): Promise<Buffer> {
     },
     {
       sheet: 'ທຸລະກິດແຜນການ',
-      dept: 'BIZ-PLAN',
+      dept: 'B-PLAN',
       rows: [[1, 'ນາງ ຈັນທະລາ ດວງປັນຍາ (ຕົວຢ່າງ)', 'syn.biz1@lhse-synthetic.test', 'ວິຊາການແຜນການ']]
     },
     {

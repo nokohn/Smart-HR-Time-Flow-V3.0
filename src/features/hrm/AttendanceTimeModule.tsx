@@ -24,9 +24,14 @@ import {
 import { LeaveCalendarView } from '../../components/charts/LeaveCalendarView';
 import { LeaveUtilizationChart } from '../../components/charts/LeaveUtilizationChart';
 import { DeviceSyncLogViewer } from '../../components/charts/DeviceSyncLogViewer';
+import { BiometricSyncMonitorWidget } from '../../components/charts/BiometricSyncMonitorWidget';
+import { OfficeGeofenceLiveMap } from '../../components/charts/OfficeGeofenceLiveMap';
+import { LeavePolicyMatrix } from './LeavePolicyMatrix';
+import { buildSanitizedLeaveTypePayload } from '../../utils/leavePolicyMatrix';
 import { useToast } from '../../hooks/useToast';
 import {
   apiFetch,
+  formatDepartmentCode,
   formatVientianeDate,
   formatVientianeDateTime,
   saveScopedDoc,
@@ -38,6 +43,12 @@ import {
   formatDecimalToDms,
   parseDmsPair
 } from '../../utils/geofence';
+import {
+  formatDays,
+  formatHours,
+  translateDomainEnum,
+  translateStatus
+} from '../../utils/laoLabels';
 import type {
   AttendanceCorrectionRecord,
   AttendanceDeviceRecord,
@@ -96,6 +107,7 @@ export const AttendanceTimeModule: React.FC<{
 }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
+  const isLo = lang === 'lo';
 
   const canManageHr = ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate);
   const canApproveHr = ['SUPER_ADMIN', 'HR_ADMIN'].includes(profile.roleTemplate);
@@ -166,7 +178,7 @@ export const AttendanceTimeModule: React.FC<{
     const docId = `att-${idempotencyKey}`;
     const existing = attendanceEvents.find((a) => a.id === docId);
     if (existing) {
-      pushToast('info', `Duplicate ${eventType} already recorded for ${workDate}`);
+      pushToast('info', isLo ? `ມີການບັນທຶກ ${translateDomainEnum(eventType, lang)} ຊ້ຳສຳລັບວັນທີ ${workDate} ແລ້ວ` : `Duplicate ${eventType} already recorded for ${workDate}`);
       return;
     }
     const now = new Date().toISOString();
@@ -185,7 +197,7 @@ export const AttendanceTimeModule: React.FC<{
       createdBy: profile.uid
     });
     await writeAuditLog(profile, `WEB_${eventType}`, 'ATTENDANCE', docId, 'SUCCESS', workDate);
-    pushToast('success', `${eventType} recorded`);
+    pushToast('success', isLo ? `ບັນທຶກ ${translateDomainEnum(eventType, lang)} ສຳເລັດແລ້ວ` : `${eventType} recorded`);
   };
 
   const handleCreateQrSession = async () => {
@@ -196,16 +208,16 @@ export const AttendanceTimeModule: React.FC<{
       });
       setActiveQr(session);
       setQrInputToken(`${session.id}.${session.nonce}.${session.expiresAt}.${session.signature}`);
-      pushToast('success', 'Signed QR attendance session generated (3 min TTL)');
+      pushToast('success', isLo ? 'ສ້າງລະຫັດ QR ລົງເວລາສຳເລັດແລ້ວ (ອາຍຸ 3 ນາທີ)' : 'Signed QR attendance session generated (3 min TTL)');
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Failed to issue QR session');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ສ້າງລະຫັດ QR ບໍ່ສຳເລັດ' : 'Failed to issue QR session');
     }
   };
 
   const handleVerifyQrCheckIn = async () => {
     const parts = qrInputToken.trim().split('.');
     if (parts.length !== 4) {
-      pushToast('error', 'Invalid QR token format');
+      pushToast('error', isLo ? 'ຮູບແບບລະຫັດ QR ບໍ່ຖືກຕ້ອງ' : 'Invalid QR token format');
       return;
     }
     const [sessionId, nonce, expiresAt, signature] = parts;
@@ -215,7 +227,7 @@ export const AttendanceTimeModule: React.FC<{
         body: JSON.stringify({ sessionId, nonce, expiresAt, signature })
       });
       if (!res.valid) {
-        pushToast('error', `QR check-in rejected: ${res.reason}`);
+        pushToast('error', isLo ? `ການລົງເວລາ QR ຖືກປະຕິເສດ: ${res.reason}` : `QR check-in rejected: ${res.reason}`);
         return;
       }
       const workDate = new Date().toISOString().slice(0, 10);
@@ -236,9 +248,9 @@ export const AttendanceTimeModule: React.FC<{
         createdAt: new Date().toISOString(),
         createdBy: profile.uid
       });
-      pushToast('success', 'Signed QR check-in recorded');
+      pushToast('success', isLo ? 'ບັນທຶກການລົງເວລາຜ່ານ QR ສຳເລັດແລ້ວ' : 'Signed QR check-in recorded');
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'QR verification failed');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ຢືນຢັນ QR ບໍ່ສຳເລັດ' : 'QR verification failed');
     }
   };
 
@@ -251,12 +263,19 @@ export const AttendanceTimeModule: React.FC<{
     setGeoModalOpen(true);
   };
 
+  const handlePickGeofenceFromMap = (latitude: number, longitude: number) => {
+    setGeoNameLo(activeGeofence.nameLo || LHSE_HQ_GEOFENCE_DEFAULT.nameLo);
+    setGeoCoordInput(formatDecimalToDms(latitude, longitude));
+    setGeoRadius(String(activeGeofence.radiusMeters || 200));
+    setGeoModalOpen(true);
+  };
+
   const handleSaveGeofence = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canApproveHr) return;
     const parsedCoords = parseDmsPair(geoCoordInput);
     if (!parsedCoords) {
-      pushToast('error', 'Invalid coordinates. Enter DMS (e.g. 17°58\'02.29"N 102°36\'56.93"E) or decimal lat, lon.');
+      pushToast('error', isLo ? 'ພິກັດບໍ່ຖືກຕ້ອງ ກະລຸນາປ້ອນແບບ DMS ຫຼື ທົດສະນິຍົມ lat, lon' : 'Invalid coordinates. Enter DMS (e.g. 17°58\'02.29"N 102°36\'56.93"E) or decimal lat, lon.');
       return;
     }
     const radiusMeters = Math.min(5000, Math.max(10, Math.round(Number(geoRadius) || 200)));
@@ -277,15 +296,8 @@ export const AttendanceTimeModule: React.FC<{
       updatedAt: now,
       version: ((geofences[0]?.version) || 0) + 1
     });
-    await writeAuditLog(
-      profile,
-      'GEOFENCE_UPDATED',
-      'GEOFENCE',
-      geoId,
-      'SUCCESS',
-      `${formatDecimalToDms(parsedCoords.latitude, parsedCoords.longitude)} (${radiusMeters}m)`
-    );
-    pushToast('success', 'GPS Geofence location saved');
+    await writeAuditLog(profile, 'GEOFENCE_UPDATED', 'GEOFENCE', geoId, 'SUCCESS', `${formatDecimalToDms(parsedCoords.latitude, parsedCoords.longitude)} (${radiusMeters}m)`);
+    pushToast('success', isLo ? 'ບັນທຶກຕຳແໜ່ງພິກັດ GPS ສຳເລັດແລ້ວ' : 'GPS Geofence location saved');
     setGeoModalOpen(false);
   };
 
@@ -314,7 +326,9 @@ export const AttendanceTimeModule: React.FC<{
     const withinFence = !manualProvisional && Boolean(result.geofenceVerified);
     setGpsBlocked(false);
     setGpsStatus(
-      `Distance: ${result.distanceMeters}m from ${formatDecimalToDms(geo.latitude, geo.longitude)} (${withinFence ? 'INSIDE' : 'PROVISIONAL'})`
+      isLo
+        ? `ໄລຍະຫ່າງ: ${result.distanceMeters} ແມັດ ຈາກ ${formatDecimalToDms(geo.latitude, geo.longitude)} (${withinFence ? 'ຢູ່ໃນຂອບເຂດ' : 'ຊົ່ວຄາວ'})`
+        : `Distance: ${result.distanceMeters}m from ${formatDecimalToDms(geo.latitude, geo.longitude)} (${withinFence ? 'INSIDE' : 'PROVISIONAL'})`
     );
     const workDate = new Date().toISOString().slice(0, 10);
     const empId = selfEmp?.id || profile.uid;
@@ -339,10 +353,10 @@ export const AttendanceTimeModule: React.FC<{
     pushToast(
       withinFence ? 'success' : 'info',
       withinFence
-        ? 'GPS Check-In verified inside LHSE geofence'
+        ? isLo ? 'ຢືນຢັນການລົງເວລາ GPS ພາຍໃນຂອບເຂດສຳນັກງານແລ້ວ' : 'GPS Check-In verified inside LHSE geofence'
         : manualProvisional
-        ? 'Manual GPS coordinate submitted as PROVISIONAL for HR review'
-        : 'Outside geofence — recorded as PROVISIONAL for HR review'
+        ? isLo ? 'ສົ່ງພິກັດຊົ່ວຄາວເພື່ອໃຫ້ຝ່າຍບຸກຄະລາກອນກວດສອບແລ້ວ' : 'Manual GPS coordinate submitted as PROVISIONAL for HR review'
+        : isLo ? 'ຢູ່ນອກຂອບເຂດ — ບັນທຶກເປັນຊົ່ວຄາວເພື່ອລໍຖ້າຝ່າຍບຸກຄະລາກອນກວດສອບ' : 'Outside geofence — recorded as PROVISIONAL for HR review'
     );
   };
 
@@ -350,27 +364,27 @@ export const AttendanceTimeModule: React.FC<{
     if (!navigator.geolocation) {
       setGpsBlocked(true);
       setGpsStatus(
-        lang === 'lo'
-          ? 'ບຣາວເຊີນີ້ບໍ່ຮອງຮັບ GPS — ກະລຸນາໃຊ້ Check In (Web), QR ຫຼື ແຈ້ງພິກັດ PROVISIONAL'
+        isLo
+          ? 'ບຣາວເຊີນີ້ບໍ່ຮອງຮັບ GPS — ກະລຸນາໃຊ້ລົງເວລາຜ່ານເວັບ, QR ຫຼື ແຈ້ງພິກັດຊົ່ວຄາວ'
           : 'Geolocation not supported by browser — use Web Check-In, QR, or Provisional Manual GPS'
       );
-      pushToast('error', 'Geolocation not supported by browser');
+      pushToast('error', isLo ? 'ບຣາວເຊີບໍ່ຮອງຮັບ GPS' : 'Geolocation not supported by browser');
       return;
     }
 
     setGpsBlocked(false);
-    setGpsStatus(lang === 'lo' ? 'ກຳລັງດຶງພິກັດ GPS...' : 'Acquiring single GPS coordinate...');
+    setGpsStatus(isLo ? 'ກຳລັງດຶງພິກັດ GPS...' : 'Acquiring single GPS coordinate...');
 
     const onError = (err: GeolocationPositionError, allowRetry: boolean) => {
       if (allowRetry && (err.code === 2 || err.code === 3)) {
-        setGpsStatus(lang === 'lo' ? 'ກຳລັງລອງດຶງພິກັດຜ່ານ Wi-Fi/Network...' : 'High-accuracy GPS unavailable, retrying network location...');
+        setGpsStatus(isLo ? 'ກຳລັງລອງດຶງພິກັດຜ່ານເຄືອຂ່າຍ...' : 'High-accuracy GPS unavailable, retrying network location...');
         navigator.geolocation.getCurrentPosition(
           async (pos) => {
             try {
               await verifyAndRecordGps(pos.coords.latitude, pos.coords.longitude, Math.round(pos.coords.accuracy || 50));
             } catch (apiErr) {
               setGpsStatus('');
-              pushToast('error', apiErr instanceof Error ? apiErr.message : 'GPS verify failed');
+              pushToast('error', apiErr instanceof Error ? apiErr.message : isLo ? 'ຢືນຢັນ GPS ບໍ່ສຳເລັດ' : 'GPS verify failed');
             }
           },
           (fallbackErr) => onError(fallbackErr, false),
@@ -383,14 +397,19 @@ export const AttendanceTimeModule: React.FC<{
       const isDenied = err.code === 1;
       setGpsStatus(
         isDenied
-          ? lang === 'lo'
-            ? `ບໍ່ໄດ້ຮັບອະນຸຍາດເຂົ້າເຖິງຕຳແໜ່ງ (${err.message}). ກະລຸນາອະນຸຍາດ Location ໃນບຣາວເຊີ ຫຼື ເປີດໃນແທັບໃໝ່ / ໃຊ້ PROVISIONAL GPS.`
+          ? isLo
+            ? `ບໍ່ໄດ້ຮັບອະນຸຍາດເຂົ້າເຖິງຕຳແໜ່ງ (${err.message}). ກະລຸນາອະນຸຍາດຕຳແໜ່ງໃນບຣາວເຊີ ຫຼື ເປີດໃນແທັບໃໝ່ / ສົ່ງພິກັດຊົ່ວຄາວ.`
             : `Location permission denied (${err.message}). Allow Location in browser settings, open in a new tab, or submit Provisional GPS.`
-          : lang === 'lo'
+          : isLo
           ? `ບໍ່ສາມາດລະບຸຕຳແໜ່ງໄດ້ (${err.message})`
           : `Location unavailable (${err.message})`
       );
-      pushToast('error', isDenied ? 'Location access denied — see fallback options below' : 'Location unavailable — see fallback options below');
+      pushToast(
+        'error',
+        isDenied
+          ? isLo ? 'ບໍ່ໄດ້ຮັບອະນຸຍາດຕຳແໜ່ງ — ເບິ່ງທາງເລືອກດ້ານລຸ່ມ' : 'Location access denied — see fallback options below'
+          : isLo ? 'ບໍ່ສາມາດລະບຸຕຳແໜ່ງໄດ້ — ເບິ່ງທາງເລືອກດ້ານລຸ່ມ' : 'Location unavailable — see fallback options below'
+      );
     };
 
     navigator.geolocation.getCurrentPosition(
@@ -399,7 +418,7 @@ export const AttendanceTimeModule: React.FC<{
           await verifyAndRecordGps(pos.coords.latitude, pos.coords.longitude, Math.round(pos.coords.accuracy || 25));
         } catch (err) {
           setGpsStatus('');
-          pushToast('error', err instanceof Error ? err.message : 'GPS verify failed');
+          pushToast('error', err instanceof Error ? err.message : isLo ? 'ຢືນຢັນ GPS ບໍ່ສຳເລັດ' : 'GPS verify failed');
         }
       },
       (err) => onError(err, true),
@@ -411,7 +430,7 @@ export const AttendanceTimeModule: React.FC<{
     e.preventDefault();
     const parsedCoords = parseDmsPair(manualCoordInput);
     if (!parsedCoords) {
-      pushToast('error', 'Enter valid DMS or decimal lat, lon coordinates');
+      pushToast('error', isLo ? 'ກະລຸນາປ້ອນພິກັດ DMS ຫຼື ທົດສະນິຍົມທີ່ຖືກຕ້ອງ' : 'Enter valid DMS or decimal lat, lon coordinates');
       return;
     }
     try {
@@ -419,7 +438,7 @@ export const AttendanceTimeModule: React.FC<{
       setManualGpsOpen(false);
       setManualCoordInput('');
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Failed to submit provisional GPS');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ສົ່ງພິກັດຊົ່ວຄາວບໍ່ສຳເລັດ' : 'Failed to submit provisional GPS');
     }
   };
 
@@ -507,9 +526,9 @@ export const AttendanceTimeModule: React.FC<{
       }
 
       setUsbSummary({ totalParsed: parsed.totalParsed ?? parsed.count, sampleCount: committed });
-      pushToast('success', `Parsed ${parsed.events.length} ZKTeco USB rows (${committed} committed, ${dupSkipped} duplicates skipped)`);
+      pushToast('success', isLo ? `ອ່ານຂໍ້ມູນ USB ສຳເລັດ ${parsed.events.length} ແຖວ (ບັນທຶກໃໝ່ ${committed}, ຂ້າມຊ້ຳ ${dupSkipped})` : `Parsed ${parsed.events.length} ZKTeco USB rows (${committed} committed, ${dupSkipped} duplicates skipped)`);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'USB log parse failed');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ອ່ານໄຟລ໌ USB ບໍ່ສຳເລັດ' : 'USB log parse failed');
     }
   };
 
@@ -530,7 +549,7 @@ export const AttendanceTimeModule: React.FC<{
       createdBy: profile.uid,
       version: 1
     });
-    pushToast('success', 'Attendance correction submitted');
+    pushToast('success', isLo ? 'ສົ່ງຄຳຮ້ອງແກ້ໄຂເວລາເຮັດວຽກສຳເລັດແລ້ວ' : 'Attendance correction submitted');
     setCorrOpen(false);
   };
 
@@ -555,7 +574,7 @@ export const AttendanceTimeModule: React.FC<{
       createdBy: profile.uid,
       version: 1
     });
-    pushToast('success', 'Shift template saved (marked NEEDS_APPROVAL until HR confirms)');
+    pushToast('success', isLo ? 'ບັນທຶກກະເຮັດວຽກແລ້ວ (ລໍຖ້າຝ່າຍບຸກຄະລາກອນອະນຸມັດ)' : 'Shift template saved (marked NEEDS_APPROVAL until HR confirms)');
     setShiftOpen(false);
   };
 
@@ -579,7 +598,7 @@ export const AttendanceTimeModule: React.FC<{
       );
       setCalcResult(res);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Calculation error');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ການຄິດໄລ່ຜິດພາດ' : 'Calculation error');
     }
   };
 
@@ -600,31 +619,45 @@ export const AttendanceTimeModule: React.FC<{
       createdAt: new Date().toISOString(),
       createdBy: profile.uid
     });
-    pushToast('success', 'Holiday saved to verified calendar');
+    pushToast('success', isLo ? 'ບັນທຶກວັນພັກລົງປະຕິທິນສຳເລັດແລ້ວ' : 'Holiday saved to verified calendar');
     setHolOpen(false);
   };
 
   const handleSaveLeaveType = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canApproveHr) return;
+    const now = new Date().toISOString();
     const id = `lt-${Date.now()}`;
-    await saveScopedDoc('leave_types', id, {
+    const payload = buildSanitizedLeaveTypePayload({
       id,
-      organizationId: 'LHSE',
-      departmentId: profile.departmentId,
+      departmentId: profile.departmentId || 'ADM-FIN',
       code: ltCode.trim().toUpperCase(),
       nameLo: ltNameLo.trim(),
       nameEn: ltCode.trim(),
       annualEntitlementDays: Number(ltDays) || 0,
       allowPartialDay: true,
+      isPaid: true,
+      accrualFrequency: 'ANNUAL_UPFRONT',
+      prorateOnHire: false,
+      probationWaitingDays: 0,
+      maxCarryOverDays: 0,
+      carryOverExpiryMonth: 0,
+      maxConsecutiveDays: Number(ltDays) || 0,
+      requiresDocumentAfterDays: 0,
+      genderScope: 'ALL',
+      tenureBonusTiers: [],
+      effectiveDate: now.slice(0, 10),
       approvalStatus: 'NEEDS_APPROVAL',
       status: 'ACTIVE',
-      createdAt: new Date().toISOString(),
+      createdAt: now,
       createdBy: profile.uid,
       version: 1
     });
-    pushToast('success', 'Leave type created (pending HR policy approval)');
+    await saveScopedDoc('leave_types', payload.id, { ...payload });
+    await writeAuditLog(profile, 'LEAVE_POLICY_CREATED', 'LEAVE_TYPE', payload.id, 'SUCCESS', `${payload.code} (${payload.annualEntitlementDays}d)`).catch(() => {});
+    pushToast('success', isLo ? 'ສ້າງປະເພດການລາພັກແລ້ວ (ລໍຖ້າອະນຸມັດນະໂຍບາຍ)' : 'Leave type created (pending HR policy approval)');
     setLeaveTypeOpen(false);
+    setLeaveSubTab('policies');
   };
 
   const handleSubmitLeave = async (e: React.FormEvent) => {
@@ -647,7 +680,7 @@ export const AttendanceTimeModule: React.FC<{
       createdBy: profile.uid,
       version: 1
     });
-    pushToast('success', 'Leave request submitted');
+    pushToast('success', isLo ? 'ສົ່ງຄຳຮ້ອງລາພັກສຳເລັດແລ້ວ' : 'Leave request submitted');
     setLeaveOpen(false);
   };
 
@@ -657,7 +690,7 @@ export const AttendanceTimeModule: React.FC<{
       const lt = leaveTypes.find((tItem) => tItem.id === req.leaveTypeId);
       const remaining = bal ? bal.remaining : lt?.annualEntitlementDays ?? 0;
       if (remaining < req.daysRequested) {
-        pushToast('error', `Insufficient leave balance (${remaining}d available < ${req.daysRequested}d requested)`);
+        pushToast('error', isLo ? `ວັນລາຄົງເຫຼືອບໍ່ພຽງພໍ (ເຫຼືອ ${remaining} ມື້ < ຂໍ ${req.daysRequested} ມື້)` : `Insufficient leave balance (${remaining}d available < ${req.daysRequested}d requested)`);
         return;
       }
       const nextBalId = bal?.id || `lb-${req.employeeId}-${req.leaveTypeId}-${new Date().getFullYear()}`;
@@ -684,7 +717,7 @@ export const AttendanceTimeModule: React.FC<{
       version: (req.version || 1) + 1
     });
     await writeAuditLog(profile, `LEAVE_${decision}`, 'LEAVE_REQUEST', req.id, 'SUCCESS', `${req.daysRequested}d`, req.departmentId);
-    pushToast('success', `Leave request ${decision}`);
+    pushToast('success', isLo ? `ອັບເດດຄຳຮ້ອງລາພັກເປັນ: ${translateStatus(decision, lang)}` : `Leave request ${decision}`);
   };
 
   const handleSubmitOt = async (e: React.FormEvent) => {
@@ -703,7 +736,7 @@ export const AttendanceTimeModule: React.FC<{
       createdBy: profile.uid,
       version: 1
     });
-    pushToast('success', 'OT request submitted');
+    pushToast('success', isLo ? 'ສົ່ງຄຳຮ້ອງເຮັດວຽກລ່ວງເວລາສຳເລັດແລ້ວ' : 'OT request submitted');
     setOtOpen(false);
   };
 
@@ -716,15 +749,15 @@ export const AttendanceTimeModule: React.FC<{
       updatedAt: new Date().toISOString(),
       version: (ot.version || 1) + 1
     });
-    pushToast('success', `OT request updated to ${nextStatus}`);
+    pushToast('success', isLo ? `ອັບເດດຄຳຮ້ອງລ່ວງເວລາເປັນ: ${translateStatus(nextStatus, lang)}` : `OT request updated to ${nextStatus}`);
   };
 
   const attCols: Array<ColumnDef<AttendanceEventRecord>> = [
-    { key: 'date', header: 'Work Date', sortValue: (r) => r.workDate, render: (r) => <span className="font-mono-tabular">{r.workDate}</span> },
-    { key: 'emp', header: 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
-    { key: 'type', header: 'Event', render: (r) => r.eventType },
-    { key: 'src', header: 'Method', render: (r) => r.sourceMethod },
-    { key: 'time', header: 'Timestamp', render: (r) => <span className="font-mono-tabular">{formatVientianeDateTime(r.eventTimestamp)}</span> },
+    { key: 'date', header: isLo ? 'ວັນທີເຮັດວຽກ' : 'Work Date', sortValue: (r) => r.workDate, render: (r) => <span className="font-mono-tabular">{r.workDate}</span> },
+    { key: 'emp', header: isLo ? 'ພະນັກງານ' : 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
+    { key: 'type', header: isLo ? 'ປະເພດ' : 'Event', render: (r) => translateDomainEnum(r.eventType, lang) },
+    { key: 'src', header: isLo ? 'ຊ່ອງທາງ' : 'Method', render: (r) => translateDomainEnum(r.sourceMethod, lang) },
+    { key: 'time', header: isLo ? 'ເວລາບັນທຶກ' : 'Timestamp', render: (r) => <span className="font-mono-tabular">{formatVientianeDateTime(r.eventTimestamp)}</span> },
     { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.attendanceStatus} /> }
   ];
 
@@ -736,16 +769,22 @@ export const AttendanceTimeModule: React.FC<{
             tone="emerald"
             icon={<Clock className="w-5 h-5" />}
             title={t('hrmSub.attendance')}
-            subtitle="Web, Signed Dynamic QR, Single-shot GPS Geofence, ZKTeco USB & Gateway Adapter"
+            subtitle={
+              isLo
+                ? 'ລົງເວລາຜ່ານເວັບ, QR ແບບປ່ຽນລະຫັດ, ພິກັດ GPS, ໄຟລ໌ USB ແລະ ເຄື່ອງສະແກນຊີວະມິຕິ'
+                : 'Web, Signed Dynamic QR, Single-shot GPS Geofence, ZKTeco USB & Gateway Adapter'
+            }
             rightContent={
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => handleWebClock('CHECK_IN')}>Check In (Web)</Button>
-                <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => handleWebClock('CHECK_OUT')}>Check Out (Web)</Button>
+                <Button size="sm" onClick={() => handleWebClock('CHECK_IN')}>{isLo ? 'ເຂົ້າວຽກ (ເວັບ)' : 'Check In (Web)'}</Button>
+                <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => handleWebClock('CHECK_OUT')}>{isLo ? 'ອອກວຽກ (ເວັບ)' : 'Check Out (Web)'}</Button>
                 <Button size="sm" variant="secondary" onClick={handleGpsCheckIn}>
                   <MapPin className="w-4 h-4" />
-                  GPS Geofence
+                  {isLo ? 'ລົງເວລາດ້ວຍ GPS' : 'GPS Geofence'}
                 </Button>
-                <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => setCorrOpen(true)}>Request Correction</Button>
+                <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => setCorrOpen(true)}>
+                  {isLo ? 'ຂໍແກ້ໄຂເວລາ' : 'Request Correction'}
+                </Button>
               </div>
             }
           />
@@ -763,10 +802,10 @@ export const AttendanceTimeModule: React.FC<{
                     rel="noopener noreferrer"
                     className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium"
                   >
-                    {lang === 'lo' ? 'ເປີດໃນແທັບໃໝ່ (GPS)' : 'Open in New Tab'}
+                    {isLo ? 'ເປີດໃນແທັບໃໝ່ (GPS)' : 'Open in New Tab'}
                   </a>
                   <Button size="sm" variant="outline" onClick={() => setManualGpsOpen(true)}>
-                    {lang === 'lo' ? 'ສົ່ງພິກັດຊົ່ວຄາວ (Provisional)' : 'Submit Provisional GPS'}
+                    {isLo ? 'ສົ່ງພິກັດຊົ່ວຄາວ' : 'Submit Provisional GPS'}
                   </Button>
                 </div>
               )}
@@ -774,68 +813,70 @@ export const AttendanceTimeModule: React.FC<{
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={lang === 'lo' ? 'ບັນທຶກເຂົ້າ-ອອກທັງໝົດ' : 'Total Attendance Logs'} value={attendanceEvents.length} tone="primary" icon={<Clock className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ບັນທຶກເຂົ້າ-ອອກທັງໝົດ' : 'Total Attendance Logs'} value={attendanceEvents.length} tone="primary" icon={<Clock className="w-4 h-4" />} />
             <KpiCard
-              title={lang === 'lo' ? 'ລົງເວລາມື້ນີ້' : "Today's Logs"}
+              title={isLo ? 'ລົງເວລາມື້ນີ້' : "Today's Logs"}
               value={attendanceEvents.filter((a) => a.workDate === new Date().toISOString().slice(0, 10)).length}
               tone="success"
               icon={<CheckCircle2 className="w-4 h-4" />}
             />
-            <KpiCard title={lang === 'lo' ? 'ຄຳຮ້ອງແກ້ໄຂເວລາ' : 'Pending Corrections'} value={corrections.filter((c) => c.status === 'SUBMITTED').length} tone="warning" icon={<FileCheck className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ອຸປະກອນ ZKTeco K50' : 'Registered Devices'} value={devices.length} tone="teal" icon={<Cpu className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຄຳຮ້ອງແກ້ໄຂເວລາ' : 'Pending Corrections'} value={corrections.filter((c) => c.status === 'SUBMITTED').length} tone="warning" icon={<FileCheck className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ອຸປະກອນສະແກນທີ່ລົງທະບຽນ' : 'Registered Devices'} value={devices.length} tone="teal" icon={<Cpu className="w-4 h-4" />} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ການລົງເວລາຕາມຊ່ອງທາງ' : 'Attendance by Source Method'}
-              subtitle={lang === 'lo' ? 'WEB / QR / GPS / USB / GATEWAY' : 'Live DB method distribution'}
+              title={isLo ? 'ການລົງເວລາຕາມຊ່ອງທາງ' : 'Attendance by Source Method'}
+              subtitle={isLo ? 'ເວັບ / ລະຫັດ QR / ພິກັດ GPS / USB / ເຄື່ອງສະແກນ' : 'Live DB method distribution'}
               data={aggregateCounts(attendanceEvents, (a) => a.sourceMethod)}
               accent="emerald"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ສະຖານະການມາວຽກ' : 'Attendance by Status'}
-              subtitle={lang === 'lo' ? 'ຈາກບັນທຶກຕົວຈິງ' : 'Live DB status counts'}
+              title={isLo ? 'ສະຖານະການມາວຽກ' : 'Attendance by Status'}
+              subtitle={isLo ? 'ຈາກບັນທຶກຕົວຈິງ' : 'Live DB status counts'}
               data={aggregateCounts(attendanceEvents, (a) => a.attendanceStatus)}
               color="#0755AD"
               accent="blue"
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-            {/* GPS Geofence Location Card */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-semibold">
-                  <MapPin className="w-4 h-4 text-[#0755AD]" />
-                  <span>GPS Geofence Location</span>
-                </div>
-                {canApproveHr && (
-                  <Button size="sm" variant="outline" onClick={openEditGeofence}>
-                    {t('common.edit')}
-                  </Button>
-                )}
-              </div>
-              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{activeGeofence.nameLo}</div>
-              <div className="text-xs font-mono-tabular font-semibold text-[#0755AD] dark:text-[#2196D3]">
-                {formatDecimalToDms(activeGeofence.latitude, activeGeofence.longitude)}
-              </div>
-              <div className="text-[11px] font-mono-tabular text-slate-500">
-                {activeGeofence.latitude.toFixed(6)}, {activeGeofence.longitude.toFixed(6)} · {activeGeofence.radiusMeters}m
-              </div>
-            </div>
+          {/* Dedicated Real-Time Biometric (Fingerprint & Face Recognition) Sync Monitor */}
+          <BiometricSyncMonitorWidget
+            profile={profile}
+            lang={lang}
+            devices={devices}
+            deviceSyncLogs={deviceSyncLogs}
+            attendanceEvents={attendanceEvents}
+            employees={employees}
+            canManageHr={canManageHr}
+            onOpenFullLogs={() =>
+              document.getElementById('biometric-sync-viewer')?.scrollIntoView({ behavior: 'smooth' })
+            }
+          />
 
+          {/* Real-Time Online Office GPS Geofence Map */}
+          <OfficeGeofenceLiveMap
+            lang={lang}
+            geofence={activeGeofence}
+            canEditGeofence={canApproveHr}
+            onEditGeofence={openEditGeofence}
+            onPickOfficeCoordinates={canApproveHr ? handlePickGeofenceFromMap : undefined}
+            onCheckInFromLiveGps={(lat, lng, accuracy) => verifyAndRecordGps(lat, lng, accuracy)}
+          />
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Biometric & Face Gateway Adapter Card */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5 flex flex-col justify-between">
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-semibold">
                     <Cpu className="w-4 h-4 text-[#0755AD]" />
-                    <span>{lang === 'lo' ? 'ເກດເວ ZKTeco / ໃບໜ້າ' : 'Biometric & Face Gateway'}</span>
+                    <span>{isLo ? 'ເກດເວເຄື່ອງສະແກນຊີວະມິຕິ' : 'Biometric & Face Gateway'}</span>
                   </div>
                   <StatusBadge status={devices[0]?.connectionStatus || 'NOT_CONFIGURED'} />
                 </div>
-                <p className="text-xs text-slate-500">
-                  {devices[0]?.deviceIdentifier || 'ZK-K50-LHSE-01'} · {devices.length} {lang === 'lo' ? 'ອຸປະກອນ' : 'terminal(s)'} · {deviceSyncLogs.filter((l) => l.status === 'FAILED').length} {lang === 'lo' ? 'ລໍຖ້າ Retry' : 'failed sync(s)'}
+                <p className="text-xs text-slate-700 dark:text-slate-300">
+                  {devices[0]?.deviceIdentifier || 'ZK-K50-LHSE-01'} · {devices.length} {isLo ? 'ອຸປະກອນ' : 'terminal(s)'} · {deviceSyncLogs.filter((l) => l.status === 'FAILED').length} {isLo ? 'ລໍຖ້າລອງໃໝ່' : 'failed sync(s)'}
                 </p>
               </div>
               <Button
@@ -843,7 +884,7 @@ export const AttendanceTimeModule: React.FC<{
                 variant="outline"
                 onClick={() => document.getElementById('biometric-sync-viewer')?.scrollIntoView({ behavior: 'smooth' })}
               >
-                {lang === 'lo' ? 'ເປີດບັນທຶກ Sync & Retry' : 'Open Sync Logs & Retry'}
+                {isLo ? 'ເປີດບັນທຶກການຊິງ ແລະ ລອງໃໝ່' : 'Open Sync Logs & Retry'}
               </Button>
             </div>
 
@@ -851,20 +892,20 @@ export const AttendanceTimeModule: React.FC<{
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-semibold flex items-center gap-1.5">
-                  <QrCode className="w-4 h-4 text-[#0755AD]" /> Dynamic QR Attendance
+                  <QrCode className="w-4 h-4 text-[#0755AD]" /> {isLo ? 'ລົງເວລາດ້ວຍລະຫັດ QR' : 'Dynamic QR Attendance'}
                 </span>
                 {canManageHr && (
-                  <Button size="sm" variant="outline" onClick={handleCreateQrSession}>Issue QR</Button>
+                  <Button size="sm" variant="outline" onClick={handleCreateQrSession}>{isLo ? 'ສ້າງ QR' : 'Issue QR'}</Button>
                 )}
               </div>
               {activeQr && (
-                <div className="text-[11px] font-mono-tabular break-all bg-slate-50 dark:bg-slate-800 p-2 rounded">
-                  Session {activeQr.id} · Expires {formatVientianeDateTime(activeQr.expiresAt)}
+                <div className="text-xs font-mono-tabular break-all bg-slate-50 dark:bg-slate-800 p-2 rounded">
+                  {isLo ? `ຊຸດ ${activeQr.id} · ໝົດອາຍຸ ${formatVientianeDateTime(activeQr.expiresAt)}` : `Session ${activeQr.id} · Expires ${formatVientianeDateTime(activeQr.expiresAt)}`}
                 </div>
               )}
               <div className="flex gap-2">
-                <Input value={qrInputToken} onChange={(e) => setQrInputToken(e.target.value)} placeholder="Paste QR token..." />
-                <Button size="sm" onClick={handleVerifyQrCheckIn}>Verify</Button>
+                <Input value={qrInputToken} onChange={(e) => setQrInputToken(e.target.value)} placeholder={isLo ? 'ວາງລະຫັດ QR...' : 'Paste QR token...'} />
+                <Button size="sm" onClick={handleVerifyQrCheckIn}>{isLo ? 'ຢືນຢັນ' : 'Verify'}</Button>
               </div>
             </div>
 
@@ -872,11 +913,15 @@ export const AttendanceTimeModule: React.FC<{
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <Upload className="w-4 h-4 text-[#0755AD]" />
-                <span>ZKTeco USB Log Fallback</span>
+                <span>{isLo ? 'ນຳເຂົ້າໄຟລ໌ USB ສຳຮອງ' : 'ZKTeco USB Log Fallback'}</span>
               </div>
-              <FileUploader accept=".dat,.txt,.csv" label="Parse USB .dat/.txt" onFileSelected={handleUsbFile} />
+              <FileUploader accept=".dat,.txt,.csv" label={isLo ? 'ເລືອກໄຟລ໌ USB (.dat/.txt)' : 'Parse USB .dat/.txt'} onFileSelected={handleUsbFile} />
               {usbSummary && (
-                <p className="text-xs font-mono-tabular text-[#15966B]">Parsed {usbSummary.totalParsed} rows ({usbSummary.sampleCount} new saved).</p>
+                <p className="text-xs font-mono-tabular text-[#15966B]">
+                  {isLo
+                    ? `ອ່ານແລ້ວ ${usbSummary.totalParsed} ແຖວ (ບັນທຶກໃໝ່ ${usbSummary.sampleCount}).`
+                    : `Parsed ${usbSummary.totalParsed} rows (${usbSummary.sampleCount} new saved).`}
+                </p>
               )}
             </div>
           </div>
@@ -897,14 +942,14 @@ export const AttendanceTimeModule: React.FC<{
 
           {corrections.length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold">Attendance Corrections</h3>
+              <h3 className="text-sm font-semibold">{isLo ? 'ຄຳຮ້ອງແກ້ໄຂເວລາເຮັດວຽກ' : 'Attendance Corrections'}</h3>
               <DataTable
                 data={corrections}
                 keyExtractor={(r) => r.id}
                 columns={[
-                  { key: 'date', header: 'Date', render: (r) => r.workDate },
-                  { key: 'type', header: 'Type', render: (r) => `${r.requestedEventType} (${r.requestedTime})` },
-                  { key: 'reason', header: 'Reason', render: (r) => r.reason },
+                  { key: 'date', header: isLo ? 'ວັນທີ' : 'Date', render: (r) => r.workDate },
+                  { key: 'type', header: isLo ? 'ປະເພດ' : 'Type', render: (r) => `${translateDomainEnum(r.requestedEventType, lang)} (${r.requestedTime})` },
+                  { key: 'reason', header: isLo ? 'ເຫດຜົນ' : 'Reason', render: (r) => r.reason },
                   { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
                   {
                     key: 'act',
@@ -913,10 +958,10 @@ export const AttendanceTimeModule: React.FC<{
                       canApproveHr && r.status === 'SUBMITTED' ? (
                         <div className="flex gap-1">
                           <Button size="sm" onClick={() => updateScopedDoc('attendance_corrections', r.id, { status: 'APPROVED', approvedBy: profile.uid })}>
-                            Approve
+                            {t('common.approve')}
                           </Button>
                           <Button size="sm" variant="ghost" onClick={() => updateScopedDoc('attendance_corrections', r.id, { status: 'REJECTED', approvedBy: profile.uid })}>
-                            Reject
+                            {t('common.reject')}
                           </Button>
                         </div>
                       ) : (
@@ -936,13 +981,15 @@ export const AttendanceTimeModule: React.FC<{
             tone="blue"
             icon={<Timer className="w-5 h-5" />}
             title={t('hrmSub.work-shifts')}
-            subtitle={lang === 'lo' ? 'ກຳນົດກະເຮັດວຽກ, ເວລາພັກ ແລະ ກະກາງຄືນ' : 'Shift Templates, Overnight Windows & Grace Rules'}
+            subtitle={isLo ? 'ກຳນົດກະເຮັດວຽກ, ເວລາພັກ ແລະ ກະກາງຄືນ' : 'Shift Templates, Overnight Windows & Grace Rules'}
             rightContent={
               <div className="flex gap-2">
-                <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={handleTestOvernightCalc}>Run Server Schedule Calculator</Button>
+                <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={handleTestOvernightCalc}>
+                  {isLo ? 'ທົດສອບຄິດໄລ່ຕາຕະລາງກະ' : 'Run Server Schedule Calculator'}
+                </Button>
                 {canManageHr && (
                   <Button size="sm" onClick={() => setShiftOpen(true)}>
-                    <Plus className="w-4 h-4" /> Create Shift Template
+                    <Plus className="w-4 h-4" /> {isLo ? 'ສ້າງແບບກະເຮັດວຽກ' : 'Create Shift Template'}
                   </Button>
                 )}
               </div>
@@ -950,28 +997,28 @@ export const AttendanceTimeModule: React.FC<{
           />
           {calcResult && (
             <div className="p-3 rounded-lg bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 text-xs font-mono-tabular flex flex-wrap gap-4">
-              <span>Scheduled: {calcResult.scheduledMinutes}m</span>
-              <span>Worked: {calcResult.workedMinutes}m</span>
-              <span>Late: {calcResult.lateMinutes}m</span>
+              <span>{isLo ? `ຕາມຕາຕະລາງ: ${calcResult.scheduledMinutes} ນາທີ` : `Scheduled: ${calcResult.scheduledMinutes}m`}</span>
+              <span>{isLo ? `ເຮັດວຽກຈິງ: ${calcResult.workedMinutes} ນາທີ` : `Worked: ${calcResult.workedMinutes}m`}</span>
+              <span>{isLo ? `ມາຊ້າ: ${calcResult.lateMinutes} ນາທີ` : `Late: ${calcResult.lateMinutes}m`}</span>
               <StatusBadge status={calcResult.status} />
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={lang === 'lo' ? 'ກະເຮັດວຽກທັງໝົດ' : 'Total Shift Templates'} value={shifts.length} tone="primary" icon={<Timer className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ອະນຸມັດແລ້ວ' : 'Approved Shifts'} value={shifts.filter((s) => s.status === 'ACTIVE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ລໍຖ້າອະນຸມັດ' : 'Needs Approval'} value={shifts.filter((s) => s.status === 'NEEDS_APPROVAL').length} tone="warning" icon={<Clock className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ກະກາງຄືນ (Overnight)' : 'Overnight Shifts'} value={shifts.filter((s) => s.isOvernight).length} tone="indigo" icon={<Moon className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ກະເຮັດວຽກທັງໝົດ' : 'Total Shift Templates'} value={shifts.length} tone="primary" icon={<Timer className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ອະນຸມັດແລ້ວ' : 'Approved Shifts'} value={shifts.filter((s) => s.status === 'ACTIVE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ລໍຖ້າອະນຸມັດ' : 'Needs Approval'} value={shifts.filter((s) => s.status === 'NEEDS_APPROVAL').length} tone="warning" icon={<Clock className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ກະກາງຄືນ' : 'Overnight Shifts'} value={shifts.filter((s) => s.isOvernight).length} tone="indigo" icon={<Moon className="w-4 h-4" />} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ສະຖານະກະເຮັດວຽກ' : 'Shift Templates by Status'}
+              title={isLo ? 'ສະຖານະກະເຮັດວຽກ' : 'Shift Templates by Status'}
               data={aggregateCounts(shifts, (s) => s.status)}
               accent="blue"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ເວລາຜ່ອນຜັນຕາມກະ (ນາທີ)' : 'Grace Window by Shift (min)'}
+              title={isLo ? 'ເວລາຜ່ອນຜັນຕາມກະ (ນາທີ)' : 'Grace Window by Shift (min)'}
               data={shifts.map((s) => ({ name: s.code, value: s.graceMinutes || 0 }))}
               color="#2196D3"
               accent="indigo"
@@ -982,10 +1029,10 @@ export const AttendanceTimeModule: React.FC<{
             data={shifts}
             keyExtractor={(r) => r.id}
             columns={[
-              { key: 'code', header: 'Code', render: (r) => <span className="font-mono-tabular">{r.code}</span> },
-              { key: 'name', header: 'Shift Name', render: (r) => r.nameLo },
-              { key: 'window', header: 'Hours', render: (r) => `${r.startTime} - ${r.endTime} ${r.isOvernight ? '(Overnight)' : ''}` },
-              { key: 'break', header: 'Break / Grace', render: (r) => `${r.breakMinutes}m / ${r.graceMinutes}m` },
+              { key: 'code', header: isLo ? 'ລະຫັດ' : 'Code', render: (r) => <span className="font-mono-tabular">{r.code}</span> },
+              { key: 'name', header: isLo ? 'ຊື່ກະເຮັດວຽກ' : 'Shift Name', render: (r) => r.nameLo },
+              { key: 'window', header: isLo ? 'ຊ່ວງເວລາ' : 'Hours', render: (r) => `${r.startTime} - ${r.endTime} ${r.isOvernight ? (isLo ? '(ຂ້າມຄືນ)' : '(Overnight)') : ''}` },
+              { key: 'break', header: isLo ? 'ເວລາພັກ / ຜ່ອນຜັນ' : 'Break / Grace', render: (r) => isLo ? `${r.breakMinutes} ນາທີ / ${r.graceMinutes} ນາທີ` : `${r.breakMinutes}m / ${r.graceMinutes}m` },
               { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> }
             ]}
           />
@@ -998,31 +1045,31 @@ export const AttendanceTimeModule: React.FC<{
             tone="teal"
             icon={<CalendarDays className="w-5 h-5" />}
             title={t('hrmSub.holidays')}
-            subtitle="Only HR-verified holidays are stored — no fabricated public holidays"
+            subtitle={isLo ? 'ບັນທຶກສະເພາະວັນພັກທີ່ໄດ້ຮັບການຢືນຢັນຈາກຝ່າຍບຸກຄະລາກອນເທົ່ານັ້ນ' : 'Only HR-verified holidays are stored — no fabricated public holidays'}
             rightContent={
               canManageHr ? (
                 <Button size="sm" onClick={() => setHolOpen(true)}>
-                  <Plus className="w-4 h-4" /> Add Verified Holiday
+                  <Plus className="w-4 h-4" /> {isLo ? 'ເພີ່ມວັນພັກທາງການ' : 'Add Verified Holiday'}
                 </Button>
               ) : undefined
             }
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={lang === 'lo' ? 'ວັນພັກທັງໝົດ' : 'Total Holidays'} value={holidays.length} tone="primary" icon={<CalendarDays className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ຢືນຢັນໂດຍ HR ແລ້ວ' : 'HR Verified'} value={holidays.filter((h) => h.verifiedByHr).length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ລໍຖ້າ HR ຢືນຢັນ' : 'Pending Verification'} value={holidays.filter((h) => !h.verifiedByHr).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ປະຕິທິນອົງກອນ' : 'Org Calendar'} value={holidays.filter((h) => h.calendarScope === 'ORGANIZATION').length} tone="teal" icon={<Building2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ວັນພັກທັງໝົດ' : 'Total Holidays'} value={holidays.length} tone="primary" icon={<CalendarDays className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຢືນຢັນແລ້ວ' : 'HR Verified'} value={holidays.filter((h) => h.verifiedByHr).length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ລໍຖ້າຢືນຢັນ' : 'Pending Verification'} value={holidays.filter((h) => !h.verifiedByHr).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ປະຕິທິນອົງກອນ' : 'Org Calendar'} value={holidays.filter((h) => h.calendarScope === 'ORGANIZATION').length} tone="teal" icon={<Building2 className="w-4 h-4" />} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ສະຖານະການຢືນຢັນວັນພັກ' : 'Holiday Verification Status'}
+              title={isLo ? 'ສະຖານະການຢືນຢັນວັນພັກ' : 'Holiday Verification Status'}
               data={aggregateCounts(holidays, (h) => (h.verifiedByHr ? 'VERIFIED' : 'NEEDS_APPROVAL'))}
               accent="teal"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ວັນພັກຕາມເດືອນ' : 'Holidays by Month'}
+              title={isLo ? 'ວັນພັກຕາມເດືອນ' : 'Holidays by Month'}
               data={aggregateCounts(holidays, (h) => (h.holidayDate || '').slice(0, 7))}
               color="#15966B"
               accent="emerald"
@@ -1033,10 +1080,10 @@ export const AttendanceTimeModule: React.FC<{
             data={holidays}
             keyExtractor={(r) => r.id}
             columns={[
-              { key: 'date', header: 'Date', sortValue: (r) => r.holidayDate, render: (r) => formatVientianeDate(r.holidayDate) },
-              { key: 'nameLo', header: 'Lao Name', render: (r) => r.nameLo },
-              { key: 'nameEn', header: 'English Name', render: (r) => r.nameEn },
-              { key: 'verified', header: 'HR Verified', render: (r) => <StatusBadge status={r.verifiedByHr ? 'APPROVED' : 'NEEDS_APPROVAL'} /> }
+              { key: 'date', header: isLo ? 'ວັນທີ' : 'Date', sortValue: (r) => r.holidayDate, render: (r) => formatVientianeDate(r.holidayDate) },
+              { key: 'nameLo', header: isLo ? 'ຊື່ວັນພັກ (ພາສາລາວ)' : 'Lao Name', render: (r) => r.nameLo },
+              { key: 'nameEn', header: isLo ? 'ຊື່ວັນພັກ (ພາສາອັງກິດ)' : 'English Name', render: (r) => r.nameEn },
+              { key: 'verified', header: isLo ? 'ການຢືນຢັນ' : 'HR Verified', render: (r) => <StatusBadge status={r.verifiedByHr ? 'APPROVED' : 'NEEDS_APPROVAL'} /> }
             ]}
           />
         </>
@@ -1048,11 +1095,13 @@ export const AttendanceTimeModule: React.FC<{
             tone="indigo"
             icon={<CalendarCheck className="w-5 h-5" />}
             title={t('hrmSub.leave')}
-            subtitle={lang === 'lo' ? 'ນະໂຍບາຍວັນລາພັກ, ຍອດວັນລາຄົງເຫຼືອ ແລະ ການອະນຸມັດ' : 'Leave Entitlements, Balances & Approval Workflow'}
+            subtitle={isLo ? 'ນະໂຍບາຍວັນລາພັກ, ຍອດວັນລາຄົງເຫຼືອ ແລະ ການອະນຸມັດ' : 'Leave Entitlements, Balances & Approval Workflow'}
             rightContent={
               <div className="flex gap-2">
                 {canApproveHr && (
-                  <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => setLeaveTypeOpen(true)}>Add Leave Type</Button>
+                  <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => setLeaveTypeOpen(true)}>
+                    {isLo ? 'ເພີ່ມປະເພດການລາ' : 'Add Leave Type'}
+                  </Button>
                 )}
                 <Button
                   size="sm"
@@ -1061,41 +1110,26 @@ export const AttendanceTimeModule: React.FC<{
                     setLeaveOpen(true);
                   }}
                 >
-                  <Plus className="w-4 h-4" /> Request Leave
+                  <Plus className="w-4 h-4" /> {isLo ? 'ຍື່ນຂໍລາພັກ' : 'Request Leave'}
                 </Button>
               </div>
             }
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title="Leave Policies" value={leaveTypes.length} tone="indigo" icon={<FileCheck className="w-4 h-4" />} />
-            <KpiCard title="Pending Requests" value={leaveRequests.filter((l) => l.status === 'SUBMITTED').length} tone="warning" icon={<Clock className="w-4 h-4" />} />
-            <KpiCard title="Approved Requests" value={leaveRequests.filter((l) => l.status === 'APPROVED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ຈຳນວນມື້ລາພັກລວມ' : 'Total Days Requested'} value={leaveRequests.reduce((s, l) => s + (l.daysRequested || 0), 0)} tone="teal" icon={<CalendarCheck className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ນະໂຍບາຍວັນລາ' : 'Leave Policies'} value={leaveTypes.length} tone="indigo" icon={<FileCheck className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຄຳຮ້ອງລໍຖ້າອະນຸມັດ' : 'Pending Requests'} value={leaveRequests.filter((l) => l.status === 'SUBMITTED').length} tone="warning" icon={<Clock className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຄຳຮ້ອງທີ່ອະນຸມັດແລ້ວ' : 'Approved Requests'} value={leaveRequests.filter((l) => l.status === 'APPROVED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຈຳນວນມື້ລາພັກລວມ' : 'Total Days Requested'} value={formatDays(leaveRequests.reduce((s, l) => s + (l.daysRequested || 0), 0), lang)} tone="teal" icon={<CalendarCheck className="w-4 h-4" />} />
           </div>
 
           <Tabs
             activeId={leaveSubTab}
             onChange={(id) => setLeaveSubTab(id as 'calendar' | 'requests' | 'policies')}
             items={[
-              {
-                id: 'calendar',
-                label: lang === 'lo' ? 'ປະຕິທິນການລາພັກ ແລະ ວັນພັກ' : 'Leave & Holiday Calendar'
-              },
-              {
-                id: 'requests',
-                label:
-                  lang === 'lo'
-                    ? `ຄຳຮ້ອງລາພັກ (${leaveRequests.length})`
-                    : `Leave Requests (${leaveRequests.length})`
-              },
-              {
-                id: 'policies',
-                label:
-                  lang === 'lo'
-                    ? `ນະໂຍບາຍວັນລາ (${leaveTypes.length})`
-                    : `Leave Policies (${leaveTypes.length})`
-              }
+              { id: 'calendar', label: isLo ? 'ປະຕິທິນການລາພັກ ແລະ ວັນພັກ' : 'Leave & Holiday Calendar' },
+              { id: 'requests', label: isLo ? `ຄຳຮ້ອງລາພັກ (${leaveRequests.length})` : `Leave Requests (${leaveRequests.length})` },
+              { id: 'policies', label: isLo ? `ຕັ້ງຄ່ານະໂຍບາຍ ແລະ ກົດເກນສະສົມ (${leaveTypes.length})` : `Policy & Accrual Settings (${leaveTypes.length})` }
             ]}
           />
 
@@ -1124,11 +1158,11 @@ export const AttendanceTimeModule: React.FC<{
               data={leaveRequests}
               keyExtractor={(r) => r.id}
               columns={[
-                { key: 'emp', header: 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
-                { key: 'dept', header: lang === 'lo' ? 'ພະແນກ' : 'Department', render: (r) => units.find((u) => (u.departmentId || u.id) === r.departmentId)?.code || r.departmentId },
-                { key: 'type', header: 'Leave Type', render: (r) => leaveTypes.find((lt) => lt.id === r.leaveTypeId)?.nameLo || r.leaveTypeId },
-                { key: 'range', header: 'Dates', render: (r) => `${formatVientianeDate(r.startDate)} — ${formatVientianeDate(r.endDate)} (${r.daysRequested}d)` },
-                { key: 'reason', header: 'Reason', render: (r) => r.reason },
+                { key: 'emp', header: isLo ? 'ພະນັກງານ' : 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
+                { key: 'dept', header: isLo ? 'ພະແນກ' : 'Department', render: (r) => units.find((u) => (u.departmentId || u.id) === r.departmentId)?.code || formatDepartmentCode(r.departmentId) },
+                { key: 'type', header: isLo ? 'ປະເພດການລາ' : 'Leave Type', render: (r) => leaveTypes.find((lt) => lt.id === r.leaveTypeId)?.nameLo || r.leaveTypeId },
+                { key: 'range', header: isLo ? 'ວັນທີລາພັກ' : 'Dates', render: (r) => `${formatVientianeDate(r.startDate)} — ${formatVientianeDate(r.endDate)} (${formatDays(r.daysRequested, lang)})` },
+                { key: 'reason', header: isLo ? 'ເຫດຜົນ' : 'Reason', render: (r) => r.reason },
                 { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
                 {
                   key: 'actions',
@@ -1136,9 +1170,9 @@ export const AttendanceTimeModule: React.FC<{
                   render: (r) =>
                     canManageHr && ['SUBMITTED', 'DEPARTMENT_REVIEW', 'HR_REVIEW'].includes(r.status) ? (
                       <div className="flex gap-1">
-                        <Button size="sm" onClick={() => handleApproveLeave(r, 'APPROVED')}>Approve</Button>
-                        <Button size="sm" variant="outline" onClick={() => handleApproveLeave(r, 'RETURNED')}>Return</Button>
-                        <Button size="sm" variant="ghost" onClick={() => handleApproveLeave(r, 'REJECTED')}>Reject</Button>
+                        <Button size="sm" onClick={() => handleApproveLeave(r, 'APPROVED')}>{t('common.approve')}</Button>
+                        <Button size="sm" variant="outline" onClick={() => handleApproveLeave(r, 'RETURNED')}>{t('common.return')}</Button>
+                        <Button size="sm" variant="ghost" onClick={() => handleApproveLeave(r, 'REJECTED')}>{t('common.reject')}</Button>
                       </div>
                     ) : (
                       '—'
@@ -1149,16 +1183,11 @@ export const AttendanceTimeModule: React.FC<{
           )}
 
           {leaveSubTab === 'policies' && (
-            <DataTable
-              data={leaveTypes}
-              keyExtractor={(r) => r.id}
-              columns={[
-                { key: 'code', header: lang === 'lo' ? 'ລະຫັດ' : 'Code', render: (r) => <span className="font-mono-tabular font-semibold">{r.code}</span> },
-                { key: 'nameLo', header: lang === 'lo' ? 'ຊື່ປະເພດການລາ' : 'Policy Name', render: (r) => (lang === 'en' ? r.nameEn || r.nameLo : r.nameLo) },
-                { key: 'days', header: lang === 'lo' ? 'ສິດຕໍ່ປີ' : 'Annual Days', render: (r) => <span className="font-mono-tabular">{r.annualEntitlementDays}d</span> },
-                { key: 'partial', header: lang === 'lo' ? 'ລາເຄິ່ງມື້' : 'Partial Day', render: (r) => (r.allowPartialDay ? 'Yes' : 'No') },
-                { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.approvalStatus} /> }
-              ]}
+            <LeavePolicyMatrix
+              profile={profile}
+              lang={lang}
+              leaveTypes={leaveTypes}
+              canApproveHr={canApproveHr}
             />
           )}
 
@@ -1179,12 +1208,12 @@ export const AttendanceTimeModule: React.FC<{
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ຄຳຮ້ອງລາພັກຕາມສະຖານະ' : 'Leave Requests by Status'}
+              title={isLo ? 'ຄຳຮ້ອງລາພັກຕາມສະຖານະ' : 'Leave Requests by Status'}
               data={aggregateCounts(leaveRequests, (l) => l.status)}
               accent="indigo"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ຈຳນວນມື້ລາພັກຕາມປະເພດ' : 'Requested Days by Leave Type'}
+              title={isLo ? 'ຈຳນວນມື້ລາພັກຕາມປະເພດ' : 'Requested Days by Leave Type'}
               data={aggregateSums(
                 leaveRequests,
                 (l) => leaveTypes.find((lt) => lt.id === l.leaveTypeId)?.nameLo || l.leaveTypeId,
@@ -1204,21 +1233,21 @@ export const AttendanceTimeModule: React.FC<{
             tone="amber"
             icon={<Flame className="w-5 h-5" />}
             title={t('hrmSub.overtime')}
-            subtitle={lang === 'lo' ? 'ການຂໍ OT, ການຢືນຢັນຊົ່ວໂມງຕົວຈິງ ແລະ ຊົ່ວໂມງທີ່ອະນຸມັດຈ່າຍ' : 'Overtime Requests, Actual Confirmation & Payable Approval'}
+            subtitle={isLo ? 'ການຂໍເຮັດວຽກລ່ວງເວລາ, ການຢືນຢັນຊົ່ວໂມງຕົວຈິງ ແລະ ຊົ່ວໂມງທີ່ອະນຸມັດຈ່າຍ' : 'Overtime Requests, Actual Confirmation & Payable Approval'}
             rightContent={
               <Button size="sm" onClick={() => setOtOpen(true)}>
-                <Plus className="w-4 h-4" /> Request Overtime
+                <Plus className="w-4 h-4" /> {isLo ? 'ຍື່ນຂໍລ່ວງເວລາ' : 'Request Overtime'}
               </Button>
             }
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={lang === 'lo' ? 'ຄຳຮ້ອງ OT ທັງໝົດ' : 'Total OT Requests'} value={overtimeRequests.length} tone="primary" icon={<Flame className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ລໍຖ້າກວດສອບ/ອະນຸມັດ' : 'Pending Review'} value={overtimeRequests.filter((o) => !['APPROVED', 'REJECTED'].includes(o.status)).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ຊົ່ວໂມງທີ່ຂໍ OT' : 'Requested Hours'} value={`${overtimeRequests.reduce((s, o) => s + (o.requestedHours || 0), 0)}h`} tone="info" icon={<Timer className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຄຳຮ້ອງລ່ວງເວລາທັງໝົດ' : 'Total OT Requests'} value={overtimeRequests.length} tone="primary" icon={<Flame className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ລໍຖ້າກວດສອບ/ອະນຸມັດ' : 'Pending Review'} value={overtimeRequests.filter((o) => !['APPROVED', 'REJECTED'].includes(o.status)).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຊົ່ວໂມງທີ່ຂໍລ່ວງເວລາ' : 'Requested Hours'} value={formatHours(overtimeRequests.reduce((s, o) => s + (o.requestedHours || 0), 0), lang)} tone="info" icon={<Timer className="w-4 h-4" />} />
             <KpiCard
-              title={lang === 'lo' ? 'ຊົ່ວໂມງ OT ທີ່ອະນຸມັດຈ່າຍ' : 'Approved Payable Hours'}
-              value={`${overtimeRequests.filter((o) => o.status === 'APPROVED').reduce((s, o) => s + (o.approvedPayableHours ?? 0), 0)}h`}
+              title={isLo ? 'ຊົ່ວໂມງທີ່ອະນຸມັດຈ່າຍ' : 'Approved Payable Hours'}
+              value={formatHours(overtimeRequests.filter((o) => o.status === 'APPROVED').reduce((s, o) => s + (o.approvedPayableHours ?? 0), 0), lang)}
               tone="success"
               icon={<CheckCircle2 className="w-4 h-4" />}
             />
@@ -1226,13 +1255,13 @@ export const AttendanceTimeModule: React.FC<{
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ຄຳຮ້ອງ OT ຕາມສະຖານະ' : 'Overtime Requests by Status'}
+              title={isLo ? 'ຄຳຮ້ອງລ່ວງເວລາຕາມສະຖານະ' : 'Overtime Requests by Status'}
               data={aggregateCounts(overtimeRequests, (o) => o.status)}
               accent="amber"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ຊົ່ວໂມງ OT ຕາມພະແນກ' : 'Requested OT Hours by Department'}
-              data={aggregateSums(overtimeRequests, (o) => o.departmentId, (o) => o.requestedHours || 0)}
+              title={isLo ? 'ຊົ່ວໂມງລ່ວງເວລາຕາມພະແນກ' : 'Requested OT Hours by Department'}
+              data={aggregateSums(overtimeRequests, (o) => formatDepartmentCode(o.departmentId), (o) => o.requestedHours || 0)}
               color="#E6A126"
               allowDecimals
               accent="emerald"
@@ -1243,10 +1272,10 @@ export const AttendanceTimeModule: React.FC<{
             data={overtimeRequests}
             keyExtractor={(r) => r.id}
             columns={[
-              { key: 'emp', header: 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
-              { key: 'date', header: 'OT Date', render: (r) => formatVientianeDate(r.otDate) },
-              { key: 'hrs', header: 'Req / Actual / Paid (h)', render: (r) => `${r.requestedHours} / ${r.actualConfirmedHours ?? 0} / ${r.approvedPayableHours ?? 0}` },
-              { key: 'reason', header: 'Reason', render: (r) => r.reason },
+              { key: 'emp', header: isLo ? 'ພະນັກງານ' : 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
+              { key: 'date', header: isLo ? 'ວັນທີລ່ວງເວລາ' : 'OT Date', render: (r) => formatVientianeDate(r.otDate) },
+              { key: 'hrs', header: isLo ? 'ຂໍ / ຈິງ / ຈ່າຍ (ຊມ.)' : 'Req / Actual / Paid (h)', render: (r) => `${r.requestedHours} / ${r.actualConfirmedHours ?? 0} / ${r.approvedPayableHours ?? 0}` },
+              { key: 'reason', header: isLo ? 'ເຫດຜົນ' : 'Reason', render: (r) => r.reason },
               { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
               {
                 key: 'actions',
@@ -1256,15 +1285,15 @@ export const AttendanceTimeModule: React.FC<{
                     <div className="flex gap-1">
                       {r.status === 'SUBMITTED' && (
                         <Button size="sm" variant="outline" onClick={() => handleAdvanceOt(r, 'ACTUAL_CONFIRMED')}>
-                          Confirm Actual
+                          {isLo ? 'ຢືນຢັນຊົ່ວໂມງຈິງ' : 'Confirm Actual'}
                         </Button>
                       )}
                       {r.status === 'ACTUAL_CONFIRMED' && (
                         <Button size="sm" onClick={() => handleAdvanceOt(r, 'APPROVED')}>
-                          Final Approve
+                          {isLo ? 'ອະນຸມັດຂັ້ນສຸດທ້າຍ' : 'Final Approve'}
                         </Button>
                       )}
-                      <Button size="sm" variant="ghost" onClick={() => handleAdvanceOt(r, 'REJECTED')}>Reject</Button>
+                      <Button size="sm" variant="ghost" onClick={() => handleAdvanceOt(r, 'REJECTED')}>{t('common.reject')}</Button>
                     </div>
                   ) : (
                     '—'
@@ -1276,117 +1305,150 @@ export const AttendanceTimeModule: React.FC<{
       )}
 
       {/* Modals */}
-      <Modal open={corrOpen} onClose={() => setCorrOpen(false)} title="Submit Attendance Correction">
+      <Modal open={corrOpen} onClose={() => setCorrOpen(false)} title={isLo ? 'ສົ່ງຄຳຮ້ອງແກ້ໄຂເວລາເຮັດວຽກ' : 'Submit Attendance Correction'}>
         <form onSubmit={handleSubmitCorrection} className="space-y-3">
-          <DatePicker label="Work Date" value={corrDate} onChange={(e) => setCorrDate(e.target.value)} required />
-          <Select label="Event Type" value={corrType} onChange={(e) => setCorrType(e.target.value as 'CHECK_IN' | 'CHECK_OUT')} options={[{ value: 'CHECK_IN', label: 'CHECK_IN' }, { value: 'CHECK_OUT', label: 'CHECK_OUT' }]} />
-          <Input label="Requested Time (HH:MM)" value={corrTime} onChange={(e) => setCorrTime(e.target.value)} required />
-          <Input label="Reason" value={corrReason} onChange={(e) => setCorrReason(e.target.value)} required />
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setCorrOpen(false)}>Cancel</Button><Button type="submit">Submit</Button></div>
+          <DatePicker label={isLo ? 'ວັນທີເຮັດວຽກ' : 'Work Date'} value={corrDate} onChange={(e) => setCorrDate(e.target.value)} required />
+          <Select
+            label={isLo ? 'ປະເພດການລົງເວລາ' : 'Event Type'}
+            value={corrType}
+            onChange={(e) => setCorrType(e.target.value as 'CHECK_IN' | 'CHECK_OUT')}
+            options={[
+              { value: 'CHECK_IN', label: translateDomainEnum('CHECK_IN', lang) },
+              { value: 'CHECK_OUT', label: translateDomainEnum('CHECK_OUT', lang) }
+            ]}
+          />
+          <Input label={isLo ? 'ເວລາທີ່ຂໍແກ້ໄຂ (ຊມ:ນາທີ)' : 'Requested Time (HH:MM)'} value={corrTime} onChange={(e) => setCorrTime(e.target.value)} required />
+          <Input label={isLo ? 'ເຫດຜົນ' : 'Reason'} value={corrReason} onChange={(e) => setCorrReason(e.target.value)} required />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setCorrOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.submit')}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={shiftOpen} onClose={() => setShiftOpen(false)} title="Create Shift Template">
+      <Modal open={shiftOpen} onClose={() => setShiftOpen(false)} title={isLo ? 'ສ້າງແບບກະເຮັດວຽກ' : 'Create Shift Template'}>
         <form onSubmit={handleSaveShift} className="space-y-3">
-          <Input label="Shift Code" value={sCode} onChange={(e) => setSCode(e.target.value)} required />
-          <Input label="Shift Name (Lao)" value={sNameLo} onChange={(e) => setSNameLo(e.target.value)} required />
+          <Input label={isLo ? 'ລະຫັດກະ' : 'Shift Code'} value={sCode} onChange={(e) => setSCode(e.target.value)} required />
+          <Input label={isLo ? 'ຊື່ກະເຮັດວຽກ (ພາສາລາວ)' : 'Shift Name (Lao)'} value={sNameLo} onChange={(e) => setSNameLo(e.target.value)} required />
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Start Time" value={sStart} onChange={(e) => setSStart(e.target.value)} required />
-            <Input label="End Time" value={sEnd} onChange={(e) => setSEnd(e.target.value)} required />
+            <Input label={isLo ? 'ເວລາເລີ່ມ' : 'Start Time'} value={sStart} onChange={(e) => setSStart(e.target.value)} required />
+            <Input label={isLo ? 'ເວລາສິ້ນສຸດ' : 'End Time'} value={sEnd} onChange={(e) => setSEnd(e.target.value)} required />
           </div>
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={sOvernight} onChange={(e) => setSOvernight(e.target.checked)} />
-            Overnight Shift (end crosses midnight)
+            {isLo ? 'ກະກາງຄືນ (ຂ້າມທ່ຽງຄືນ)' : 'Overnight Shift (end crosses midnight)'}
           </label>
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Break Minutes" type="number" value={sBreak} onChange={(e) => setSBreak(e.target.value)} />
-            <Input label="Grace Minutes" type="number" value={sGrace} onChange={(e) => setSGrace(e.target.value)} />
+            <Input label={isLo ? 'ເວລາພັກ (ນາທີ)' : 'Break Minutes'} type="number" value={sBreak} onChange={(e) => setSBreak(e.target.value)} />
+            <Input label={isLo ? 'ເວລາຜ່ອນຜັນ (ນາທີ)' : 'Grace Minutes'} type="number" value={sGrace} onChange={(e) => setSGrace(e.target.value)} />
           </div>
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setShiftOpen(false)}>Cancel</Button><Button type="submit">Save</Button></div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setShiftOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={holOpen} onClose={() => setHolOpen(false)} title="Add Verified Holiday">
+      <Modal open={holOpen} onClose={() => setHolOpen(false)} title={isLo ? 'ເພີ່ມວັນພັກທາງການ' : 'Add Verified Holiday'}>
         <form onSubmit={handleSaveHoliday} className="space-y-3">
-          <DatePicker label="Date" value={hDate} onChange={(e) => setHDate(e.target.value)} required />
-          <Input label="Name (Lao)" value={hNameLo} onChange={(e) => setHNameLo(e.target.value)} required />
-          <Input label="Name (English)" value={hNameEn} onChange={(e) => setHNameEn(e.target.value)} />
+          <DatePicker label={isLo ? 'ວັນທີ' : 'Date'} value={hDate} onChange={(e) => setHDate(e.target.value)} required />
+          <Input label={isLo ? 'ຊື່ວັນພັກ (ພາສາລາວ)' : 'Name (Lao)'} value={hNameLo} onChange={(e) => setHNameLo(e.target.value)} required />
+          <Input label={isLo ? 'ຊື່ວັນພັກ (ພາສາອັງກິດ)' : 'Name (English)'} value={hNameEn} onChange={(e) => setHNameEn(e.target.value)} />
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={hVerified} onChange={(e) => setHVerified(e.target.checked)} />
-            Verified by LHSE HR Policy
+            {isLo ? 'ຢືນຢັນຕາມນະໂຍບາຍຝ່າຍບຸກຄະລາກອນ' : 'Verified by LHSE HR Policy'}
           </label>
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setHolOpen(false)}>Cancel</Button><Button type="submit">Save</Button></div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setHolOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={leaveTypeOpen} onClose={() => setLeaveTypeOpen(false)} title="Add Leave Type">
+      <Modal open={leaveTypeOpen} onClose={() => setLeaveTypeOpen(false)} title={isLo ? 'ເພີ່ມປະເພດການລາພັກ' : 'Add Leave Type'}>
         <form onSubmit={handleSaveLeaveType} className="space-y-3">
-          <Input label="Code" value={ltCode} onChange={(e) => setLtCode(e.target.value)} required />
-          <Input label="Name (Lao)" value={ltNameLo} onChange={(e) => setLtNameLo(e.target.value)} required />
-          <Input label="Annual Entitlement (Days)" type="number" value={ltDays} onChange={(e) => setLtDays(e.target.value)} required />
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setLeaveTypeOpen(false)}>Cancel</Button><Button type="submit">Save</Button></div>
+          <Input label={isLo ? 'ລະຫັດ' : 'Code'} value={ltCode} onChange={(e) => setLtCode(e.target.value)} required />
+          <Input label={isLo ? 'ຊື່ປະເພດການລາ (ພາສາລາວ)' : 'Name (Lao)'} value={ltNameLo} onChange={(e) => setLtNameLo(e.target.value)} required />
+          <Input label={isLo ? 'ສິດວັນລາປະຈຳປີ (ມື້)' : 'Annual Entitlement (Days)'} type="number" value={ltDays} onChange={(e) => setLtDays(e.target.value)} required />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setLeaveTypeOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={leaveOpen} onClose={() => setLeaveOpen(false)} title="Submit Leave Request">
+      <Modal open={leaveOpen} onClose={() => setLeaveOpen(false)} title={isLo ? 'ຍື່ນຄຳຮ້ອງລາພັກ' : 'Submit Leave Request'}>
         <form onSubmit={handleSubmitLeave} className="space-y-3">
           <Select
-            label="Leave Type"
+            label={isLo ? 'ປະເພດການລາ' : 'Leave Type'}
             value={lTypeId}
             onChange={(e) => setLTypeId(e.target.value)}
-            options={leaveTypes.length ? leaveTypes.map((lt) => ({ value: lt.id, label: `${lt.nameLo} (${lt.annualEntitlementDays}d)` })) : [{ value: '', label: 'Ask HR to configure leave types first' }]}
+            options={
+              leaveTypes.length
+                ? leaveTypes.map((lt) => ({ value: lt.id, label: `${lt.nameLo} (${formatDays(lt.annualEntitlementDays, lang)})` }))
+                : [{ value: '', label: isLo ? 'ກະລຸນາໃຫ້ຝ່າຍບຸກຄະລາກອນຕັ້ງຄ່າປະເພດການລາກ່ອນ' : 'Ask HR to configure leave types first' }]
+            }
           />
           <div className="grid grid-cols-2 gap-3">
-            <DatePicker label="Start Date" value={lStart} onChange={(e) => setLStart(e.target.value)} required />
-            <DatePicker label="End Date" value={lEnd} onChange={(e) => setLEnd(e.target.value)} required />
+            <DatePicker label={isLo ? 'ວັນທີເລີ່ມ' : 'Start Date'} value={lStart} onChange={(e) => setLStart(e.target.value)} required />
+            <DatePicker label={isLo ? 'ວັນທີສິ້ນສຸດ' : 'End Date'} value={lEnd} onChange={(e) => setLEnd(e.target.value)} required />
           </div>
-          <Input label="Days Requested" type="number" step="0.5" min="0.5" value={lDaysReq} onChange={(e) => setLDaysReq(e.target.value)} required />
-          <Input label="Reason" value={lReason} onChange={(e) => setLReason(e.target.value)} required />
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setLeaveOpen(false)}>Cancel</Button><Button type="submit" disabled={!lTypeId}>Submit</Button></div>
+          <Input label={isLo ? 'ຈຳນວນມື້ທີ່ຂໍລາ' : 'Days Requested'} type="number" step="0.5" min="0.5" value={lDaysReq} onChange={(e) => setLDaysReq(e.target.value)} required />
+          <Input label={isLo ? 'ເຫດຜົນ' : 'Reason'} value={lReason} onChange={(e) => setLReason(e.target.value)} required />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setLeaveOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit" disabled={!lTypeId}>{t('common.submit')}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={otOpen} onClose={() => setOtOpen(false)} title="Request Overtime">
+      <Modal open={otOpen} onClose={() => setOtOpen(false)} title={isLo ? 'ຍື່ນຄຳຮ້ອງເຮັດວຽກລ່ວງເວລາ' : 'Request Overtime'}>
         <form onSubmit={handleSubmitOt} className="space-y-3">
-          <DatePicker label="OT Date" value={otDate} onChange={(e) => setOtDate(e.target.value)} required />
-          <Input label="Requested Hours" type="number" step="0.5" min="0.5" value={otHours} onChange={(e) => setOtHours(e.target.value)} required />
-          <Input label="Reason" value={otReason} onChange={(e) => setOtReason(e.target.value)} required />
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setOtOpen(false)}>Cancel</Button><Button type="submit">Submit</Button></div>
+          <DatePicker label={isLo ? 'ວັນທີລ່ວງເວລາ' : 'OT Date'} value={otDate} onChange={(e) => setOtDate(e.target.value)} required />
+          <Input label={isLo ? 'ຈຳນວນຊົ່ວໂມງທີ່ຂໍ' : 'Requested Hours'} type="number" step="0.5" min="0.5" value={otHours} onChange={(e) => setOtHours(e.target.value)} required />
+          <Input label={isLo ? 'ເຫດຜົນ' : 'Reason'} value={otReason} onChange={(e) => setOtReason(e.target.value)} required />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setOtOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.submit')}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={geoModalOpen} onClose={() => setGeoModalOpen(false)} title="Configure GPS Geofence Location">
+      <Modal open={geoModalOpen} onClose={() => setGeoModalOpen(false)} title={isLo ? 'ຕັ້ງຄ່າພິກັດ GPS ສຳນັກງານ' : 'Configure GPS Geofence Location'}>
         <form onSubmit={handleSaveGeofence} className="space-y-3">
-          <Input label="Location Name (Lao)" value={geoNameLo} onChange={(e) => setGeoNameLo(e.target.value)} required />
+          <Input label={isLo ? 'ຊື່ສະຖານທີ່ (ພາສາລາວ)' : 'Location Name (Lao)'} value={geoNameLo} onChange={(e) => setGeoNameLo(e.target.value)} required />
           <Input
-            label="Coordinates (DMS or Decimal Lat, Lon)"
+            label={isLo ? 'ພິກັດ (DMS ຫຼື ທົດສະນິຍົມ Lat, Lon)' : 'Coordinates (DMS or Decimal Lat, Lon)'}
             value={geoCoordInput}
             onChange={(e) => setGeoCoordInput(e.target.value)}
             placeholder={`17°58'02.29"N 102°36'56.93"E`}
             required
           />
-          <Input label="Radius (meters, 10–5000)" type="number" min="10" max="5000" value={geoRadius} onChange={(e) => setGeoRadius(e.target.value)} required />
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setGeoModalOpen(false)}>Cancel</Button><Button type="submit">Save Geofence</Button></div>
+          <Input label={isLo ? 'ລັດສະໝີ (ແມັດ, 10–5000)' : 'Radius (meters, 10–5000)'} type="number" min="10" max="5000" value={geoRadius} onChange={(e) => setGeoRadius(e.target.value)} required />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setGeoModalOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{isLo ? 'ບັນທຶກພິກັດ' : 'Save Geofence'}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={manualGpsOpen} onClose={() => setManualGpsOpen(false)} title="Provisional Manual GPS Check-In">
+      <Modal open={manualGpsOpen} onClose={() => setManualGpsOpen(false)} title={isLo ? 'ລົງເວລາດ້ວຍພິກັດຊົ່ວຄາວ' : 'Provisional Manual GPS Check-In'}>
         <form onSubmit={handleManualProvisionalGps} className="space-y-3">
-          <p className="text-xs text-slate-500">
-            {lang === 'lo'
-              ? 'ເມື່ອບຣາວເຊີ/Iframe ບລັອກສິດ GPS ອັດຕະໂນມັດ, ທ່ານສາມາດແຈ້ງພິກັດປັດຈຸບັນເປັນ PROVISIONAL (ລໍຖ້າ HR ກວດສອບ).'
+          <p className="text-xs text-slate-700 dark:text-slate-300">
+            {isLo
+              ? 'ເມື່ອບຣາວເຊີບລັອກສິດ GPS ອັດຕະໂນມັດ, ທ່ານສາມາດແຈ້ງພິກັດປັດຈຸບັນເປັນການລົງເວລາຊົ່ວຄາວເພື່ອລໍຖ້າຝ່າຍບຸກຄະລາກອນກວດສອບ.'
               : 'When browser/iframe blocks automatic geolocation, submit your current coordinates as PROVISIONAL for HR review.'}
           </p>
           <Input
-            label="Your Current Coordinates (DMS or Decimal Lat, Lon)"
+            label={isLo ? 'ພິກັດປັດຈຸບັນຂອງທ່ານ (DMS ຫຼື Lat, Lon)' : 'Your Current Coordinates (DMS or Decimal Lat, Lon)'}
             value={manualCoordInput}
             onChange={(e) => setManualCoordInput(e.target.value)}
-            placeholder={`17°58'02.29"N 102°36'56.93"E or 17.967303, 102.615814`}
+            placeholder={`17°58'02.29"N 102°36'56.93"E`}
             required
           />
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setManualGpsOpen(false)}>Cancel</Button>
-            <Button type="submit">Submit Provisional Check-In</Button>
+            <Button variant="outline" onClick={() => setManualGpsOpen(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{isLo ? 'ສົ່ງພິກັດຊົ່ວຄາວ' : 'Submit Provisional Check-In'}</Button>
           </div>
         </form>
       </Modal>

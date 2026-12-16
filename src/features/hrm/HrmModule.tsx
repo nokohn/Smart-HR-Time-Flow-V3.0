@@ -1,19 +1,22 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Users, Clock, CalendarClock, Banknote, BarChart3, Award } from 'lucide-react';
+import { Users, Clock, CalendarClock, Banknote, BarChart3, Award, ChevronRight } from 'lucide-react';
 import { Button, KpiCard, ModuleBanner, StatusBadge } from '../../components/ui';
 import {
   ModuleBarChartCard,
   ModulePieChartCard,
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
+import { BiometricSyncMonitorWidget } from '../../components/charts/BiometricSyncMonitorWidget';
 import { OrganizationModule } from '../organization/OrganizationModule';
 import { DataImportCenter } from '../imports/DataImportCenter';
 import { EmployeeLifecycleModule } from './EmployeeLifecycleModule';
 import { AttendanceTimeModule } from './AttendanceTimeModule';
 import { PayrollKpiTrainingTravelModule } from './PayrollKpiTrainingTravelModule';
-import { exportRowsToCsv, formatLak } from '../../services/firestoreService';
+import { exportRowsToCsv, formatDepartmentCode } from '../../services/firestoreService';
+import { formatCurrencyLak } from '../../utils/laoLabels';
 import { categorizeEducationLevel, computeAgeYears, formatGenderLabel } from '../../utils/demographics';
+import { HRM_SUBMODULE_ICONS } from '../../config/moduleIcons';
 import type {
   AttendanceCorrectionRecord,
   AttendanceDeviceRecord,
@@ -33,6 +36,7 @@ import type {
   ImportJobRecord,
   JobPosition,
   KpiEvaluationRecord,
+  KpiWeightConfigRecord,
   LanguageCode,
   LeaveBalanceRecord,
   LeaveRequestRecord,
@@ -47,17 +51,6 @@ import type {
   TrainingEnrollmentRecord,
   UserProfile
 } from '../../types/enterprise';
-
-const QUICK_TILE_ACCENTS = [
-  'bg-gradient-to-br from-blue-50 to-white dark:from-blue-950/35 dark:to-slate-900 border-blue-200 dark:border-blue-800/60 hover:border-[#0755AD]',
-  'bg-gradient-to-br from-emerald-50 to-white dark:from-emerald-950/35 dark:to-slate-900 border-emerald-200 dark:border-emerald-800/60 hover:border-[#15966B]',
-  'bg-gradient-to-br from-indigo-50 to-white dark:from-indigo-950/35 dark:to-slate-900 border-indigo-200 dark:border-indigo-800/60 hover:border-[#4338CA]',
-  'bg-gradient-to-br from-teal-50 to-white dark:from-teal-950/35 dark:to-slate-900 border-teal-200 dark:border-teal-800/60 hover:border-[#0F766E]',
-  'bg-gradient-to-br from-amber-50 to-white dark:from-amber-950/35 dark:to-slate-900 border-amber-200 dark:border-amber-800/60 hover:border-[#D97706]',
-  'bg-gradient-to-br from-sky-50 to-white dark:from-sky-950/35 dark:to-slate-900 border-sky-200 dark:border-sky-800/60 hover:border-[#0284C7]',
-  'bg-gradient-to-br from-rose-50 to-white dark:from-rose-950/35 dark:to-slate-900 border-rose-200 dark:border-rose-800/60 hover:border-[#D64545]',
-  'bg-gradient-to-br from-cyan-50 to-white dark:from-cyan-950/35 dark:to-slate-900 border-cyan-200 dark:border-cyan-800/60 hover:border-[#0E7490]'
-];
 
 export const HrmModule: React.FC<{
   subRoute: HrmSubmoduleId;
@@ -89,6 +82,7 @@ export const HrmModule: React.FC<{
   payrollPolicies: PayrollPolicyRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
+  kpiWeightConfigs: KpiWeightConfigRecord[];
   trainingEnrollments: TrainingEnrollmentRecord[];
   employeeSkills?: EmployeeSkillRecord[];
   benefitRequests: BenefitRequestRecord[];
@@ -179,12 +173,15 @@ export const HrmModule: React.FC<{
         subTab={subRoute}
         profile={profile}
         lang={lang}
+        units={props.units}
+        selectedDepartment={props.selectedDepartment}
         employees={employees}
         employmentContracts={props.employmentContracts}
         overtimeRequests={props.overtimeRequests}
         payrollPolicies={props.payrollPolicies}
         payrollRecords={payrollRecords}
         kpiEvaluations={kpiEvaluations}
+        kpiWeightConfigs={props.kpiWeightConfigs}
         trainingEnrollments={props.trainingEnrollments}
         benefitRequests={props.benefitRequests}
         businessTrips={props.businessTrips}
@@ -202,14 +199,18 @@ export const HrmModule: React.FC<{
           tone="teal"
           icon={<BarChart3 className="w-5 h-5" />}
           title={t('hrmSub.hrm-reports')}
-          subtitle="Formula-safe UTF-8 CSV exports scoped to authorized department access"
+          subtitle={
+            lang === 'lo'
+              ? 'ສົ່ງອອກລາຍງານ CSV ຕາມຂອບເຂດສິດພະແນກທີ່ໄດ້ຮັບອະນຸຍາດ'
+              : 'Formula-safe UTF-8 CSV exports scoped to authorized department access'
+          }
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <KpiCard tone="primary" icon={<Users className="w-4 h-4" />} title={lang === 'lo' ? 'ພະນັກງານໃນຂອບເຂດ' : 'Scoped Employees'} value={employees.length} />
           <KpiCard tone="success" icon={<Clock className="w-4 h-4" />} title={lang === 'lo' ? 'ບັນທຶກເຂົ້າ-ອອກວຽກ' : 'Attendance Logs'} value={attendanceEvents.length} />
           <KpiCard tone="warning" icon={<CalendarClock className="w-4 h-4" />} title={lang === 'lo' ? 'ຄຳຮ້ອງລາພັກ' : 'Leave Requests'} value={leaveRequests.length} />
-          <KpiCard tone="indigo" icon={<Award className="w-4 h-4" />} title={lang === 'lo' ? 'ການປະເມີນ KPI' : 'KPI Evaluations'} value={kpiEvaluations.length} />
+          <KpiCard tone="indigo" icon={<Award className="w-4 h-4" />} title={lang === 'lo' ? 'ການປະເມີນຜົນງານ' : 'KPI Evaluations'} value={kpiEvaluations.length} />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -222,15 +223,24 @@ export const HrmModule: React.FC<{
           <ModulePieChartCard
             accent="teal"
             title={lang === 'lo' ? 'ສັດສ່ວນການລົງເວລາຕາມຊ່ອງທາງ' : 'Attendance Events by Method'}
-            subtitle={lang === 'lo' ? 'WEB / QR / GPS / USB / GATEWAY' : 'Real-time method mix'}
+            subtitle={lang === 'lo' ? 'ເວັບໄຊ / QR / GPS / USB / ເຄື່ອງສະແກນ' : 'Real-time method mix'}
             data={attMethodData}
           />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="p-4 bg-gradient-to-br from-blue-50/60 to-white dark:from-blue-950/30 dark:to-slate-900 border border-blue-200 dark:border-blue-800/60 rounded-lg space-y-3">
-            <h3 className="text-sm font-semibold text-[#0B2447] dark:text-slate-100">Headcount Report</h3>
-            <p className="text-xs text-slate-500">{employees.length} scoped employees</p>
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#0755AD] to-[#2196D3] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Users className="w-4 h-4" />
+              </span>
+              <h3 className="text-sm font-semibold text-[#0B2447] dark:text-slate-100">
+                {lang === 'lo' ? 'ລາຍງານຈຳນວນພະນັກງານ' : 'Headcount Report'}
+              </h3>
+            </div>
+            <p className="text-xs text-slate-700 dark:text-slate-300">
+              {employees.length} {lang === 'lo' ? 'ພະນັກງານໃນຂອບເຂດ' : 'scoped employees'}
+            </p>
             <Button
               size="sm"
               variant="outline"
@@ -246,18 +256,28 @@ export const HrmModule: React.FC<{
                     computeAgeYears(e.birthDate, e.ageYears) ?? '',
                     e.educationLevel || '',
                     e.generalEducation || '',
-                    e.departmentId,
+                    formatDepartmentCode(e.departmentId),
                     e.employmentStatus
                   ])
                 )
               }
             >
-              Export Headcount CSV
+              {lang === 'lo' ? 'ສົ່ງອອກລາຍງານພະນັກງານ (CSV)' : 'Export Headcount CSV'}
             </Button>
           </div>
           <div className="p-4 bg-gradient-to-br from-emerald-50/60 to-white dark:from-emerald-950/30 dark:to-slate-900 border border-emerald-200 dark:border-emerald-800/60 rounded-lg space-y-3">
-            <h3 className="text-sm font-semibold text-[#0B2447] dark:text-slate-100">Attendance & Leave Summary</h3>
-            <p className="text-xs text-slate-500">{attendanceEvents.length} events · {leaveRequests.length} leave requests</p>
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#0F5C44] to-[#15966B] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Clock className="w-4 h-4" />
+              </span>
+              <h3 className="text-sm font-semibold text-[#0B2447] dark:text-slate-100">
+                {lang === 'lo' ? 'ສະຫຼຸບການລົງເວລາ & ການລາພັກ' : 'Attendance & Leave Summary'}
+              </h3>
+            </div>
+            <p className="text-xs text-slate-700 dark:text-slate-300">
+              {attendanceEvents.length} {lang === 'lo' ? 'ລາຍການລົງເວລາ' : 'events'} · {leaveRequests.length}{' '}
+              {lang === 'lo' ? 'ຄຳຮ້ອງລາພັກ' : 'leave requests'}
+            </p>
             <Button
               size="sm"
               variant="outline"
@@ -269,13 +289,22 @@ export const HrmModule: React.FC<{
                 )
               }
             >
-              Export Attendance CSV
+              {lang === 'lo' ? 'ສົ່ງອອກລາຍງານການລົງເວລາ (CSV)' : 'Export Attendance CSV'}
             </Button>
           </div>
           <div className="p-4 bg-gradient-to-br from-indigo-50/60 to-white dark:from-indigo-950/30 dark:to-slate-900 border border-indigo-200 dark:border-indigo-800/60 rounded-lg space-y-3">
-            <h3 className="text-sm font-semibold text-[#0B2447] dark:text-slate-100">Authorized Payroll Summary</h3>
-            <p className="text-xs text-slate-500">
-              {profile.canViewSensitive ? `${payrollRecords.length} records` : t('common.unauthorizedField')}
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#3730A3] to-[#6366F1] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Banknote className="w-4 h-4" />
+              </span>
+              <h3 className="text-sm font-semibold text-[#0B2447] dark:text-slate-100">
+                {lang === 'lo' ? 'ສະຫຼຸບເງິນເດືອນຕາມສິດ' : 'Authorized Payroll Summary'}
+              </h3>
+            </div>
+            <p className="text-xs text-slate-700 dark:text-slate-300">
+              {profile.canViewSensitive
+                ? `${payrollRecords.length} ${lang === 'lo' ? 'ລາຍການ' : 'records'}`
+                : t('common.unauthorizedField')}
             </p>
             <Button
               size="sm"
@@ -289,7 +318,7 @@ export const HrmModule: React.FC<{
                 )
               }
             >
-              Export Payroll CSV
+              {lang === 'lo' ? 'ສົ່ງອອກລາຍງານເງິນເດືອນ (CSV)' : 'Export Payroll CSV'}
             </Button>
           </div>
         </div>
@@ -299,11 +328,28 @@ export const HrmModule: React.FC<{
 
   // Default: 'hr-overview'
   const totalAuthorizedNet = profile.canViewSensitive
-    ? formatLak(payrollRecords.reduce((acc, p) => acc + p.netSalaryLak, 0))
+    ? formatCurrencyLak(payrollRecords.reduce((acc, p) => acc + p.netSalaryLak, 0), lang)
     : t('common.unauthorizedField');
 
-  const deptDistribution = aggregateCounts(employees, (e) => e.departmentId);
+  const deptDistribution = aggregateCounts(employees, (e) => formatDepartmentCode(e.departmentId));
   const leaveStatusData = aggregateCounts(leaveRequests, (l) => l.status);
+
+  const quickTiles: Array<{ sub: HrmSubmoduleId; count: number }> = [
+    { sub: 'employees', count: employees.length },
+    { sub: 'departments', count: props.units.length },
+    { sub: 'employment-contracts', count: props.employmentContracts.length },
+    { sub: 'transfers-appointments', count: props.transfers.length + props.appointments.length },
+    { sub: 'attendance', count: attendanceEvents.length },
+    { sub: 'work-shifts', count: props.shifts.length },
+    { sub: 'holidays', count: props.holidays.length },
+    { sub: 'leave', count: leaveRequests.length },
+    { sub: 'overtime', count: props.overtimeRequests.length },
+    { sub: 'payroll', count: payrollRecords.length },
+    { sub: 'kpi', count: kpiEvaluations.length },
+    { sub: 'training', count: props.trainingEnrollments.length },
+    { sub: 'welfare', count: props.benefitRequests.length },
+    { sub: 'business-travel', count: props.businessTrips.length }
+  ];
 
   return (
     <div className="space-y-6">
@@ -311,10 +357,21 @@ export const HrmModule: React.FC<{
         tone="blue"
         icon={<Users className="w-5 h-5" />}
         title={t('hrmSub.hr-overview')}
-        subtitle="LHSE Human Resource & Time Management Hub"
+        subtitle={
+          lang === 'lo'
+            ? 'ສູນກາງບໍລິຫານຊັບພະຍາກອນມະນຸດ ແລະ ການຄຸ້ມຄອງເວລາເຮັດວຽກ'
+            : 'LHSE Human Resource & Time Management Hub'
+        }
         rightContent={
-          <div className="px-3 py-1.5 rounded-md bg-white/15 border border-white/20 text-xs font-medium text-white">
-            <StatusBadge status="ACTIVE" label={`${employees.length} Scoped Employees`} />
+          <div className="px-3 py-1.5 rounded-md bg-white/95 dark:bg-slate-900/95 border border-white/40 dark:border-slate-700 shadow-xs">
+            <StatusBadge
+              status="ACTIVE"
+              label={
+                lang === 'lo'
+                  ? `ພະນັກງານໃນຂອບເຂດ ${employees.length} ຄົນ`
+                  : `${employees.length} Scoped Employees`
+              }
+            />
           </div>
         }
       />
@@ -336,35 +393,52 @@ export const HrmModule: React.FC<{
         <ModulePieChartCard
           accent="emerald"
           title={lang === 'lo' ? 'ສະຖານະຄຳຮ້ອງລາພັກ' : 'Leave Requests by Status'}
-          subtitle={lang === 'lo' ? 'ສະແດງ NO_DATA ເມື່ອຍັງບໍ່ມີຄຳຮ້ອງ' : 'Live workflow breakdown'}
+          subtitle={lang === 'lo' ? 'ສະແດງສະຖານະຕາມຂໍ້ມູນຈິງໃນລະບົບ' : 'Live workflow breakdown'}
           data={leaveStatusData}
         />
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {(
-          [
-            'employees',
-            'employee-import',
-            'departments',
-            'attendance',
-            'leave',
-            'overtime',
-            'payroll',
-            'kpi'
-          ] as HrmSubmoduleId[]
-        ).map((sub, idx) => (
-          <button
-            key={sub}
-            type="button"
-            onClick={() => onNavigateHrm(sub)}
-            className={`p-4 text-left border rounded-lg transition-colors ${QUICK_TILE_ACCENTS[idx % QUICK_TILE_ACCENTS.length]}`}
-          >
-            <div className="text-xs font-semibold text-[#0B2447] dark:text-slate-100">{t(`hrmSub.${sub}`)}</div>
-            <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">Open submodule</div>
-          </button>
-        ))}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+        {quickTiles.map((tile) => {
+          const meta = HRM_SUBMODULE_ICONS[tile.sub];
+          const IconComp = meta.icon;
+          return (
+            <button
+              key={tile.sub}
+              type="button"
+              onClick={() => onNavigateHrm(tile.sub)}
+              className="group text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 hover:border-[#0755AD] dark:hover:border-sky-500 transition-colors flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${meta.surfaceBadge}`}>
+                  <IconComp className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {t(`hrmSub.${tile.sub}`)}
+                  </div>
+                  <div className="text-xs font-mono-tabular text-slate-600 dark:text-slate-400">
+                    {tile.count} {lang === 'lo' ? 'ລາຍການ' : 'records'}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#0755AD] shrink-0" />
+            </button>
+          );
+        })}
       </div>
+
+      <BiometricSyncMonitorWidget
+        profile={profile}
+        lang={lang}
+        devices={props.devices}
+        deviceSyncLogs={props.deviceSyncLogs}
+        attendanceEvents={attendanceEvents}
+        employees={employees}
+        canManageHr={['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate)}
+        compact
+        onOpenFullLogs={() => onNavigateHrm('attendance')}
+      />
     </div>
   );
 };

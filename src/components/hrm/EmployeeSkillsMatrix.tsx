@@ -22,6 +22,7 @@ import {
 import { useToast } from '../../hooks/useToast';
 import {
   exportRowsToCsv,
+  formatDepartmentCode,
   formatVientianeDate,
   saveScopedDoc,
   updateScopedDoc,
@@ -63,7 +64,7 @@ function mapCertHealthToBadge(
         status: 'WARNING',
         label:
           lang === 'lo'
-            ? `ໃກ້ໝົດອາຍຸ (${daysRemaining ?? 0}d)`
+            ? `ໃກ້ໝົດອາຍຸ (${daysRemaining ?? 0} ມື້)`
             : `EXPIRING (${daysRemaining ?? 0}d)`
       };
     case 'VALID':
@@ -71,7 +72,7 @@ function mapCertHealthToBadge(
         status: 'ACTIVE',
         label:
           lang === 'lo'
-            ? `ໃຊ້ງານໄດ້ (${daysRemaining ?? 0}d)`
+            ? `ໃຊ້ງານໄດ້ (${daysRemaining ?? 0} ມື້)`
             : `VALID (${daysRemaining ?? 0}d)`
       };
     default:
@@ -274,7 +275,11 @@ export const EmployeeSkillsMatrix: React.FC<{
     } catch (err) {
       pushToast(
         'error',
-        err instanceof Error ? err.message : 'Failed to save employee skill'
+        err instanceof Error
+          ? err.message
+          : lang === 'lo'
+          ? 'ບໍ່ສາມາດບັນທຶກທັກສະພະນັກງານໄດ້'
+          : 'Failed to save employee skill'
       );
     } finally {
       setSaving(false);
@@ -304,7 +309,11 @@ export const EmployeeSkillsMatrix: React.FC<{
     } catch (err) {
       pushToast(
         'error',
-        err instanceof Error ? err.message : 'Failed to archive skill'
+        err instanceof Error
+          ? err.message
+          : lang === 'lo'
+          ? 'ບໍ່ສາມາດຈັດເກັບທັກສະໄດ້'
+          : 'Failed to archive skill'
       );
     } finally {
       setSaving(false);
@@ -335,7 +344,11 @@ export const EmployeeSkillsMatrix: React.FC<{
     } catch (err) {
       pushToast(
         'error',
-        err instanceof Error ? err.message : 'Verification failed'
+        err instanceof Error
+          ? err.message
+          : lang === 'lo'
+          ? 'ການຢືນຢັນລົ້ມເຫຼວ'
+          : 'Verification failed'
       );
     }
   };
@@ -358,7 +371,7 @@ export const EmployeeSkillsMatrix: React.FC<{
       const rows = matrix.certifications.map((c) => [
         c.employeeCode,
         c.employeeName,
-        c.departmentId,
+        formatDepartmentCode(c.departmentId),
         c.source,
         c.title,
         c.certificateNumber,
@@ -384,7 +397,7 @@ export const EmployeeSkillsMatrix: React.FC<{
     const rows = matrix.rows.map((r) => [
       r.employee.employeeCode,
       r.employee.fullNameLo,
-      r.employee.departmentId,
+      formatDepartmentCode(r.employee.departmentId),
       r.skillCount,
       r.avgProficiency ?? '',
       r.certCount,
@@ -422,7 +435,7 @@ export const EmployeeSkillsMatrix: React.FC<{
                 : 'Employee Skills Matrix & Certification Tracking'}
             </h3>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular flex flex-wrap items-center gap-2">
+          <p className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular flex flex-wrap items-center gap-2">
             <span>
               {lang === 'lo'
                 ? 'ປະເມີນລະດັບຄວາມຊຳນານ (L1–L4), ຊ່ອງວ່າງທັກສະ ແລະ ວັນໝົດອາຍຸໃບຢັ້ງຢືນ'
@@ -465,7 +478,7 @@ export const EmployeeSkillsMatrix: React.FC<{
 
           <Button size="sm" variant="outline" onClick={handleExportCsv}>
             <Download className="w-3.5 h-3.5" />
-            {lang === 'lo' ? 'CSV' : 'CSV'}
+            {lang === 'lo' ? 'ສົ່ງອອກ CSV' : 'CSV'}
           </Button>
 
           {(canManageHr || employees.some((e) => e.linkedUserId === profile.uid)) && (
@@ -480,7 +493,7 @@ export const EmployeeSkillsMatrix: React.FC<{
       {/* 4-column summary strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-slate-200 dark:border-slate-800 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
         <div className="py-2.5 px-3">
-          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ພະນັກງານທີ່ມີຂໍ້ມູນທັກສະ' : 'Mapped Personnel'}
           </div>
           <div className="text-base font-bold text-[#0B2447] dark:text-slate-100 font-mono-tabular mt-0.5">
@@ -489,19 +502,19 @@ export const EmployeeSkillsMatrix: React.FC<{
         </div>
 
         <div className="py-2.5 px-3">
-          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ທັກສະທີ່ຕິດຕາມ / ລະດັບສະເລ່ຍ' : 'Tracked Skills / Avg Level'}
           </div>
           <div className="text-base font-bold text-[#0755AD] dark:text-[#2196D3] font-mono-tabular mt-0.5">
             {matrix.summary.uniqueSkillsCount}{' '}
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               · {matrix.summary.avgProficiency !== null ? `L${matrix.summary.avgProficiency}` : '—'}
             </span>
           </div>
         </div>
 
         <div className="py-2.5 px-3">
-          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ໃບຢັ້ງຢືນທີ່ຍັງມີຜົນ' : 'Active Certifications'}
           </div>
           <div className="inline-flex items-center gap-1.5 text-base font-bold text-[#15966B] dark:text-emerald-400 font-mono-tabular mt-0.5">
@@ -511,7 +524,7 @@ export const EmployeeSkillsMatrix: React.FC<{
         </div>
 
         <div className="py-2.5 px-3">
-          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ແຈ້ງເຕືອນຕໍ່ອາຍຸ & ຊ່ອງວ່າງ' : 'Renewals & Skill Gaps'}
           </div>
           <div
@@ -597,7 +610,7 @@ export const EmployeeSkillsMatrix: React.FC<{
         ) : (
           <div className="space-y-3">
             {/* Proficiency legend */}
-            <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
               <span>
                 <strong className="text-slate-700 dark:text-slate-200">L1–L4:</strong>{' '}
                 {lang === 'lo'
@@ -635,7 +648,7 @@ export const EmployeeSkillsMatrix: React.FC<{
                         <div className="text-slate-900 dark:text-slate-100 truncate max-w-[140px] mx-auto">
                           {col.skillName}
                         </div>
-                        <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400 font-mono-tabular">
+                        <div className="text-xs font-normal text-slate-700 dark:text-slate-300 font-mono-tabular">
                           L{col.avgLevel} · {col.assignedCount}{' '}
                           {lang === 'lo' ? 'ຄົນ' : 'staff'}
                         </div>
@@ -661,8 +674,8 @@ export const EmployeeSkillsMatrix: React.FC<{
                               <div className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-[#0755AD] dark:group-hover:text-[#2196D3] truncate">
                                 {row.employee.fullNameLo}
                               </div>
-                              <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
-                                {row.employee.employeeCode} · {row.employee.departmentId}
+                              <div className="text-xs font-mono-tabular text-slate-700 dark:text-slate-300">
+                                {row.employee.employeeCode} · {formatDepartmentCode(row.employee.departmentId)}
                               </div>
                             </button>
                             {row.expiredCount > 0 && (
@@ -670,7 +683,7 @@ export const EmployeeSkillsMatrix: React.FC<{
                                 title={
                                   lang === 'lo' ? 'ມີໃບຢັ້ງຢືນໝົດອາຍຸ' : 'Expired certification'
                                 }
-                                className="text-[10px] font-mono-tabular font-bold text-[#D64545] shrink-0"
+                                className="text-xs font-mono-tabular font-bold text-[#D64545] shrink-0"
                               >
                                 !{row.expiredCount}
                               </span>
@@ -697,7 +710,7 @@ export const EmployeeSkillsMatrix: React.FC<{
                                     editable &&
                                     openSkillModal({ skill: cell.skillRecord })
                                   }
-                                  className={`w-full px-2 py-1.5 rounded border text-[11px] font-mono-tabular font-semibold flex items-center justify-center gap-1 transition-colors ${getLevelCellStyle(
+                                  className={`w-full px-2 py-1.5 rounded border text-xs font-mono-tabular font-semibold flex items-center justify-center gap-1 transition-colors ${getLevelCellStyle(
                                     cell.skillRecord.proficiencyLevel,
                                     cell.meetsTarget,
                                     cell.certHealth
@@ -711,7 +724,7 @@ export const EmployeeSkillsMatrix: React.FC<{
                                     lang
                                   )}${
                                     cell.skillRecord.targetLevel
-                                      ? ` (Target L${cell.skillRecord.targetLevel})`
+                                      ? ` (${lang === 'lo' ? 'ເປົ້າໝາຍ' : 'Target'} L${cell.skillRecord.targetLevel})`
                                       : ''
                                   }`}
                                 >
@@ -719,7 +732,7 @@ export const EmployeeSkillsMatrix: React.FC<{
                                   {cell.skillRecord.targetLevel &&
                                     cell.skillRecord.proficiencyLevel <
                                       cell.skillRecord.targetLevel && (
-                                      <span className="text-[10px] opacity-80">
+                                      <span className="text-xs opacity-80">
                                         /L{cell.skillRecord.targetLevel}
                                       </span>
                                     )}
@@ -738,7 +751,7 @@ export const EmployeeSkillsMatrix: React.FC<{
                                     })
                                   }
                                   aria-label={`Assign ${col.skillName} to ${row.employee.employeeCode}`}
-                                  className="w-full py-1.5 rounded border border-dashed border-slate-200 dark:border-slate-700 text-slate-400 hover:text-[#0755AD] hover:border-[#0755AD] dark:hover:text-teal-300 dark:hover:border-teal-500 transition-colors"
+                                  className="w-full py-1.5 rounded border border-dashed border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-[#0755AD] hover:border-[#0755AD] dark:hover:text-teal-300 dark:hover:border-teal-500 transition-colors"
                                 >
                                   +
                                 </button>
@@ -773,7 +786,7 @@ export const EmployeeSkillsMatrix: React.FC<{
         <div className="overflow-x-auto border-t border-slate-200 dark:border-slate-800 pt-2">
           <table className="w-full text-xs">
             <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                 <th className="py-2 pr-3 text-left font-semibold">
                   {lang === 'lo' ? 'ພະນັກງານ' : 'Employee'}
                 </th>
@@ -810,15 +823,15 @@ export const EmployeeSkillsMatrix: React.FC<{
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
                         {item.employeeName}
                       </div>
-                      <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
-                        {item.employeeCode} · {item.departmentId}
+                      <div className="text-xs font-mono-tabular text-slate-700 dark:text-slate-300">
+                        {item.employeeCode} · {formatDepartmentCode(item.departmentId)}
                       </div>
                     </td>
                     <td className="py-2 px-2.5">
                       <div className="font-medium text-slate-800 dark:text-slate-200">
                         {item.title}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="text-xs text-slate-700 dark:text-slate-300">
                         {getSkillCategoryLabel(item.category, lang)} ·{' '}
                         {item.verified
                           ? lang === 'lo'
@@ -832,10 +845,10 @@ export const EmployeeSkillsMatrix: React.FC<{
                     <td className="py-2 px-2.5 font-mono-tabular text-slate-700 dark:text-slate-300">
                       {item.certificateNumber}
                     </td>
-                    <td className="py-2 px-2.5 font-mono-tabular text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                    <td className="py-2 px-2.5 font-mono-tabular text-slate-700 dark:text-slate-300 whitespace-nowrap">
                       {item.issuedDate ? formatVientianeDate(item.issuedDate) : '—'}
                     </td>
-                    <td className="py-2 px-2.5 font-mono-tabular text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                    <td className="py-2 px-2.5 font-mono-tabular text-slate-700 dark:text-slate-300 whitespace-nowrap">
                       {item.expiryDate ? formatVientianeDate(item.expiryDate) : '—'}
                     </td>
                     <td className="py-2 px-2.5 text-right">
@@ -897,7 +910,7 @@ export const EmployeeSkillsMatrix: React.FC<{
               .filter((e) => canEditEmployeeRecord(e))
               .map((e) => ({
                 value: e.id,
-                label: `${e.employeeCode} · ${e.fullNameLo} (${e.departmentId})`
+                label: `${e.employeeCode} · ${e.fullNameLo} (${formatDepartmentCode(e.departmentId)})`
               }))}
           />
 
@@ -908,7 +921,11 @@ export const EmployeeSkillsMatrix: React.FC<{
                 list="lhse-skill-suggestions"
                 value={formSkillName}
                 onChange={(e) => setFormSkillName(e.target.value)}
-                placeholder="e.g. IFRS Accounting, SCADA, AutoCAD"
+                placeholder={
+                  lang === 'lo'
+                    ? 'ຕົວຢ່າງ: ບັນຊີ IFRS, ວິສະວະກຳໄຟຟ້າ, AutoCAD'
+                    : 'e.g. IFRS Accounting, SCADA, AutoCAD'
+                }
                 required
               />
               <datalist id="lhse-skill-suggestions">
@@ -971,13 +988,13 @@ export const EmployeeSkillsMatrix: React.FC<{
                   label={lang === 'lo' ? 'ຊື່ໃບຢັ້ງຢືນ' : 'Certification Name'}
                   value={formCertName}
                   onChange={(e) => setFormCertName(e.target.value)}
-                  placeholder="e.g. CPA / ISO Lead Auditor"
+                  placeholder={lang === 'lo' ? 'ຕົວຢ່າງ: CPA / ຜູ້ກວດສອບ ISO' : 'e.g. CPA / ISO Lead Auditor'}
                 />
                 <Input
                   label={lang === 'lo' ? 'ເລກທີໃບຢັ້ງຢືນ' : 'Certificate Number'}
                   value={formCertNumber}
                   onChange={(e) => setFormCertNumber(e.target.value)}
-                  placeholder="e.g. CERT-2026-042"
+                  placeholder={lang === 'lo' ? 'ຕົວຢ່າງ: CERT-2026-042' : 'e.g. CERT-2026-042'}
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

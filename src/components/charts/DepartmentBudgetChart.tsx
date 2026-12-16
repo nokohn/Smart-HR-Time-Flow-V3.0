@@ -69,7 +69,7 @@ const BudgetChartTooltip: React.FC<{
           <div className="font-bold text-[#0B2447] dark:text-slate-100">
             {row.departmentCode} — {row.departmentName}
           </div>
-          <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-mono-tabular text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ອັດຕາການເບີກຈ່າຍ' : 'Execution'}:{' '}
             <strong>{row.utilizationPct}%</strong>
           </div>
@@ -99,7 +99,7 @@ const BudgetChartTooltip: React.FC<{
         </div>
         <div className="flex justify-between gap-4">
           <span className="text-slate-600 dark:text-slate-300">
-            {lang === 'lo' ? 'ຈັດຊື້ (PO / ຮັບສິນຄ້າ)' : 'Procurement Actual'}
+            {lang === 'lo' ? 'ຈັດຊື້ (ໃບສັ່ງຊື້ / ຮັບສິນຄ້າ)' : 'Procurement Actual'}
           </span>
           <span>{formatLak(row.procurementActualLak)}</span>
         </div>
@@ -112,7 +112,7 @@ const BudgetChartTooltip: React.FC<{
         {allowPayroll && (
           <div className="flex justify-between gap-4">
             <span className="text-slate-600 dark:text-slate-300">
-              {lang === 'lo' ? 'ເງິນເດືອນ (Gross)' : 'Payroll (Gross)'}
+              {lang === 'lo' ? 'ເງິນເດືອນລວມ' : 'Payroll (Gross)'}
             </span>
             <span>{formatLak(row.payrollActualLak)}</span>
           </div>
@@ -120,7 +120,7 @@ const BudgetChartTooltip: React.FC<{
         {includeCommitted && (
           <div className="flex justify-between gap-4">
             <span className="text-slate-600 dark:text-slate-300">
-              {lang === 'lo' ? 'ງົບຜູກພັນ (PR / ສັນຍາ)' : 'Committed (PR / Contracts)'}
+              {lang === 'lo' ? 'ງົບຜູກພັນ (ໃບສະເໜີຊື້ / ສັນຍາ)' : 'Committed (PR / Contracts)'}
             </span>
             <span>{formatLak(row.committedLak)}</span>
           </div>
@@ -359,7 +359,11 @@ export const DepartmentBudgetChart: React.FC<{
     } catch (err) {
       pushToast(
         'error',
-        err instanceof Error ? err.message : 'Failed to save department budget'
+        err instanceof Error
+          ? err.message
+          : lang === 'lo'
+          ? 'ບໍ່ສາມາດບັນທຶກງົບປະມານພະແນກໄດ້'
+          : 'Failed to save department budget'
       );
     } finally {
       setSaving(false);
@@ -423,7 +427,7 @@ export const DepartmentBudgetChart: React.FC<{
                 : `Departmental Budget vs. Actual Expenditure (FY ${fiscalYear})`}
             </h3>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-700 dark:text-slate-300">
             {lang === 'lo'
               ? 'ສັງລວມຈາກງົບປະມານພະແນກ, ການຈັດຊື້ (PO), ການເດີນທາງ, ຝຶກອົບຮົມ, ສະຫວັດດີການ ແລະ ຊັບສິນ'
               : 'Aggregated from departmental budget allocations, procurement POs, business travel, training, welfare, and assets'}
@@ -438,7 +442,7 @@ export const DepartmentBudgetChart: React.FC<{
               onChange={(e) => setFiscalYear(Number(e.target.value))}
               options={tracking.availableYears.map((y) => ({
                 value: String(y),
-                label: `FY ${y}`
+                label: lang === 'lo' ? `ປີ ${y}` : `FY ${y}`
               }))}
               className="min-h-[34px] py-1 text-xs"
             />
@@ -456,7 +460,7 @@ export const DepartmentBudgetChart: React.FC<{
           >
             {includeCommitted
               ? lang === 'lo'
-                ? 'ລວມງົບຜູກພັນ (+Committed)'
+                ? 'ລວມງົບຜູກພັນ'
                 : 'Actual + Committed'
               : lang === 'lo'
               ? 'ສະເພາະຈ່າຍຈິງ'
@@ -476,7 +480,7 @@ export const DepartmentBudgetChart: React.FC<{
             >
               {includePayroll
                 ? lang === 'lo'
-                  ? 'ລວມເງິນເດືອນ (+Payroll)'
+                  ? 'ລວມເງິນເດືອນ'
                   : '+ Payroll'
                 : lang === 'lo'
                 ? 'ງົບດຳເນີນງານເທົ່ານັ້ນ'
@@ -487,7 +491,7 @@ export const DepartmentBudgetChart: React.FC<{
           {tracking.rows.length > 0 && (
             <Button size="sm" variant="outline" onClick={handleExportCsv}>
               <Download className="w-3.5 h-3.5" />
-              <span>CSV</span>
+              <span>{lang === 'lo' ? 'ສົ່ງອອກ CSV' : 'CSV'}</span>
             </Button>
           )}
 
@@ -503,20 +507,20 @@ export const DepartmentBudgetChart: React.FC<{
       {/* Inline 4-Column Executive Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 py-3 border-y border-slate-100 dark:border-slate-800">
         <div className="space-y-0.5">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ງົບປະມານລວມທີ່ຈັດສັນ' : 'Total Allocated Budget'}
           </div>
           <div className="text-base sm:text-lg font-bold font-mono-tabular text-[#0755AD] dark:text-[#2196D3]">
             {formatLak(tracking.summary.totalAllocatedLak)}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+          <div className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular">
             {tracking.summary.configuredDeptCount} / {tracking.rows.length}{' '}
             {lang === 'lo' ? 'ພະແນກຕັ້ງງົບແລ້ວ' : 'depts configured'}
           </div>
         </div>
 
         <div className="space-y-0.5">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             {includeCommitted
               ? lang === 'lo'
                 ? 'ລາຍຈ່າຍຕົວຈິງ + ຜູກພັນ'
@@ -528,7 +532,7 @@ export const DepartmentBudgetChart: React.FC<{
           <div className="text-base sm:text-lg font-bold font-mono-tabular text-[#0B2447] dark:text-slate-100">
             {formatLak(tracking.summary.totalTrackedSpendLak)}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+          <div className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular">
             {lang === 'lo' ? 'ຈ່າຍຈິງ' : 'Actual'}:{' '}
             {formatCompactLak(tracking.summary.totalActualLak)} ·{' '}
             {lang === 'lo' ? 'ຜູກພັນ' : 'Committed'}:{' '}
@@ -537,8 +541,8 @@ export const DepartmentBudgetChart: React.FC<{
         </div>
 
         <div className="space-y-0.5">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            {lang === 'lo' ? 'ຜົນຕ່າງງົບປະມານ (Variance)' : 'Net Budget Variance'}
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            {lang === 'lo' ? 'ຜົນຕ່າງງົບປະມານ' : 'Net Budget Variance'}
           </div>
           <div
             className={`text-base sm:text-lg font-bold font-mono-tabular ${
@@ -549,7 +553,7 @@ export const DepartmentBudgetChart: React.FC<{
           >
             {formatLak(tracking.summary.netVarianceLak)}
           </div>
-          <div className="text-[11px] flex items-center gap-1 text-slate-600 dark:text-slate-300">
+          <div className="text-xs flex items-center gap-1 text-slate-600 dark:text-slate-300">
             {netOverBudget ? (
               <>
                 <AlertTriangle className="w-3.5 h-3.5 text-[#D64545] shrink-0" />
@@ -570,7 +574,7 @@ export const DepartmentBudgetChart: React.FC<{
         </div>
 
         <div className="space-y-0.5">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             {lang === 'lo' ? 'ອັດຕາການໃຊ້ງົບປະມານ' : 'Overall Budget Execution'}
           </div>
           <div className="text-base sm:text-lg font-bold font-mono-tabular text-[#4F46E5] dark:text-indigo-400">
@@ -648,9 +652,9 @@ export const DepartmentBudgetChart: React.FC<{
                 barGap={6}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="departmentCode" tick={{ fontSize: 11 }} interval={0} />
+                <XAxis dataKey="departmentCode" tick={{ fontSize: 12 }} interval={0} />
                 <YAxis
-                  tick={{ fontSize: 11 }}
+                  tick={{ fontSize: 12 }}
                   tickFormatter={(v) => formatCompactLak(Number(v))}
                 />
                 <Tooltip
@@ -696,7 +700,7 @@ export const DepartmentBudgetChart: React.FC<{
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 overflow-x-auto">
             <table className="w-full text-xs border-collapse min-w-[760px]">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                   <th className="text-left py-2 pr-3 font-semibold">
                     {lang === 'lo' ? 'ພະແນກ' : 'Department'}
                   </th>
@@ -742,7 +746,7 @@ export const DepartmentBudgetChart: React.FC<{
                         <div className="font-semibold text-slate-900 dark:text-slate-100">
                           {row.departmentCode}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
+                        <div className="text-xs text-slate-700 dark:text-slate-300 truncate max-w-[180px]">
                           {row.departmentName}
                         </div>
                       </td>
@@ -762,7 +766,7 @@ export const DepartmentBudgetChart: React.FC<{
                       )}
                       <td className="py-2 px-3 text-right font-mono-tabular font-semibold text-slate-900 dark:text-slate-100">
                         <div>{formatLak(row.trackedSpendLak)}</div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <div className="text-xs text-slate-700 dark:text-slate-300">
                           {row.utilizationPct}%
                         </div>
                       </td>
@@ -844,7 +848,7 @@ export const DepartmentBudgetChart: React.FC<{
           />
 
           <Input
-            label={lang === 'lo' ? 'ງົບຈັດຊື້ພັດສະດຸ (LAK)' : 'Procurement Budget (LAK)'}
+            label={lang === 'lo' ? 'ງົບຈັດຊື້ພັດສະດຸ (ກີບ)' : 'Procurement Budget (LAK)'}
             type="number"
             min="0"
             step="1000"
@@ -856,7 +860,7 @@ export const DepartmentBudgetChart: React.FC<{
           <Input
             label={
               lang === 'lo'
-                ? 'ງົບເດີນທາງ, ຝຶກອົບຮົມ, ສະຫວັດດີການ & ຊັບສິນ (LAK)'
+                ? 'ງົບເດີນທາງ, ຝຶກອົບຮົມ, ສະຫວັດດີການ & ຊັບສິນ (ກີບ)'
                 : 'Travel, Training, Welfare & Assets Budget (LAK)'
             }
             type="number"
@@ -868,7 +872,7 @@ export const DepartmentBudgetChart: React.FC<{
           />
 
           <Input
-            label={lang === 'lo' ? 'ງົບເງິນເດືອນພະນັກງານ (LAK)' : 'Payroll Budget (LAK)'}
+            label={lang === 'lo' ? 'ງົບເງິນເດືອນພະນັກງານ (ກີບ)' : 'Payroll Budget (LAK)'}
             type="number"
             min="0"
             step="1000"

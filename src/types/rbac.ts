@@ -2,6 +2,7 @@ import type { MainModuleId, PermissionAction, RoleTemplate } from './enterprise'
 
 export const ROLE_MODULE_MATRIX: Record<RoleTemplate, MainModuleId[]> = {
   SUPER_ADMIN: [
+    'hub',
     'dashboard',
     'hrm',
     'documents',
@@ -16,8 +17,9 @@ export const ROLE_MODULE_MATRIX: Record<RoleTemplate, MainModuleId[]> = {
     'approvals',
     'portal'
   ],
-  HR_ADMIN: ['dashboard', 'hrm', 'documents', 'imports', 'reports', 'audit', 'approvals', 'portal'],
+  HR_ADMIN: ['hub', 'dashboard', 'hrm', 'documents', 'imports', 'reports', 'audit', 'approvals', 'portal'],
   DEPARTMENT_ADMIN: [
+    'hub',
     'dashboard',
     'hrm',
     'documents',
@@ -29,14 +31,15 @@ export const ROLE_MODULE_MATRIX: Record<RoleTemplate, MainModuleId[]> = {
     'approvals',
     'portal'
   ],
-  PAYROLL_ADMIN: ['dashboard', 'hrm', 'reports', 'approvals', 'portal'],
-  DOCUMENT_ADMIN: ['dashboard', 'documents', 'reports', 'approvals', 'portal'],
-  PROCUREMENT_ADMIN: ['dashboard', 'procurement', 'contracts', 'assets', 'reports', 'approvals', 'portal'],
-  CONTRACT_ADMIN: ['dashboard', 'contracts', 'procurement', 'reports', 'approvals', 'portal'],
-  ASSET_ADMIN: ['dashboard', 'assets', 'fleet', 'procurement', 'reports', 'approvals', 'portal'],
-  FLEET_ADMIN: ['dashboard', 'fleet', 'assets', 'hrm', 'reports', 'approvals', 'portal'],
-  FINANCE_REVIEWER: ['dashboard', 'hrm', 'procurement', 'contracts', 'reports', 'approvals', 'portal'],
+  PAYROLL_ADMIN: ['hub', 'dashboard', 'hrm', 'reports', 'approvals', 'portal'],
+  DOCUMENT_ADMIN: ['hub', 'dashboard', 'documents', 'reports', 'approvals', 'portal'],
+  PROCUREMENT_ADMIN: ['hub', 'dashboard', 'procurement', 'contracts', 'assets', 'reports', 'approvals', 'portal'],
+  CONTRACT_ADMIN: ['hub', 'dashboard', 'contracts', 'procurement', 'reports', 'approvals', 'portal'],
+  ASSET_ADMIN: ['hub', 'dashboard', 'assets', 'fleet', 'procurement', 'reports', 'approvals', 'portal'],
+  FLEET_ADMIN: ['hub', 'dashboard', 'fleet', 'assets', 'hrm', 'reports', 'approvals', 'portal'],
+  FINANCE_REVIEWER: ['hub', 'dashboard', 'hrm', 'procurement', 'contracts', 'reports', 'approvals', 'portal'],
   EXECUTIVE_USER: [
+    'hub',
     'dashboard',
     'hrm',
     'documents',
@@ -48,8 +51,8 @@ export const ROLE_MODULE_MATRIX: Record<RoleTemplate, MainModuleId[]> = {
     'approvals',
     'portal'
   ],
-  AUDITOR: ['dashboard', 'hrm', 'documents', 'procurement', 'contracts', 'assets', 'fleet', 'imports', 'reports', 'admin', 'audit', 'portal'],
-  EMPLOYEE_USER: ['dashboard', 'hrm', 'documents', 'portal', 'approvals']
+  AUDITOR: ['hub', 'dashboard', 'hrm', 'documents', 'procurement', 'contracts', 'assets', 'fleet', 'imports', 'reports', 'admin', 'audit', 'portal'],
+  EMPLOYEE_USER: ['hub', 'dashboard', 'hrm', 'documents', 'portal', 'approvals']
 };
 
 export const ROLE_ACTION_MATRIX: Record<RoleTemplate, PermissionAction[]> = {

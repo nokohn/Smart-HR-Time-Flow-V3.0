@@ -1,0 +1,640 @@
+import React from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  ChevronRight,
+  FolderOpen,
+  LayoutGrid,
+  Search,
+  X
+} from 'lucide-react';
+import { Button, ModuleBanner, StatusBadge } from '../../components/ui';
+import { HRM_SUBMODULE_ICONS, MAIN_MODULE_ICONS } from '../../config/moduleIcons';
+import {
+  buildHrmSubmenuPreviewRecords,
+  buildModuleHubCatalog,
+  type HubCategory,
+  type ModuleHubInput,
+  type SelectableModuleId
+} from '../../utils/moduleHubCatalog';
+import type { HrmSubmoduleId, MainModuleId } from '../../types/enterprise';
+
+export interface UnifiedModuleHubProps extends ModuleHubInput {
+  globalSearch?: string;
+  onNavigate: (mod: MainModuleId, hrmSub?: HrmSubmoduleId) => void;
+}
+
+const CATEGORY_TABS: Array<{ id: HubCategory; labelLo: string; labelEn: string }> = [
+  { id: 'ALL', labelLo: 'ທຸກໂມດູນ', labelEn: 'All Modules' },
+  { id: 'CORE_HRM', labelLo: 'ພາບລວມ & ບຸກຄະລາກອນ', labelEn: 'Executive & HRM' },
+  { id: 'OPERATIONS', labelLo: 'ປະຕິບັດງານອົງກອນ', labelEn: 'Operations' },
+  { id: 'GOVERNANCE', labelLo: 'ລາຍງານ & ລະບົບ', labelEn: 'Reports & Governance' }
+];
+
+export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
+  const { t } = useTranslation();
+  const { lang, units, selectedDepartment, globalSearch = '', onNavigate } = props;
+  const isLo = lang === 'lo';
+
+  const [category, setCategory] = React.useState<HubCategory>('ALL');
+  const [localSearch, setLocalSearch] = React.useState('');
+  const [selectedModId, setSelectedModId] = React.useState<SelectableModuleId>('hrm');
+  const [selectedHrmSub, setSelectedHrmSub] = React.useState<HrmSubmoduleId>('employees');
+
+  const combinedQuery = (localSearch.trim() || globalSearch.trim()).toLowerCase();
+
+  const catalog = React.useMemo(() => buildModuleHubCatalog(props), [
+    props.profile,
+    props.lang,
+    props.selectedDepartment,
+    props.units,
+    props.offices,
+    props.positions,
+    props.employees,
+    props.employmentContracts,
+    props.transfers,
+    props.appointments,
+    props.attendanceEvents,
+    props.devices,
+    props.shifts,
+    props.holidays,
+    props.leaveRequests,
+    props.overtimeRequests,
+    props.payrollRecords,
+    props.kpiEvaluations,
+    props.trainingEnrollments,
+    props.benefitRequests,
+    props.businessTrips,
+    props.documents,
+    props.purchaseRequests,
+    props.suppliers,
+    props.contracts,
+    props.assets,
+    props.vehicles,
+    props.vehicleBookings,
+    props.importJobs,
+    props.users,
+    props.auditLogs,
+    props.systemSettings
+  ]);
+
+  const filteredModules = React.useMemo(() => {
+    return catalog.filter((mod) => {
+      if (category !== 'ALL' && mod.category !== category) return false;
+      if (!combinedQuery) return true;
+      const modTitle = t(`modules.${mod.id}`).toLowerCase();
+      const desc = (isLo ? mod.descriptionLo : mod.descriptionEn).toLowerCase();
+      const subMatch = mod.submenus.some((s) =>
+        `${s.labelLo} ${s.labelEn} ${s.descriptionLo} ${s.descriptionEn}`.toLowerCase().includes(combinedQuery)
+      );
+      const recordMatch = mod.previewRecords.some((r) =>
+        `${r.primary} ${r.secondary} ${r.departmentCode}`.toLowerCase().includes(combinedQuery)
+      );
+      return modTitle.includes(combinedQuery) || desc.includes(combinedQuery) || subMatch || recordMatch;
+    });
+  }, [catalog, category, combinedQuery, isLo, t]);
+
+  // Keep selected module valid whenever filter or permissions change
+  React.useEffect(() => {
+    if (filteredModules.length === 0) return;
+    if (!filteredModules.some((m) => m.id === selectedModId)) {
+      setSelectedModId(filteredModules[0].id);
+    }
+  }, [filteredModules, selectedModId]);
+
+  const activeModule = React.useMemo(
+    () => filteredModules.find((m) => m.id === selectedModId) || filteredModules[0] || catalog[0] || null,
+    [filteredModules, selectedModId, catalog]
+  );
+
+  const visibleSubmenus = React.useMemo(() => {
+    if (!activeModule) return [];
+    if (!combinedQuery) return activeModule.submenus;
+    const matched = activeModule.submenus.filter((s) =>
+      `${s.labelLo} ${s.labelEn} ${s.descriptionLo} ${s.descriptionEn}`.toLowerCase().includes(combinedQuery)
+    );
+    return matched.length > 0 ? matched : activeModule.submenus;
+  }, [activeModule, combinedQuery]);
+
+  const activePreviewRecords = React.useMemo(() => {
+    if (!activeModule) return [];
+    const baseRecords =
+      activeModule.id === 'hrm'
+        ? buildHrmSubmenuPreviewRecords(selectedHrmSub, props)
+        : activeModule.previewRecords;
+    if (!combinedQuery) return baseRecords;
+    const matched = baseRecords.filter((r) =>
+      `${r.primary} ${r.secondary} ${r.departmentCode} ${r.statusLabel}`.toLowerCase().includes(combinedQuery)
+    );
+    return matched.length > 0 ? matched : baseRecords;
+  }, [activeModule, selectedHrmSub, props, combinedQuery]);
+
+  const scopeLabel = React.useMemo(() => {
+    if (selectedDepartment === 'ALL') return t('common.allDepartments');
+    const unit = units.find((u) => u.departmentId === selectedDepartment);
+    return unit ? `${unit.code} · ${isLo ? unit.nameLo : unit.nameEn}` : selectedDepartment;
+  }, [selectedDepartment, units, isLo, t]);
+
+  const totalPendingAll = React.useMemo(
+    () => catalog.reduce((acc, m) => acc + (m.id === 'approvals' ? 0 : m.pendingCount), 0),
+    [catalog]
+  );
+
+  // Group HRM submenus for scannable navigation
+  const groupedHrmSubmenus = React.useMemo(() => {
+    if (!activeModule || activeModule.id !== 'hrm') return [];
+    const groups = new Map<string, typeof visibleSubmenus>();
+    visibleSubmenus.forEach((sub) => {
+      const g = (isLo ? sub.groupLo : sub.groupEn) || (isLo ? 'ທົ່ວໄປ' : 'General');
+      const existing = groups.get(g) || [];
+      existing.push(sub);
+      groups.set(g, existing);
+    });
+    return Array.from(groups.entries());
+  }, [activeModule, visibleSubmenus, isLo]);
+
+  const activeHrmSubMeta = activeModule?.id === 'hrm'
+    ? activeModule.submenus.find((s) => s.targetHrmSub === selectedHrmSub)
+    : undefined;
+
+  return (
+    <div className="space-y-6">
+      {/* Top Banner */}
+      <ModuleBanner
+        tone="navy"
+        icon={<LayoutGrid className="w-5 h-5" />}
+        title={t('modules.hub')}
+        subtitle={`${t('app.orgName')} · ${scopeLabel} · ${catalog.length} ${isLo ? 'ໂມດູນໃນຂອບເຂດສິດ' : 'authorized modules'}`}
+        rightContent={
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={localSearch}
+              onChange={(e) => setLocalSearch(e.target.value)}
+              placeholder={isLo ? 'ຄົ້ນຫາໂມດູນ, ເມນູ ຫຼື ຂໍ້ມູນ...' : 'Filter modules, menus, or records...'}
+              className="w-full h-9 pl-9 pr-8 text-xs rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-white/40 dark:border-slate-700 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400"
+            />
+            {localSearch && (
+              <button
+                type="button"
+                onClick={() => setLocalSearch('')}
+                aria-label={t('common.reset')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        }
+      />
+
+      {/* Category Filter Toolbar & Unboxed Organization Totals */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label={isLo ? 'ໝວດໝູ່ໂມດູນ' : 'Module categories'}
+          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+        >
+          {CATEGORY_TABS.map((tab) => {
+            const active = category === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setCategory(tab.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-white dark:bg-slate-800 text-[#0B2447] dark:text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                }`}
+              >
+                {isLo ? tab.labelLo : tab.labelEn}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-300 font-mono-tabular">
+          <span>
+            {isLo ? 'ສະແດງ' : 'Showing'}{' '}
+            <strong className="text-slate-900 dark:text-white">{filteredModules.length}</strong> / {catalog.length}{' '}
+            {isLo ? 'ໂມດູນ' : 'modules'}
+          </span>
+          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+            ·
+          </span>
+          <span>
+            {isLo ? 'ພະນັກງານ' : 'Employees'}{' '}
+            <strong className="text-slate-900 dark:text-white">{props.employees.length}</strong>
+          </span>
+          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+            ·
+          </span>
+          <span>
+            {isLo ? 'ລາຍການລໍຖ້າດຳເນີນການ' : 'Pending items'}{' '}
+            <strong className={totalPendingAll > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-900 dark:text-white'}>
+              {totalPendingAll}
+            </strong>
+          </span>
+        </div>
+      </div>
+
+      {/* Section 1: Interactive Selectable Module Grid */}
+      {filteredModules.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-10 text-center space-y-3">
+          <FolderOpen className="w-8 h-8 mx-auto text-slate-400" />
+          <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {isLo ? 'ບໍ່ພົບໂມດູນ ຫຼື ເມນູທີ່ກົງກັບຄຳຄົ້ນຫາ' : 'No modules or menus match your filter'}
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setLocalSearch('');
+              setCategory('ALL');
+            }}
+          >
+            {t('common.reset')}
+          </Button>
+        </div>
+      ) : (
+        <section aria-label={isLo ? 'ເລືອກໂມດູນ' : 'Select a module'}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {filteredModules.map((mod) => {
+              const meta = MAIN_MODULE_ICONS[mod.id];
+              const IconComp = meta.icon;
+              const isSelected = activeModule?.id === mod.id;
+
+              return (
+                <div
+                  key={mod.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={() => setSelectedModId(mod.id)}
+                  onDoubleClick={() => onNavigate(mod.id, mod.id === 'hrm' ? selectedHrmSub : undefined)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedModId(mod.id);
+                    }
+                  }}
+                  className={`group rounded-lg p-4 border transition-all duration-150 cursor-pointer flex flex-col justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0755AD] ${
+                    isSelected
+                      ? 'bg-sky-50/70 dark:bg-sky-950/35 border-[#0755AD] dark:border-sky-500 ring-1 ring-[#0755AD]/25'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${meta.surfaceBadge}`}
+                      >
+                        <IconComp className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <h2 className="text-sm font-semibold text-slate-950 dark:text-white truncate">
+                          {t(`modules.${mod.id}`)}
+                        </h2>
+                        <div className="text-xs text-slate-600 dark:text-slate-400 truncate">
+                          {isLo ? mod.primaryMetricLabelLo : mod.primaryMetricLabelEn}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <div className="text-lg font-bold font-mono-tabular leading-tight text-slate-950 dark:text-white">
+                        {mod.totalCount.toLocaleString()}
+                      </div>
+                      {mod.pendingCount > 0 && (
+                        <div className="text-[11px] font-semibold font-mono-tabular text-amber-700 dark:text-amber-400">
+                          {mod.pendingCount} {isLo ? 'ລໍຖ້າ' : 'pending'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+                    <span className="text-slate-600 dark:text-slate-400 truncate">
+                      {isLo ? mod.secondaryNoteLo : mod.secondaryNoteEn}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onNavigate(mod.id, mod.id === 'hrm' ? selectedHrmSub : undefined);
+                      }}
+                      className="inline-flex items-center gap-1 font-semibold text-[#0755AD] dark:text-sky-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <span>{isLo ? 'ເປີດໜ້າ' : 'Open'}</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Section 2: Selected Module Detail Workspace & Direct Menu Links */}
+      {activeModule && (
+        <section
+          aria-label={isLo ? 'ລາຍລະອຽດໂມດູນທີ່ເລືອກ' : 'Selected module workspace'}
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden"
+        >
+          {/* Workspace Header */}
+          <div className="p-5 sm:p-6 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0">
+              {(() => {
+                const ActiveIcon = MAIN_MODULE_ICONS[activeModule.id].icon;
+                return (
+                  <span
+                    className={`w-11 h-11 rounded-lg flex items-center justify-center shrink-0 ${MAIN_MODULE_ICONS[activeModule.id].surfaceBadge}`}
+                  >
+                    <ActiveIcon className="w-5 h-5" />
+                  </span>
+                );
+              })()}
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-bold text-slate-950 dark:text-white leading-tight">
+                    {t(`modules.${activeModule.id}`)}
+                  </h2>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
+                    · {activeModule.submenus.length} {isLo ? 'ເມນູເຊື່ອມຕໍ່' : 'linked views'}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-3xl leading-relaxed">
+                  {isLo ? activeModule.descriptionLo : activeModule.descriptionEn}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                variant="primary"
+                onClick={() =>
+                  onNavigate(activeModule.id, activeModule.id === 'hrm' ? selectedHrmSub : undefined)
+                }
+              >
+                <span>
+                  {isLo
+                    ? `ເຂົ້າໄປໜ້າ ${t(`modules.${activeModule.id}`)}`
+                    : `Open ${t(`modules.${activeModule.id}`)}`}
+                </span>
+                <ArrowRight className="w-4 h-4 ml-1.5" />
+              </Button>
+            </div>
+          </div>
+
+          {/* 4-Column Flat Metric Strip (Hairline Dividers, Tabular Figures) */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40">
+            {activeModule.stats.map((stat, idx) => (
+              <div key={idx} className="px-5 py-4 space-y-1">
+                <div className="text-xs font-medium text-slate-600 dark:text-slate-400 truncate">
+                  {stat.label}
+                </div>
+                <div className="text-lg font-bold font-mono-tabular text-slate-950 dark:text-white truncate">
+                  {typeof stat.value === 'number' ? stat.value.toLocaleString() : stat.value}
+                </div>
+                {stat.detail && (
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
+                    {stat.detail}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Sub-Menu Directory (All 20 HRM sub-menus grouped cleanly, or module sub-links) */}
+          <div className="p-5 sm:p-6 border-b border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {activeModule.id === 'hrm'
+                  ? isLo
+                    ? 'ເລືອກເມນູຍ່ອຍ HRM ເພື່ອເບິ່ງຂໍ້ມູນ ຫຼື ກົດເຊື່ອມຕໍ່ເຂົ້າໃຊ້ງານ'
+                    : 'Select an HRM sub-menu to preview data or jump directly in'
+                  : isLo
+                  ? 'ເມນູເຊື່ອມຕໍ່ພາຍໃນໂມດູນ'
+                  : 'Direct Menu Links in This Module'}
+              </h3>
+              {activeModule.id === 'hrm' && (
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {isLo
+                    ? 'ກົດ 1 ຄັ້ງເພື່ອເບິ່ງຂໍ້ມູນ · ກົດປຸ່ມ "ເປີດ" ເພື່ອໄປໜ້ານັ້ນທັນທີ'
+                    : 'Click to preview records · Click "Open" to jump straight to that menu'}
+                </span>
+              )}
+            </div>
+
+            {activeModule.id === 'hrm' ? (
+              <div className="space-y-5">
+                {groupedHrmSubmenus.map(([groupLabel, items]) => (
+                  <div key={groupLabel} className="space-y-2.5">
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {groupLabel}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                      {items.map((sub) => {
+                        const subKey = sub.targetHrmSub || 'hr-overview';
+                        const subMeta = HRM_SUBMODULE_ICONS[subKey];
+                        const SubIcon = subMeta.icon;
+                        const isSubSelected = selectedHrmSub === subKey;
+                        return (
+                          <div
+                            key={sub.id}
+                            role="button"
+                            tabIndex={0}
+                            aria-pressed={isSubSelected}
+                            onClick={() => setSelectedHrmSub(subKey)}
+                            onDoubleClick={() => onNavigate('hrm', subKey)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedHrmSub(subKey);
+                              }
+                            }}
+                            className={`rounded-md p-3 border transition-colors cursor-pointer flex items-center justify-between gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0755AD] ${
+                              isSubSelected
+                                ? 'bg-sky-50/80 dark:bg-sky-950/40 border-[#0755AD] dark:border-sky-500'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 ${subMeta.surfaceBadge}`}
+                              >
+                                <SubIcon className="w-3.5 h-3.5" />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {isLo ? sub.labelLo : sub.labelEn}
+                                </div>
+                                <div className="text-[11px] text-slate-600 dark:text-slate-400 font-mono-tabular truncate">
+                                  {sub.count.toLocaleString()} {isLo ? 'ລາຍການ' : 'records'}
+                                  {sub.pendingCount > 0 && (
+                                    <span className="text-amber-700 dark:text-amber-400">
+                                      {' '}
+                                      · {sub.pendingCount} {isLo ? 'ລໍຖ້າ' : 'pending'}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onNavigate('hrm', subKey);
+                              }}
+                              title={isLo ? `ເປີດເມນູ ${sub.labelLo}` : `Open ${sub.labelEn}`}
+                              className="px-2 py-1 rounded text-[11px] font-semibold text-[#0755AD] dark:text-sky-400 hover:bg-sky-100/70 dark:hover:bg-sky-900/40 whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-0.5"
+                            >
+                              <span>{isLo ? 'ເປີດ' : 'Open'}</span>
+                              <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {visibleSubmenus.map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => onNavigate(sub.targetModule, sub.targetHrmSub)}
+                    className="group text-left rounded-md p-3.5 border border-slate-200 dark:border-slate-800 hover:border-[#0755AD] dark:hover:border-sky-500 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {isLo ? sub.labelLo : sub.labelEn}
+                      </div>
+                      <div className="text-xs text-slate-600 dark:text-slate-400 truncate">
+                        {isLo ? sub.descriptionLo : sub.descriptionEn}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-semibold font-mono-tabular text-slate-700 dark:text-slate-300">
+                        {sub.count.toLocaleString()}
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#0755AD] dark:group-hover:text-sky-400" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Live Data Preview Table — Clicking any row connects directly to that menu */}
+          <div className="p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {activeModule.id === 'hrm' && activeHrmSubMeta
+                    ? `${isLo ? 'ຂໍ້ມູນລ່າສຸດໃນເມນູ' : 'Live Records in'}: ${
+                        isLo ? activeHrmSubMeta.labelLo : activeHrmSubMeta.labelEn
+                      }`
+                    : `${isLo ? 'ຂໍ້ມູນລ່າສຸດໃນໂມດູນ' : 'Live Records in'}: ${t(`modules.${activeModule.id}`)}`}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isLo
+                    ? 'ກົດແຖວຂໍ້ມູນໃດກໍໄດ້ ເພື່ອເຊື່ອມຕໍ່ໄປຍັງໜ້າຈັດການເມນູນັ້ນໂດຍກົງ'
+                    : 'Click any row below to navigate directly to its management menu'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigate(activeModule.id, activeModule.id === 'hrm' ? selectedHrmSub : undefined)
+                }
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0755AD] dark:text-sky-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>
+                  {isLo ? 'ເບິ່ງຂໍ້ມູນທັງໝົດໃນເມນູນີ້' : 'View all records in this menu'}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {activePreviewRecords.length === 0 ? (
+              <div className="border border-dashed border-slate-300 dark:border-slate-700 rounded-lg py-10 px-4 text-center space-y-3">
+                <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {isLo
+                    ? 'ຍັງບໍ່ມີລາຍການຂໍ້ມູນໃນເມນູນີ້ຕາມຂອບເຂດພະແນກທີ່ເລືອກ'
+                    : 'No records found in this menu for the selected department scope'}
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    onNavigate(activeModule.id, activeModule.id === 'hrm' ? selectedHrmSub : undefined)
+                  }
+                >
+                  {isLo ? 'ເປີດເມນູເພື່ອເພີ່ມຂໍ້ມູນ' : 'Open menu to add first entry'}
+                </Button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      <th className="py-2.5 px-3.5">{isLo ? 'ລາຍການຂໍ້ມູນ' : 'Record'}</th>
+                      <th className="py-2.5 px-3.5 hidden md:table-cell">{t('common.department')}</th>
+                      <th className="py-2.5 px-3.5">{t('common.status')}</th>
+                      <th className="py-2.5 px-3.5 text-right">{isLo ? 'ລາຍລະອຽດ / ວັນທີ' : 'Value / Date'}</th>
+                      <th className="py-2.5 px-3.5 text-right w-20">{t('common.actions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                    {activePreviewRecords.map((row) => (
+                      <tr
+                        key={row.id}
+                        onClick={() => onNavigate(row.targetModule, row.targetHrmSub)}
+                        className="hover:bg-sky-50/50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+                      >
+                        <td className="py-2.5 px-3.5">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100 truncate max-w-md">
+                            {row.primary}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-md">
+                            {row.secondary}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3.5 hidden md:table-cell font-mono-tabular text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {row.departmentCode}
+                        </td>
+                        <td className="py-2.5 px-3.5 whitespace-nowrap">
+                          <StatusBadge status={row.status} label={row.statusLabel} />
+                        </td>
+                        <td className="py-2.5 px-3.5 text-right font-mono-tabular text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {row.metaRight}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#0755AD] dark:text-sky-400">
+                            <span>{isLo ? 'ເປີດ' : 'Open'}</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};

@@ -26,6 +26,10 @@ import {
   verifyQrSignature,
   wouldCreateReportingCycle
 } from '../../services/domainEngines.ts';
+import {
+  executiveDashboardExportSchema,
+  generateExecutiveDashboardExcelBuffer
+} from '../../services/executiveExcelExport.ts';
 
 export const apiV1Router = express.Router();
 
@@ -470,3 +474,34 @@ apiV1Router.post('/fleet/check-conflict', authorizeModule('fleet'), (req: Authen
   );
   res.json({ available: !conflict, conflict });
 });
+
+apiV1Router.post(
+  '/exports/executive-dashboard',
+  authorizeModule('dashboard'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = executiveDashboardExportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid executive dashboard export payload', issues: parsed.error.issues });
+      return;
+    }
+    const ctx = req.authContext!;
+    try {
+      const buffer = await generateExecutiveDashboardExcelBuffer(parsed.data, {
+        canViewSensitive: authorizeField('SENSITIVE_SALARY', ctx)
+      });
+      const dateStr = new Date().toISOString().slice(0, 10);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="LHSE_Executive_Summary_${dateStr}.xlsx"`
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buffer);
+    } catch {
+      res.status(500).json({ error: 'Failed to generate executive dashboard Excel workbook' });
+    }
+  }
+);

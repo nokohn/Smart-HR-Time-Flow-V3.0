@@ -50,7 +50,7 @@ const LeaveUtilizationTooltip: React.FC<{
           <div className="font-bold text-[#0B2447] dark:text-slate-100">
             {row.departmentCode} — {row.departmentName}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+          <div className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular">
             {row.headcount} {lang === 'lo' ? 'ພະນັກງານ' : 'staff'}
           </div>
         </div>
@@ -58,8 +58,8 @@ const LeaveUtilizationTooltip: React.FC<{
           <div className="font-bold text-[#4F46E5] dark:text-indigo-400">
             {row.overallUtilizationRate}%
           </div>
-          <div className="text-[10px] text-slate-500 dark:text-slate-400">
-            {row.totalUsedDays}d / {row.totalEntitledDays}d
+          <div className="text-xs text-slate-700 dark:text-slate-300">
+            {row.totalUsedDays}/{row.totalEntitledDays} {lang === 'lo' ? 'ມື້' : 'd'}
           </div>
         </div>
       </div>
@@ -83,10 +83,10 @@ const LeaveUtilizationTooltip: React.FC<{
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
                   {metricMode === 'rate'
                     ? `${cell.utilizationRatePct}%`
-                    : `${cell.usedDays}d`}
+                    : `${cell.usedDays} ${lang === 'lo' ? 'ມື້' : 'd'}`}
                 </span>
-                <span className="text-slate-400 dark:text-slate-500 ml-1.5">
-                  ({cell.usedDays}/{cell.entitledDays}d)
+                <span className="text-slate-700 dark:text-slate-300 ml-1.5">
+                  ({cell.usedDays}/{cell.entitledDays}{lang === 'lo' ? ' ມື້' : 'd'})
                 </span>
               </div>
             </div>
@@ -235,7 +235,7 @@ export const LeaveUtilizationChart: React.FC<{
                 : 'Departmental Leave Utilization Rate by Leave Type'}
             </h3>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular flex flex-wrap items-center gap-2">
+          <p className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular flex flex-wrap items-center gap-2">
             <span>
               {lang === 'lo' ? 'ອັດຕາສະເລ່ຍອົງກອນ' : 'Org Rate'}:{' '}
               <strong className="text-[#0B2447] dark:text-slate-100">
@@ -244,8 +244,8 @@ export const LeaveUtilizationChart: React.FC<{
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              {utilization.summary.totalUsedDays}d / {utilization.summary.totalEntitledDays}d{' '}
-              {lang === 'lo' ? 'ທີ່ໃຊ້ໄປ' : 'utilized'}
+              {utilization.summary.totalUsedDays} / {utilization.summary.totalEntitledDays}{' '}
+              {lang === 'lo' ? 'ມື້ທີ່ໃຊ້ໄປ' : 'days utilized'}
             </span>
             {utilization.summary.highestDeptCode && (
               <>
@@ -286,7 +286,7 @@ export const LeaveUtilizationChart: React.FC<{
               }`}
             >
               <CalendarDays className="w-3.5 h-3.5" />
-              <span>{lang === 'lo' ? 'ຈຳນວນມື້ (d)' : 'Days Used (d)'}</span>
+              <span>{lang === 'lo' ? 'ຈຳນວນມື້' : 'Days Used (d)'}</span>
             </button>
           </div>
 
@@ -303,7 +303,7 @@ export const LeaveUtilizationChart: React.FC<{
           >
             {includePending
               ? lang === 'lo'
-                ? 'ລວມຄຳຮ້ອງລໍຖ້າ (+Pending)'
+                ? 'ລວມຄຳຮ້ອງລໍຖ້າ'
                 : 'Including Pending'
               : lang === 'lo'
               ? 'ສະເພາະທີ່ອະນຸມັດ'
@@ -339,7 +339,7 @@ export const LeaveUtilizationChart: React.FC<{
       {/* Interactive Leave Type Series Filter Bar */}
       {utilization.leaveTypeSeries.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 mr-1">
             {lang === 'lo' ? 'ປະເພດການລາພັກ:' : 'Leave Types:'}
           </span>
           {utilization.leaveTypeSeries.map((s) => {
@@ -357,7 +357,7 @@ export const LeaveUtilizationChart: React.FC<{
                 }
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium transition-opacity whitespace-nowrap shrink-0 ${
                   isHidden
-                    ? 'opacity-45 bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 text-slate-500 line-through'
+                    ? 'opacity-45 bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 line-through'
                     : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                 }`}
               >
@@ -366,8 +366,8 @@ export const LeaveUtilizationChart: React.FC<{
                   style={{ backgroundColor: s.color }}
                 />
                 <span>{s.name}</span>
-                <span className="text-[11px] font-mono-tabular text-slate-400 dark:text-slate-500">
-                  {s.annualEntitlementDays}d
+                <span className="text-xs font-mono-tabular text-slate-700 dark:text-slate-300">
+                  {s.annualEntitlementDays}{lang === 'lo' ? ' ມື້' : 'd'}
                 </span>
               </button>
             );
@@ -415,15 +415,15 @@ export const LeaveUtilizationChart: React.FC<{
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
                 <XAxis
                   dataKey="departmentCode"
-                  tick={{ fontSize: 11 }}
+                  tick={{ fontSize: 12 }}
                   interval={0}
                 />
                 <YAxis
-                  tick={{ fontSize: 11 }}
+                  tick={{ fontSize: 12 }}
                   allowDecimals={metricMode === 'days'}
                   domain={metricMode === 'rate' ? [0, 'auto'] : [0, 'auto']}
                   tickFormatter={(v) =>
-                    metricMode === 'rate' ? `${v}%` : `${v}d`
+                    metricMode === 'rate' ? `${v}%` : `${v}${lang === 'lo' ? ' ມື້' : 'd'}`
                   }
                 />
                 <Tooltip
@@ -444,7 +444,7 @@ export const LeaveUtilizationChart: React.FC<{
                       value: `${lang === 'lo' ? 'ສະເລ່ຍ' : 'Avg'} ${utilization.summary.overallRatePct}%`,
                       position: 'insideTopRight',
                       fill: '#64748B',
-                      fontSize: 10
+                      fontSize: 12
                     }}
                   />
                 )}
@@ -466,7 +466,7 @@ export const LeaveUtilizationChart: React.FC<{
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 overflow-x-auto">
             <table className="w-full text-xs border-collapse min-w-[640px]">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                   <th className="text-left py-2 pr-3 font-semibold">
                     {lang === 'lo' ? 'ພະແນກ' : 'Department'}
                   </th>
@@ -499,7 +499,7 @@ export const LeaveUtilizationChart: React.FC<{
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
                         {row.departmentCode}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
+                      <div className="text-xs text-slate-700 dark:text-slate-300 truncate max-w-[200px]">
                         {row.departmentName}
                       </div>
                     </td>
@@ -516,8 +516,8 @@ export const LeaveUtilizationChart: React.FC<{
                           <div className="font-semibold text-slate-900 dark:text-slate-100">
                             {cell ? `${cell.utilizationRatePct}%` : '0%'}
                           </div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                            {cell ? `${cell.usedDays}/${cell.entitledDays}d` : '0/0d'}
+                          <div className="text-xs text-slate-700 dark:text-slate-300">
+                            {cell ? `${cell.usedDays}/${cell.entitledDays}${lang === 'lo' ? ' ມື້' : 'd'}` : `0/0${lang === 'lo' ? ' ມື້' : 'd'}`}
                           </div>
                         </td>
                       );
@@ -542,8 +542,8 @@ export const LeaveUtilizationChart: React.FC<{
                           {row.overallUtilizationRate}%
                         </span>
                       </div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                        {row.totalUsedDays}/{row.totalEntitledDays}d
+                      <div className="text-xs text-slate-700 dark:text-slate-300">
+                        {row.totalUsedDays}/{row.totalEntitledDays}{lang === 'lo' ? ' ມື້' : 'd'}
                       </div>
                     </td>
                   </tr>

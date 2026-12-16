@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Banknote, CalendarCheck, CheckCircle2, Clock, FileSignature, FileText, Package, Plus, QrCode, ShieldAlert, ShoppingCart, Truck, Users } from 'lucide-react';
+import { AlertTriangle, Banknote, Building2, CalendarCheck, CheckCircle2, Clock, FileSignature, FileText, Globe, Lock, Package, Plus, QrCode, ShieldAlert, ShoppingCart, Truck, Users } from 'lucide-react';
 import {
   Button,
   DataTable,
@@ -27,12 +27,18 @@ import {
   apiFetch,
   emitIntegrationEvent,
   exportRowsToCsv,
-  formatLak,
+  formatDepartmentCode,
   formatVientianeDate,
   saveScopedDoc,
   updateScopedDoc,
   writeAuditLog
 } from '../../services/firestoreService';
+import {
+  formatCurrencyLak,
+  formatDays,
+  translateDomainEnum,
+  translateStatus
+} from '../../utils/laoLabels';
 import type {
   AssetRecord,
   ContractRecord,
@@ -46,6 +52,50 @@ import type {
   VehicleBookingRecord,
   VehicleRecord
 } from '../../types/enterprise';
+
+const CLASSIFICATION_META: Record<
+  DocumentRecord['classification'],
+  {
+    icon: React.FC<{ className?: string }>;
+    badgeClass: string;
+    activeClass: string;
+  }
+> = {
+  PUBLIC: {
+    icon: Globe,
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+    activeClass: 'border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 ring-1 ring-emerald-500/30'
+  },
+  INTERNAL: {
+    icon: Building2,
+    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800',
+    activeClass: 'border-sky-500 bg-sky-50 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200 ring-1 ring-sky-500/30'
+  },
+  CONFIDENTIAL: {
+    icon: Lock,
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
+    activeClass: 'border-amber-500 bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200 ring-1 ring-amber-500/30'
+  },
+  RESTRICTED: {
+    icon: ShieldAlert,
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
+    activeClass: 'border-rose-500 bg-rose-50 text-rose-900 dark:bg-rose-950/60 dark:text-rose-200 ring-1 ring-rose-500/30'
+  }
+};
+
+const ClassificationBadge: React.FC<{
+  classification: DocumentRecord['classification'];
+  lang: LanguageCode;
+}> = ({ classification, lang }) => {
+  const meta = CLASSIFICATION_META[classification] || CLASSIFICATION_META.INTERNAL;
+  const Icon = meta.icon;
+  return (
+    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-xs font-semibold whitespace-nowrap ${meta.badgeClass}`}>
+      <Icon className="w-3.5 h-3.5 shrink-0" />
+      <span>{translateDomainEnum(classification, lang)}</span>
+    </span>
+  );
+};
 
 export const OpsModules: React.FC<{
   activeModule: 'documents' | 'procurement' | 'contracts' | 'assets' | 'fleet';
@@ -78,6 +128,7 @@ export const OpsModules: React.FC<{
 }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
+  const isLo = lang === 'lo';
   const [search, setSearch] = React.useState('');
 
   // Permissions
@@ -162,7 +213,7 @@ export const OpsModules: React.FC<{
       version: 1
     });
     await writeAuditLog(profile, 'DOCUMENT_REGISTERED', 'DOCUMENT', id, 'SUCCESS', regNo);
-    pushToast('success', `Document registered: ${regNo}`);
+    pushToast('success', isLo ? `ລົງທະບຽນເອກະສານສຳເລັດ: ${regNo}` : `Document registered: ${regNo}`);
     setDocModal(false);
   };
 
@@ -185,7 +236,7 @@ export const OpsModules: React.FC<{
       version: 1
     });
     await writeAuditLog(profile, 'PR_SUBMITTED', 'PURCHASE_REQUEST', id, 'SUCCESS', prNumber);
-    pushToast('success', `Purchase Request ${prNumber} submitted`);
+    pushToast('success', isLo ? `ສົ່ງຄຳຮ້ອງຈັດຊື້ ${prNumber} ສຳເລັດ` : `Purchase Request ${prNumber} submitted`);
     setPrModal(false);
   };
 
@@ -215,7 +266,12 @@ export const OpsModules: React.FC<{
       version: 1
     });
     await emitIntegrationEvent(profile, 'procurement', 'assets', 'GOODS_RECEIVED_CREATE_DRAFT_ASSET', pr.id, assetId, pr.departmentId);
-    pushToast('success', `Goods received & Draft Asset ${assetCode} created automatically`);
+    pushToast(
+      'success',
+      isLo
+        ? `ຮັບເຄື່ອງ ແລະ ສ້າງຮ່າງຊັບສິນ ${assetCode} ອັດຕະໂນມັດສຳເລັດ`
+        : `Goods received & Draft Asset ${assetCode} created automatically`
+    );
   };
 
   const handleCreateSupplier = async (e: React.FormEvent) => {
@@ -233,7 +289,7 @@ export const OpsModules: React.FC<{
       createdBy: profile.uid,
       version: 1
     });
-    pushToast('success', 'Supplier saved');
+    pushToast('success', isLo ? 'ບັນທຶກຂໍ້ມູນຜູ້ສະໜອງສຳເລັດ' : 'Supplier saved');
     setSupModal(false);
   };
 
@@ -260,7 +316,7 @@ export const OpsModules: React.FC<{
       version: 1
     });
     await writeAuditLog(profile, 'CONTRACT_CREATED', 'CONTRACT', id, 'SUCCESS', num);
-    pushToast('success', `Commercial contract ${num} saved`);
+    pushToast('success', isLo ? `ບັນທຶກສັນຍາການຄ້າ ${num} ສຳເລັດ` : `Commercial contract ${num} saved`);
     setCtrModal(false);
   };
 
@@ -284,7 +340,12 @@ export const OpsModules: React.FC<{
       createdBy: profile.uid,
       version: 1
     });
-    pushToast('success', `Asset ${assetCode} registered (Opaque QR Token: AST:${id})`);
+    pushToast(
+      'success',
+      isLo
+        ? `ລົງທະບຽນຊັບສິນ ${assetCode} ສຳເລັດ (ລະຫັດ QR: AST:${id})`
+        : `Asset ${assetCode} registered (Opaque QR Token: AST:${id})`
+    );
     setAstModal(false);
   };
 
@@ -300,7 +361,7 @@ export const OpsModules: React.FC<{
       });
       setDepPreview({ assetCode: ast.assetCode, ...res });
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Depreciation error');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ເກີດຂໍ້ຜິດພາດໃນການຄິດໄລ່ຄ່າເສື່ອມລາຄາ' : 'Depreciation error');
     }
   };
 
@@ -323,7 +384,7 @@ export const OpsModules: React.FC<{
       createdBy: profile.uid,
       version: 1
     });
-    pushToast('success', `Vehicle ${vPlate} registered`);
+    pushToast('success', isLo ? `ລົງທະບຽນພາຫະນະ ${vPlate} ສຳເລັດ` : `Vehicle ${vPlate} registered`);
     setVehModal(false);
   };
 
@@ -346,7 +407,7 @@ export const OpsModules: React.FC<{
         })
       });
       if (!check.valid) {
-        pushToast('error', `Booking blocked: ${check.reason}`);
+        pushToast('error', isLo ? `ບໍ່ສາມາດຈອງລົດໄດ້: ${check.reason}` : `Booking blocked: ${check.reason}`);
         return;
       }
       const id = `vbk-${Date.now()}`;
@@ -364,10 +425,10 @@ export const OpsModules: React.FC<{
         createdBy: profile.uid,
         version: 1
       });
-      pushToast('success', 'Vehicle booking submitted');
+      pushToast('success', isLo ? 'ສົ່ງຄຳຮ້ອງຈອງພາຫະນະສຳເລັດ' : 'Vehicle booking submitted');
       setBkModal(false);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Conflict check failed');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ກວດສອບຕາຕະລາງຊ້ອນກັນບໍ່ສຳເລັດ' : 'Conflict check failed');
     }
   };
 
@@ -382,7 +443,11 @@ export const OpsModules: React.FC<{
             tone="blue"
             icon={<FileText className="w-5 h-5" />}
             title={t('modules.documents')}
-            subtitle="Sequential registration (LHSE/DOC/YYYY/SEQ) & classification control"
+            subtitle={
+              isLo
+                ? 'ການລົງທະບຽນເອກະສານຕາມລຳດັບ (LHSE/DOC/ປີ/ລຳດັບ) ແລະ ຄວບຄຸມລະດັບຊັ້ນຄວາມລັບ'
+                : 'Sequential registration (LHSE/DOC/YYYY/SEQ) & classification control'
+            }
             rightContent={
               <div className="flex gap-2">
                 <Button
@@ -397,11 +462,11 @@ export const OpsModules: React.FC<{
                     )
                   }
                 >
-                  Export CSV
+                  {t('common.exportCsv')}
                 </Button>
                 {canDoc && (
                   <Button size="sm" onClick={() => setDocModal(true)}>
-                    <Plus className="w-4 h-4" /> Register Document
+                    <Plus className="w-4 h-4" /> {isLo ? 'ລົງທະບຽນເອກະສານ' : 'Register Document'}
                   </Button>
                 )}
               </div>
@@ -409,20 +474,20 @@ export const OpsModules: React.FC<{
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={lang === 'lo' ? 'ເອກະສານທັງໝົດ' : 'Scoped Documents'} value={scopeFilter(documents).length} tone="primary" icon={<FileText className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ລໍຖ້າກວດສອບ/ອະນຸມັດ' : 'Registered / In Review'} value={scopeFilter(documents).filter((d) => ['REGISTERED', 'IN_REVIEW'].includes(d.status)).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ອະນຸມັດແລ້ວ' : 'Approved'} value={scopeFilter(documents).filter((d) => d.status === 'APPROVED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ລັບສະເພາະ / ຈຳກັດ' : 'Confidential / Restricted'} value={scopeFilter(documents).filter((d) => ['CONFIDENTIAL', 'RESTRICTED'].includes(d.classification)).length} tone="danger" icon={<ShieldAlert className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ເອກະສານທັງໝົດ' : 'Scoped Documents'} value={scopeFilter(documents).length} tone="primary" icon={<FileText className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ລໍຖ້າກວດສອບ/ອະນຸມັດ' : 'Registered / In Review'} value={scopeFilter(documents).filter((d) => ['REGISTERED', 'IN_REVIEW'].includes(d.status)).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ອະນຸມັດແລ້ວ' : 'Approved'} value={scopeFilter(documents).filter((d) => d.status === 'APPROVED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ລັບສະເພາະ / ຈຳກັດ' : 'Confidential / Restricted'} value={scopeFilter(documents).filter((d) => ['CONFIDENTIAL', 'RESTRICTED'].includes(d.classification)).length} tone="danger" icon={<ShieldAlert className="w-4 h-4" />} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ເອກະສານຕາມປະເພດ' : 'Documents by Type'}
+              title={isLo ? 'ເອກະສານຕາມປະເພດ' : 'Documents by Type'}
               data={aggregateCounts(scopeFilter(documents), (d) => d.documentType)}
               accent="blue"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ເອກະສານຕາມສະຖານະ' : 'Documents by Status'}
+              title={isLo ? 'ເອກະສານຕາມສະຖານະ' : 'Documents by Status'}
               data={aggregateCounts(scopeFilter(documents), (d) => d.status)}
               color="#0755AD"
               accent="indigo"
@@ -430,7 +495,12 @@ export const OpsModules: React.FC<{
           </div>
 
           <FilterPanel onReset={() => setSearch('')}>
-            <SearchBox value={search} onChange={setSearch} placeholder="Search registration number or title..." className="w-72" />
+            <SearchBox
+              value={search}
+              onChange={setSearch}
+              placeholder={isLo ? 'ຄົ້ນຫາເລກທະບຽນ ຫຼື ຫົວຂໍ້ເອກະສານ...' : 'Search registration number or title...'}
+              className="w-72"
+            />
           </FilterPanel>
 
           <DataTable
@@ -439,10 +509,14 @@ export const OpsModules: React.FC<{
             )}
             keyExtractor={(r) => r.id}
             columns={[
-              { key: 'reg', header: 'Reg No', sortValue: (r) => r.registrationNumber, render: (r) => <span className="font-mono-tabular font-semibold">{r.registrationNumber}</span> },
-              { key: 'title', header: 'Title', render: (r) => r.title },
-              { key: 'type', header: 'Type', render: (r) => r.documentType },
-              { key: 'cls', header: 'Classification', render: (r) => <StatusBadge status={r.classification === 'RESTRICTED' ? 'WARNING' : 'ACTIVE'} label={r.classification} /> },
+              { key: 'reg', header: isLo ? 'ເລກທະບຽນ' : 'Reg No', sortValue: (r) => r.registrationNumber, render: (r) => <span className="font-mono-tabular font-semibold">{r.registrationNumber}</span> },
+              { key: 'title', header: isLo ? 'ຫົວຂໍ້ເອກະສານ' : 'Title', render: (r) => r.title },
+              { key: 'type', header: isLo ? 'ປະເພດ' : 'Type', render: (r) => translateDomainEnum(r.documentType, lang) },
+              {
+                key: 'cls',
+                header: isLo ? 'ລະດັບຄວາມລັບ' : 'Classification',
+                render: (r) => <ClassificationBadge classification={r.classification} lang={lang} />
+              },
               { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
               {
                 key: 'act',
@@ -450,7 +524,7 @@ export const OpsModules: React.FC<{
                 render: (r) =>
                   canDoc && r.status === 'REGISTERED' ? (
                     <Button size="sm" onClick={() => updateScopedDoc('documents', r.id, { status: 'APPROVED', approvedBy: profile.uid })}>
-                      Approve
+                      {t('common.approve')}
                     </Button>
                   ) : (
                     '—'
@@ -467,13 +541,15 @@ export const OpsModules: React.FC<{
             tone="amber"
             icon={<ShoppingCart className="w-5 h-5" />}
             title={t('modules.procurement')}
-            subtitle={lang === 'lo' ? 'ຄຳຮ້ອງຈັດຊື້, ການອອກ PO, ຜູ້ສະໜອງ ແລະ ການຮັບເຄື່ອງເປັນຊັບສິນ' : 'Purchase Requests, PO Workflow, Suppliers & Goods Receipt'}
+            subtitle={isLo ? 'ຄຳຮ້ອງຈັດຊື້, ການອອກໃບສັ່ງຊື້ (PO), ຜູ້ສະໜອງ ແລະ ການຮັບເຄື່ອງເປັນຊັບສິນ' : 'Purchase Requests, PO Workflow, Suppliers & Goods Receipt'}
             rightContent={
               canProc ? (
                 <div className="flex gap-2">
-                  <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => setSupModal(true)}>Add Supplier</Button>
+                  <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => setSupModal(true)}>
+                    {isLo ? 'ເພີ່ມຜູ້ສະໜອງ' : 'Add Supplier'}
+                  </Button>
                   <Button size="sm" onClick={() => setPrModal(true)}>
-                    <Plus className="w-4 h-4" /> New Purchase Request
+                    <Plus className="w-4 h-4" /> {isLo ? 'ສ້າງຄຳຮ້ອງຈັດຊື້' : 'New Purchase Request'}
                   </Button>
                 </div>
               ) : undefined
@@ -481,36 +557,37 @@ export const OpsModules: React.FC<{
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={lang === 'lo' ? 'ຄຳຮ້ອງຈັດຊື້ (PRs)' : 'Purchase Requests'} value={scopeFilter(purchaseRequests).length} tone="primary" icon={<ShoppingCart className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຄຳຮ້ອງຈັດຊື້' : 'Purchase Requests'} value={scopeFilter(purchaseRequests).length} tone="primary" icon={<ShoppingCart className="w-4 h-4" />} />
             <KpiCard
-              title={lang === 'lo' ? 'ມູນຄ່າຄາດຄະເນທີ່ເປີດຢູ່' : 'Open Est. Value (LAK)'}
-              value={formatLak(
+              title={isLo ? 'ມູນຄ່າຄາດຄະເນທີ່ເປີດຢູ່' : 'Open Est. Value (LAK)'}
+              value={formatCurrencyLak(
                 scopeFilter(purchaseRequests)
                   .filter((p) => !['CLOSED', 'CANCELLED', 'FULLY_RECEIVED'].includes(p.status))
-                  .reduce((s, p) => s + (p.estimatedTotalLak || 0), 0)
+                  .reduce((s, p) => s + (p.estimatedTotalLak || 0), 0),
+                lang
               )}
               tone="warning"
               icon={<Banknote className="w-4 h-4" />}
             />
             <KpiCard
-              title={lang === 'lo' ? 'ອອກ PO / ຮັບເຄື່ອງແລ້ວ' : 'PO Issued / Received'}
+              title={isLo ? 'ອອກໃບສັ່ງຊື້ / ຮັບເຄື່ອງແລ້ວ' : 'PO Issued / Received'}
               value={scopeFilter(purchaseRequests).filter((p) => ['PO_ISSUED', 'FULLY_RECEIVED'].includes(p.status)).length}
               tone="success"
               icon={<CheckCircle2 className="w-4 h-4" />}
             />
-            <KpiCard title={lang === 'lo' ? 'ຜູ້ສະໜອງ' : 'Registered Suppliers'} value={suppliers.length} tone="teal" icon={<Users className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຜູ້ສະໜອງ' : 'Registered Suppliers'} value={suppliers.length} tone="teal" icon={<Users className="w-4 h-4" />} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ຄຳຮ້ອງຈັດຊື້ຕາມສະຖານະ' : 'Purchase Requests by Status'}
+              title={isLo ? 'ຄຳຮ້ອງຈັດຊື້ຕາມສະຖານະ' : 'Purchase Requests by Status'}
               data={aggregateCounts(scopeFilter(purchaseRequests), (p) => p.status)}
               accent="amber"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ມູນຄ່າຈັດຊື້ຕາມພະແນກ (LAK)' : 'Procurement Value by Department (LAK)'}
-              data={aggregateSums(scopeFilter(purchaseRequests), (p) => p.departmentId, (p) => p.estimatedTotalLak || 0)}
-              valueFormatter={(v) => formatLak(v)}
+              title={isLo ? 'ມູນຄ່າຈັດຊື້ຕາມພະແນກ (ກີບ)' : 'Procurement Value by Department (LAK)'}
+              data={aggregateSums(scopeFilter(purchaseRequests), (p) => formatDepartmentCode(p.departmentId), (p) => p.estimatedTotalLak || 0)}
+              valueFormatter={(v) => formatCurrencyLak(v, lang)}
               color="#0755AD"
               accent="blue"
             />
@@ -520,8 +597,8 @@ export const OpsModules: React.FC<{
             activeId={procTab}
             onChange={setProcTab}
             items={[
-              { id: 'prs', label: `Purchase Requests (${scopeFilter(purchaseRequests).length})` },
-              { id: 'suppliers', label: `Suppliers (${suppliers.length})` }
+              { id: 'prs', label: isLo ? `ຄຳຮ້ອງຈັດຊື້ (${scopeFilter(purchaseRequests).length})` : `Purchase Requests (${scopeFilter(purchaseRequests).length})` },
+              { id: 'suppliers', label: isLo ? `ຜູ້ສະໜອງ (${suppliers.length})` : `Suppliers (${suppliers.length})` }
             ]}
           />
 
@@ -530,10 +607,10 @@ export const OpsModules: React.FC<{
               data={scopeFilter(purchaseRequests)}
               keyExtractor={(r) => r.id}
               columns={[
-                { key: 'pr', header: 'PR Number', render: (r) => <span className="font-mono-tabular font-semibold">{r.prNumber}</span> },
-                { key: 'purpose', header: 'Purpose', render: (r) => r.purpose },
-                { key: 'sup', header: 'Supplier', render: (r) => r.selectedSupplierName || '—' },
-                { key: 'total', header: 'Estimated (LAK)', align: 'right', render: (r) => formatLak(r.estimatedTotalLak) },
+                { key: 'pr', header: isLo ? 'ເລກທີຄຳຮ້ອງ' : 'PR Number', render: (r) => <span className="font-mono-tabular font-semibold">{r.prNumber}</span> },
+                { key: 'purpose', header: isLo ? 'ຈຸດປະສົງ / ລາຍການ' : 'Purpose', render: (r) => r.purpose },
+                { key: 'sup', header: isLo ? 'ຜູ້ສະໜອງ' : 'Supplier', render: (r) => r.selectedSupplierName || '—' },
+                { key: 'total', header: isLo ? 'ມູນຄ່າຄາດຄະເນ (ກີບ)' : 'Estimated (LAK)', align: 'right', render: (r) => formatCurrencyLak(r.estimatedTotalLak, lang) },
                 { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
                 {
                   key: 'act',
@@ -543,12 +620,12 @@ export const OpsModules: React.FC<{
                       <div className="flex gap-1">
                         {r.status === 'SUBMITTED' && (
                           <Button size="sm" variant="outline" onClick={() => updateScopedDoc('purchase_requests', r.id, { status: 'PO_ISSUED', poNumber: `PO-${r.prNumber.slice(3)}` })}>
-                            Issue PO
+                            {isLo ? 'ອອກໃບສັ່ງຊື້' : 'Issue PO'}
                           </Button>
                         )}
                         {r.status === 'PO_ISSUED' && (
                           <Button size="sm" onClick={() => handlePrGoodsReceiptToDraftAsset(r)}>
-                            Receive & Draft Asset
+                            {isLo ? 'ຮັບເຄື່ອງ & ສ້າງຮ່າງຊັບສິນ' : 'Receive & Draft Asset'}
                           </Button>
                         )}
                       </div>
@@ -563,9 +640,9 @@ export const OpsModules: React.FC<{
               data={suppliers}
               keyExtractor={(r) => r.id}
               columns={[
-                { key: 'code', header: 'Code', render: (r) => <span className="font-mono-tabular">{r.code}</span> },
-                { key: 'name', header: 'Supplier Name', render: (r) => r.name },
-                { key: 'phone', header: 'Phone', render: (r) => r.contactPhone || '—' },
+                { key: 'code', header: isLo ? 'ລະຫັດ' : 'Code', render: (r) => <span className="font-mono-tabular">{r.code}</span> },
+                { key: 'name', header: isLo ? 'ຊື່ຜູ້ສະໜອງ' : 'Supplier Name', render: (r) => r.name },
+                { key: 'phone', header: isLo ? 'ເບີໂທຕິດຕໍ່' : 'Phone', render: (r) => r.contactPhone || '—' },
                 { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> }
               ]}
             />
@@ -579,21 +656,25 @@ export const OpsModules: React.FC<{
             tone="teal"
             icon={<FileSignature className="w-5 h-5" />}
             title={t('modules.contracts')}
-            subtitle="Commercial agreements (separate from HR Employment Contracts) with 90/60/30/15/7-day expiry tracking"
+            subtitle={
+              isLo
+                ? 'ສັນຍາການຄ້າ ແລະ ບໍລິການ (ແຍກຈາກສັນຍາຈ້າງງານ) ພ້ອມລະບົບແຈ້ງເຕືອນໝົດອາຍຸ 90/60/30/15/7 ມື້'
+                : 'Commercial agreements (separate from HR Employment Contracts) with 90/60/30/15/7-day expiry tracking'
+            }
             rightContent={
               canContract ? (
                 <Button size="sm" onClick={() => setCtrModal(true)}>
-                  <Plus className="w-4 h-4" /> Register Contract
+                  <Plus className="w-4 h-4" /> {isLo ? 'ລົງທະບຽນສັນຍາ' : 'Register Contract'}
                 </Button>
               ) : undefined
             }
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={lang === 'lo' ? 'ສັນຍາທັງໝົດ' : 'Scoped Contracts'} value={scopeFilter(contracts).length} tone="primary" icon={<FileSignature className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ສັນຍາທີ່ມີຜົນບັງຄັບໃຊ້' : 'Active Contracts'} value={scopeFilter(contracts).filter((c) => c.status === 'ACTIVE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ສັນຍາທັງໝົດ' : 'Scoped Contracts'} value={scopeFilter(contracts).length} tone="primary" icon={<FileSignature className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ສັນຍາທີ່ມີຜົນບັງຄັບໃຊ້' : 'Active Contracts'} value={scopeFilter(contracts).filter((c) => c.status === 'ACTIVE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
             <KpiCard
-              title={lang === 'lo' ? 'ໃກ້ໝົດອາຍຸ (≤ 30 ມື້)' : 'Expiring ≤ 30 Days'}
+              title={isLo ? 'ໃກ້ໝົດອາຍຸ (≤ 30 ມື້)' : 'Expiring ≤ 30 Days'}
               value={
                 scopeFilter(contracts).filter((c) => {
                   const daysLeft = Math.ceil((new Date(c.expiryDate).getTime() - Date.now()) / 86_400_000);
@@ -603,19 +684,19 @@ export const OpsModules: React.FC<{
               tone="warning"
               icon={<AlertTriangle className="w-4 h-4" />}
             />
-            <KpiCard title={lang === 'lo' ? 'ມູນຄ່າສັນຍາລວມ (LAK)' : 'Total Contract Value'} value={formatLak(scopeFilter(contracts).reduce((s, c) => s + (c.valueLak || 0), 0))} tone="teal" icon={<Banknote className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ມູນຄ່າສັນຍາລວມ (ກີບ)' : 'Total Contract Value'} value={formatCurrencyLak(scopeFilter(contracts).reduce((s, c) => s + (c.valueLak || 0), 0), lang)} tone="teal" icon={<Banknote className="w-4 h-4" />} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ສັນຍາຕາມປະເພດ' : 'Contracts by Type'}
+              title={isLo ? 'ສັນຍາຕາມປະເພດ' : 'Contracts by Type'}
               data={aggregateCounts(scopeFilter(contracts), (c) => c.contractType)}
               accent="teal"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ມູນຄ່າສັນຍາຕາມພະແນກ (LAK)' : 'Contract Value by Department (LAK)'}
-              data={aggregateSums(scopeFilter(contracts), (c) => c.departmentId, (c) => c.valueLak || 0)}
-              valueFormatter={(v) => formatLak(v)}
+              title={isLo ? 'ມູນຄ່າສັນຍາຕາມພະແນກ (ກີບ)' : 'Contract Value by Department (LAK)'}
+              data={aggregateSums(scopeFilter(contracts), (c) => formatDepartmentCode(c.departmentId), (c) => c.valueLak || 0)}
+              valueFormatter={(v) => formatCurrencyLak(v, lang)}
               color="#15966B"
               accent="emerald"
             />
@@ -625,18 +706,18 @@ export const OpsModules: React.FC<{
             data={scopeFilter(contracts)}
             keyExtractor={(r) => r.id}
             columns={[
-              { key: 'num', header: 'Contract No', render: (r) => <span className="font-mono-tabular font-semibold">{r.contractNumber}</span> },
-              { key: 'title', header: 'Title', render: (r) => r.title },
-              { key: 'cp', header: 'Counterparty', render: (r) => r.counterpartyName },
-              { key: 'val', header: 'Value (LAK)', align: 'right', render: (r) => formatLak(r.valueLak) },
+              { key: 'num', header: isLo ? 'ເລກທີສັນຍາ' : 'Contract No', render: (r) => <span className="font-mono-tabular font-semibold">{r.contractNumber}</span> },
+              { key: 'title', header: isLo ? 'ຊື່ສັນຍາ' : 'Title', render: (r) => r.title },
+              { key: 'cp', header: isLo ? 'ຄູ່ສັນຍາ' : 'Counterparty', render: (r) => r.counterpartyName },
+              { key: 'val', header: isLo ? 'ມູນຄ່າ (ກີບ)' : 'Value (LAK)', align: 'right', render: (r) => formatCurrencyLak(r.valueLak, lang) },
               {
                 key: 'exp',
-                header: 'Expiry Alert',
+                header: isLo ? 'ແຈ້ງເຕືອນໝົດອາຍຸ' : 'Expiry Alert',
                 render: (r) => {
                   const daysLeft = Math.ceil((new Date(r.expiryDate).getTime() - Date.now()) / 86_400_000);
                   return (
                     <span className={`font-mono-tabular text-xs ${daysLeft <= 30 ? 'text-[#D64545] font-bold' : ''}`}>
-                      {formatVientianeDate(r.expiryDate)} ({daysLeft}d)
+                      {formatVientianeDate(r.expiryDate)} ({formatDays(daysLeft, lang)})
                     </span>
                   );
                 }
@@ -653,11 +734,15 @@ export const OpsModules: React.FC<{
             tone="indigo"
             icon={<Package className="w-5 h-5" />}
             title={t('modules.assets')}
-            subtitle="Opaque QR Asset Tagging (AST:<id>) & Straight-Line Depreciation Engine"
+            subtitle={
+              isLo
+                ? 'ການຕິດປ້າຍ QR ຊັບສິນແບບປອດໄພ ແລະ ລະບົບຄິດໄລ່ຄ່າເສື່ອມລາຄາແບບເສັ້ນຊື່'
+                : 'Opaque QR Asset Tagging (AST:<id>) & Straight-Line Depreciation Engine'
+            }
             rightContent={
               canAsset ? (
                 <Button size="sm" onClick={() => setAstModal(true)}>
-                  <Plus className="w-4 h-4" /> Register Asset
+                  <Plus className="w-4 h-4" /> {isLo ? 'ລົງທະບຽນຊັບສິນ' : 'Register Asset'}
                 </Button>
               ) : undefined
             }
@@ -665,27 +750,29 @@ export const OpsModules: React.FC<{
 
           {depPreview && (
             <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-lg text-xs font-mono-tabular flex flex-wrap gap-6">
-              <span><strong>{depPreview.assetCode}</strong> (12 mo elapsed)</span>
-              <span>Annual Depreciation: {formatLak(depPreview.annualDepreciation)}</span>
-              <span className="text-[#4F46E5] dark:text-indigo-300 font-bold">Book Value: {formatLak(depPreview.currentBookValue)}</span>
+              <span><strong>{depPreview.assetCode}</strong> {isLo ? '(ຜ່ານໄປ 12 ເດືອນ)' : '(12 mo elapsed)'}</span>
+              <span>{isLo ? 'ຄ່າເສື່ອມລາຄາປະຈຳປີ:' : 'Annual Depreciation:'} {formatCurrencyLak(depPreview.annualDepreciation, lang)}</span>
+              <span className="text-[#4F46E5] dark:text-indigo-300 font-bold">
+                {isLo ? 'ມູນຄ່າຄົງເຫຼືອທາງບັນຊີ:' : 'Book Value:'} {formatCurrencyLak(depPreview.currentBookValue, lang)}
+              </span>
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={lang === 'lo' ? 'ຊັບສິນທັງໝົດ' : 'Scoped Assets'} value={scopeFilter(assets).length} tone="indigo" icon={<Package className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ພ້ອມໃຊ້ງານ' : 'Available'} value={scopeFilter(assets).filter((a) => a.status === 'AVAILABLE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ຮ່າງ / ລໍຖ້າກວດຮັບ' : 'Draft / Pending'} value={scopeFilter(assets).filter((a) => a.status === 'DRAFT').length} tone="warning" icon={<Clock className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ມູນຄ່າຊັບສິນລວມ (LAK)' : 'Total Asset Value'} value={formatLak(scopeFilter(assets).reduce((s, a) => s + (a.acquisitionCostLak || 0), 0))} tone="primary" icon={<Banknote className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຊັບສິນທັງໝົດ' : 'Scoped Assets'} value={scopeFilter(assets).length} tone="indigo" icon={<Package className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ພ້ອມໃຊ້ງານ' : 'Available'} value={scopeFilter(assets).filter((a) => a.status === 'AVAILABLE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຮ່າງ / ລໍຖ້າກວດຮັບ' : 'Draft / Pending'} value={scopeFilter(assets).filter((a) => a.status === 'DRAFT').length} tone="warning" icon={<Clock className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ມູນຄ່າຊັບສິນລວມ (ກີບ)' : 'Total Asset Value'} value={formatCurrencyLak(scopeFilter(assets).reduce((s, a) => s + (a.acquisitionCostLak || 0), 0), lang)} tone="primary" icon={<Banknote className="w-4 h-4" />} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ຊັບສິນຕາມໝວດໝູ່' : 'Assets by Category'}
+              title={isLo ? 'ຊັບສິນຕາມໝວດໝູ່' : 'Assets by Category'}
               data={aggregateCounts(scopeFilter(assets), (a) => a.category)}
               accent="indigo"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ຊັບສິນຕາມສະຖານະ' : 'Assets by Status'}
+              title={isLo ? 'ຊັບສິນຕາມສະຖານະ' : 'Assets by Status'}
               data={aggregateCounts(scopeFilter(assets), (a) => a.status)}
               color="#2196D3"
               accent="blue"
@@ -696,15 +783,15 @@ export const OpsModules: React.FC<{
             data={scopeFilter(assets)}
             keyExtractor={(r) => r.id}
             columns={[
-              { key: 'code', header: 'Asset Code', render: (r) => <span className="font-mono-tabular font-semibold">{r.assetCode}</span> },
-              { key: 'name', header: 'Asset Name', render: (r) => r.name },
-              { key: 'cat', header: 'Category', render: (r) => r.category },
-              { key: 'cost', header: 'Cost (LAK)', align: 'right', render: (r) => formatLak(r.acquisitionCostLak) },
+              { key: 'code', header: isLo ? 'ລະຫັດຊັບສິນ' : 'Asset Code', render: (r) => <span className="font-mono-tabular font-semibold">{r.assetCode}</span> },
+              { key: 'name', header: isLo ? 'ຊື່ຊັບສິນ' : 'Asset Name', render: (r) => r.name },
+              { key: 'cat', header: isLo ? 'ໝວດໝູ່' : 'Category', render: (r) => translateDomainEnum(r.category, lang) },
+              { key: 'cost', header: isLo ? 'ມູນຄ່າຊື້ (ກີບ)' : 'Cost (LAK)', align: 'right', render: (r) => formatCurrencyLak(r.acquisitionCostLak, lang) },
               {
                 key: 'qr',
-                header: 'Opaque QR',
+                header: isLo ? 'ລະຫັດ QR' : 'Opaque QR',
                 render: (r) => (
-                  <span className="inline-flex items-center gap-1 font-mono-tabular text-[11px] text-slate-500">
+                  <span className="inline-flex items-center gap-1 font-mono-tabular text-xs text-slate-700 dark:text-slate-300">
                     <QrCode className="w-3.5 h-3.5" /> AST:{r.id.slice(-8)}
                   </span>
                 )
@@ -714,7 +801,9 @@ export const OpsModules: React.FC<{
                 key: 'act',
                 header: t('common.actions'),
                 render: (r) => (
-                  <Button size="sm" variant="outline" onClick={() => handleCalculateDepreciation(r)}>Depreciation</Button>
+                  <Button size="sm" variant="outline" onClick={() => handleCalculateDepreciation(r)}>
+                    {isLo ? 'ຄ່າເສື່ອມລາຄາ' : 'Depreciation'}
+                  </Button>
                 )
               }
             ]}
@@ -728,15 +817,19 @@ export const OpsModules: React.FC<{
             tone="emerald"
             icon={<Truck className="w-5 h-5" />}
             title={t('modules.fleet')}
-            subtitle="Corporate Vehicles linked to Assets, Conflict-Guarded Bookings & Trip Dispatch"
+            subtitle={
+              isLo
+                ? 'ຍານພາຫະນະອົງກອນເຊື່ອມໂຍງຊັບສິນ, ການຈອງແບບປ້ອງກັນເວລາຊ້ອນກັນ ແລະ ການຈັດສົ່ງລົດ'
+                : 'Corporate Vehicles linked to Assets, Conflict-Guarded Bookings & Trip Dispatch'
+            }
             rightContent={
               <div className="flex gap-2">
                 <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => { setBkVehicleId(vehicles[0]?.id || ''); setBkModal(true); }}>
-                  Book Vehicle
+                  {isLo ? 'ຈອງພາຫະນະ' : 'Book Vehicle'}
                 </Button>
                 {canFleet && (
                   <Button size="sm" onClick={() => setVehModal(true)}>
-                    <Plus className="w-4 h-4" /> Register Vehicle
+                    <Plus className="w-4 h-4" /> {isLo ? 'ລົງທະບຽນພາຫະນະ' : 'Register Vehicle'}
                   </Button>
                 )}
               </div>
@@ -744,20 +837,20 @@ export const OpsModules: React.FC<{
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title="Total Vehicles" value={vehicles.length} tone="primary" icon={<Truck className="w-4 h-4" />} />
-            <KpiCard title="AVAILABLE" value={vehicles.filter((v) => v.status === 'AVAILABLE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
-            <KpiCard title="Active Bookings" value={vehicleBookings.filter((b) => !['COMPLETED', 'REJECTED'].includes(b.status)).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ການຈອງທັງໝົດ' : 'Total Bookings'} value={vehicleBookings.length} tone="teal" icon={<CalendarCheck className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ພາຫະນະທັງໝົດ' : 'Total Vehicles'} value={vehicles.length} tone="primary" icon={<Truck className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ພ້ອມໃຊ້ງານ' : 'Available'} value={vehicles.filter((v) => v.status === 'AVAILABLE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ການຈອງທີ່ກຳລັງດຳເນີນ' : 'Active Bookings'} value={vehicleBookings.filter((b) => !['COMPLETED', 'REJECTED'].includes(b.status)).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ການຈອງທັງໝົດ' : 'Total Bookings'} value={vehicleBookings.length} tone="teal" icon={<CalendarCheck className="w-4 h-4" />} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ສະຖານະພາຫະນະ' : 'Vehicles by Status'}
+              title={isLo ? 'ສະຖານະພາຫະນະ' : 'Vehicles by Status'}
               data={aggregateCounts(vehicles, (v) => v.status)}
               accent="emerald"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ການຈອງລົດຕາມສະຖານະ' : 'Vehicle Bookings by Status'}
+              title={isLo ? 'ການຈອງລົດຕາມສະຖານະ' : 'Vehicle Bookings by Status'}
               data={aggregateCounts(vehicleBookings, (b) => b.status)}
               color="#0755AD"
               accent="teal"
@@ -768,8 +861,8 @@ export const OpsModules: React.FC<{
             activeId={fleetTab}
             onChange={setFleetTab}
             items={[
-              { id: 'vehicles', label: `Vehicles (${vehicles.length})` },
-              { id: 'bookings', label: `Booking Workflow (${vehicleBookings.length})` }
+              { id: 'vehicles', label: isLo ? `ພາຫະນະ (${vehicles.length})` : `Vehicles (${vehicles.length})` },
+              { id: 'bookings', label: isLo ? `ຂັ້ນຕອນການຈອງລົດ (${vehicleBookings.length})` : `Booking Workflow (${vehicleBookings.length})` }
             ]}
           />
 
@@ -778,10 +871,10 @@ export const OpsModules: React.FC<{
               data={vehicles}
               keyExtractor={(r) => r.id}
               columns={[
-                { key: 'plate', header: 'Plate', render: (r) => <span className="font-mono-tabular font-semibold">{r.registrationPlate}</span> },
-                { key: 'make', header: 'Vehicle', render: (r) => `${r.brand} ${r.model}` },
-                { key: 'seats', header: 'Seats', align: 'right', render: (r) => r.seatCapacity },
-                { key: 'odo', header: 'Odometer (km)', align: 'right', render: (r) => r.currentOdometerKm },
+                { key: 'plate', header: isLo ? 'ປ້າຍທະບຽນ' : 'Plate', render: (r) => <span className="font-mono-tabular font-semibold">{r.registrationPlate}</span> },
+                { key: 'make', header: isLo ? 'ພາຫະນະ' : 'Vehicle', render: (r) => `${r.brand} ${r.model}` },
+                { key: 'seats', header: isLo ? 'ບ່ອນນັ່ງ' : 'Seats', align: 'right', render: (r) => r.seatCapacity },
+                { key: 'odo', header: isLo ? 'ເລກກິໂລແມັດ (ກມ)' : 'Odometer (km)', align: 'right', render: (r) => r.currentOdometerKm },
                 { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> }
               ]}
             />
@@ -790,10 +883,10 @@ export const OpsModules: React.FC<{
               data={vehicleBookings}
               keyExtractor={(r) => r.id}
               columns={[
-                { key: 'veh', header: 'Vehicle', render: (r) => vehicles.find((v) => v.id === r.vehicleId)?.registrationPlate || r.vehicleId },
-                { key: 'dates', header: 'Schedule', render: (r) => `${formatVientianeDate(r.startDate)} — ${formatVientianeDate(r.endDate)}` },
-                { key: 'pax', header: 'Passengers', align: 'right', render: (r) => r.passengerCount },
-                { key: 'purpose', header: 'Purpose', render: (r) => r.purpose || '—' },
+                { key: 'veh', header: isLo ? 'ພາຫະນະ' : 'Vehicle', render: (r) => vehicles.find((v) => v.id === r.vehicleId)?.registrationPlate || r.vehicleId },
+                { key: 'dates', header: isLo ? 'ກຳນົດເວລາ' : 'Schedule', render: (r) => `${formatVientianeDate(r.startDate)} — ${formatVientianeDate(r.endDate)}` },
+                { key: 'pax', header: isLo ? 'ຜູ້ໂດຍສານ' : 'Passengers', align: 'right', render: (r) => r.passengerCount },
+                { key: 'purpose', header: isLo ? 'ຈຸດປະສົງ' : 'Purpose', render: (r) => r.purpose || '—' },
                 { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
                 {
                   key: 'act',
@@ -801,13 +894,17 @@ export const OpsModules: React.FC<{
                   render: (r) =>
                     canFleet && r.status === 'SUBMITTED' ? (
                       <div className="flex gap-1">
-                        <Button size="sm" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'APPROVED' })}>Approve</Button>
-                        <Button size="sm" variant="ghost" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'REJECTED' })}>Reject</Button>
+                        <Button size="sm" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'APPROVED' })}>{t('common.approve')}</Button>
+                        <Button size="sm" variant="ghost" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'REJECTED' })}>{t('common.reject')}</Button>
                       </div>
                     ) : canFleet && r.status === 'APPROVED' ? (
-                      <Button size="sm" variant="outline" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'DISPATCHED' })}>Dispatch</Button>
+                      <Button size="sm" variant="outline" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'DISPATCHED' })}>
+                        {isLo ? 'ປ່ອຍລົດອອກເດີນທາງ' : 'Dispatch'}
+                      </Button>
                     ) : canFleet && r.status === 'DISPATCHED' ? (
-                      <Button size="sm" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'COMPLETED' })}>Complete Return</Button>
+                      <Button size="sm" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'COMPLETED' })}>
+                        {isLo ? 'ບັນທຶກການສົ່ງຄືນ' : 'Complete Return'}
+                      </Button>
                     ) : (
                       '—'
                     )
@@ -819,87 +916,176 @@ export const OpsModules: React.FC<{
       )}
 
       {/* Modals */}
-      <Modal open={docModal} onClose={() => setDocModal(false)} title="Register Official Document">
+      <Modal open={docModal} onClose={() => setDocModal(false)} title={isLo ? 'ລົງທະບຽນເອກະສານທາງການ' : 'Register Official Document'}>
         <form onSubmit={handleCreateDoc} className="space-y-3">
-          <Input label="Document Title" value={dTitle} onChange={(e) => setDTitle(e.target.value)} required />
-          <div className="grid grid-cols-2 gap-2">
-            <Select label="Type" value={dType} onChange={(e) => setDType(e.target.value as DocumentRecord['documentType'])} options={[{ value: 'INCOMING', label: 'INCOMING' }, { value: 'OUTGOING', label: 'OUTGOING' }, { value: 'INTERNAL', label: 'INTERNAL' }, { value: 'DECISION', label: 'DECISION' }, { value: 'POLICY', label: 'POLICY' }]} />
-            <Select label="Classification" value={dClass} onChange={(e) => setDClass(e.target.value as DocumentRecord['classification'])} options={[{ value: 'PUBLIC', label: 'PUBLIC' }, { value: 'INTERNAL', label: 'INTERNAL' }, { value: 'CONFIDENTIAL', label: 'CONFIDENTIAL' }, { value: 'RESTRICTED', label: 'RESTRICTED' }]} />
+          <Input label={isLo ? 'ຫົວຂໍ້ເອກະສານ' : 'Document Title'} value={dTitle} onChange={(e) => setDTitle(e.target.value)} required />
+          <Select
+            label={isLo ? 'ປະເພດເອກະສານ' : 'Type'}
+            value={dType}
+            onChange={(e) => setDType(e.target.value as DocumentRecord['documentType'])}
+            options={['INCOMING', 'OUTGOING', 'INTERNAL', 'DECISION', 'POLICY'].map((v) => ({
+              value: v,
+              label: translateDomainEnum(v, lang)
+            }))}
+          />
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              {isLo ? 'ລະດັບຄວາມລັບ' : 'Classification'}
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED'] as const).map((level) => {
+                const meta = CLASSIFICATION_META[level];
+                const Icon = meta.icon;
+                const selected = dClass === level;
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    onClick={() => setDClass(level)}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-md border text-xs font-semibold text-left transition-colors cursor-pointer ${
+                      selected
+                        ? meta.activeClass
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{translateDomainEnum(level, lang)}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <Input label="Sending / Receiving Organization" value={dOrg} onChange={(e) => setDOrg(e.target.value)} />
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setDocModal(false)}>Cancel</Button><Button type="submit">Register</Button></div>
+          <Input label={isLo ? 'ອົງກອນສົ່ງ / ຮັບເອກະສານ' : 'Sending / Receiving Organization'} value={dOrg} onChange={(e) => setDOrg(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDocModal(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{isLo ? 'ລົງທະບຽນ' : 'Register'}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={prModal} onClose={() => setPrModal(false)} title="New Purchase Request">
+      <Modal open={prModal} onClose={() => setPrModal(false)} title={isLo ? 'ສ້າງຄຳຮ້ອງຈັດຊື້ໃໝ່' : 'New Purchase Request'}>
         <form onSubmit={handleCreatePr} className="space-y-3">
-          <Input label="Purpose / Item Description" value={prPurpose} onChange={(e) => setPrPurpose(e.target.value)} required />
-          <Input label="Estimated Total (LAK)" type="number" min="0" value={prTotal} onChange={(e) => setPrTotal(e.target.value)} required />
-          <Input label="Preferred Supplier" value={prSupplier} onChange={(e) => setPrSupplier(e.target.value)} />
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setPrModal(false)}>Cancel</Button><Button type="submit">Submit PR</Button></div>
+          <Input label={isLo ? 'ຈຸດປະສົງ / ລາຍລະອຽດສິນຄ້າ' : 'Purpose / Item Description'} value={prPurpose} onChange={(e) => setPrPurpose(e.target.value)} required />
+          <Input label={isLo ? 'ມູນຄ່າຄາດຄະເນລວມ (ກີບ)' : 'Estimated Total (LAK)'} type="number" min="0" value={prTotal} onChange={(e) => setPrTotal(e.target.value)} required />
+          <Input label={isLo ? 'ຜູ້ສະໜອງທີ່ສະເໜີ' : 'Preferred Supplier'} value={prSupplier} onChange={(e) => setPrSupplier(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setPrModal(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{isLo ? 'ສົ່ງຄຳຮ້ອງຈັດຊື້' : 'Submit PR'}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={supModal} onClose={() => setSupModal(false)} title="Register Supplier">
+      <Modal open={supModal} onClose={() => setSupModal(false)} title={isLo ? 'ລົງທະບຽນຜູ້ສະໜອງ' : 'Register Supplier'}>
         <form onSubmit={handleCreateSupplier} className="space-y-3">
-          <Input label="Supplier Name" value={supName} onChange={(e) => setSupName(e.target.value)} required />
-          <Input label="Contact Phone" value={supPhone} onChange={(e) => setSupPhone(e.target.value)} />
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setSupModal(false)}>Cancel</Button><Button type="submit">Save</Button></div>
+          <Input label={isLo ? 'ຊື່ຜູ້ສະໜອງ' : 'Supplier Name'} value={supName} onChange={(e) => setSupName(e.target.value)} required />
+          <Input label={isLo ? 'ເບີໂທຕິດຕໍ່' : 'Contact Phone'} value={supPhone} onChange={(e) => setSupPhone(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setSupModal(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={ctrModal} onClose={() => setCtrModal(false)} title="Register Commercial Contract">
+      <Modal open={ctrModal} onClose={() => setCtrModal(false)} title={isLo ? 'ລົງທະບຽນສັນຍາການຄ້າ' : 'Register Commercial Contract'}>
         <form onSubmit={handleCreateContract} className="space-y-3">
-          <Input label="Contract Title" value={ctrTitle} onChange={(e) => setCtrTitle(e.target.value)} required />
-          <Select label="Contract Type" value={ctrType} onChange={(e) => setCtrType(e.target.value as ContractRecord['contractType'])} options={[{ value: 'PROCUREMENT', label: 'PROCUREMENT' }, { value: 'SERVICE', label: 'SERVICE' }, { value: 'BUSINESS', label: 'BUSINESS' }, { value: 'LEASE', label: 'LEASE' }, { value: 'MAINTENANCE', label: 'MAINTENANCE' }]} />
-          <Input label="Counterparty" value={ctrCounterparty} onChange={(e) => setCtrCounterparty(e.target.value)} required />
-          <Input label="Contract Value (LAK)" type="number" min="0" value={ctrVal} onChange={(e) => setCtrVal(e.target.value)} />
+          <Input label={isLo ? 'ຊື່ສັນຍາ' : 'Contract Title'} value={ctrTitle} onChange={(e) => setCtrTitle(e.target.value)} required />
+          <Select
+            label={isLo ? 'ປະເພດສັນຍາ' : 'Contract Type'}
+            value={ctrType}
+            onChange={(e) => setCtrType(e.target.value as ContractRecord['contractType'])}
+            options={['PROCUREMENT', 'SERVICE', 'BUSINESS', 'LEASE', 'MAINTENANCE'].map((v) => ({
+              value: v,
+              label: translateDomainEnum(v, lang)
+            }))}
+          />
+          <Input label={isLo ? 'ຄູ່ສັນຍາ' : 'Counterparty'} value={ctrCounterparty} onChange={(e) => setCtrCounterparty(e.target.value)} required />
+          <Input label={isLo ? 'ມູນຄ່າສັນຍາ (ກີບ)' : 'Contract Value (LAK)'} type="number" min="0" value={ctrVal} onChange={(e) => setCtrVal(e.target.value)} />
           <div className="grid grid-cols-2 gap-2">
-            <DatePicker label="Effective Date" value={ctrEff} onChange={(e) => setCtrEff(e.target.value)} required />
-            <DatePicker label="Expiry Date" value={ctrExp} onChange={(e) => setCtrExp(e.target.value)} required />
+            <DatePicker label={isLo ? 'ວັນທີມີຜົນບັງຄັບໃຊ້' : 'Effective Date'} value={ctrEff} onChange={(e) => setCtrEff(e.target.value)} required />
+            <DatePicker label={isLo ? 'ວັນທີໝົດອາຍຸ' : 'Expiry Date'} value={ctrExp} onChange={(e) => setCtrExp(e.target.value)} required />
           </div>
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setCtrModal(false)}>Cancel</Button><Button type="submit">Save</Button></div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setCtrModal(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={astModal} onClose={() => setAstModal(false)} title="Register Corporate Asset">
+      <Modal open={astModal} onClose={() => setAstModal(false)} title={isLo ? 'ລົງທະບຽນຊັບສິນອົງກອນ' : 'Register Corporate Asset'}>
         <form onSubmit={handleCreateAsset} className="space-y-3">
-          <Input label="Asset Name" value={astName} onChange={(e) => setAstName(e.target.value)} required />
-          <Select label="Category" value={astCat} onChange={(e) => setAstCat(e.target.value as AssetRecord['category'])} options={[{ value: 'IT', label: 'IT' }, { value: 'OFFICE', label: 'OFFICE' }, { value: 'FURNITURE', label: 'FURNITURE' }, { value: 'VEHICLE', label: 'VEHICLE' }, { value: 'MACHINERY', label: 'MACHINERY' }]} />
+          <Input label={isLo ? 'ຊື່ຊັບສິນ' : 'Asset Name'} value={astName} onChange={(e) => setAstName(e.target.value)} required />
+          <Select
+            label={isLo ? 'ໝວດໝູ່' : 'Category'}
+            value={astCat}
+            onChange={(e) => setAstCat(e.target.value as AssetRecord['category'])}
+            options={['IT', 'OFFICE', 'FURNITURE', 'VEHICLE', 'MACHINERY'].map((v) => ({
+              value: v,
+              label: translateDomainEnum(v, lang)
+            }))}
+          />
           <div className="grid grid-cols-2 gap-2">
-            <Input label="Acquisition Cost (LAK)" type="number" min="0" value={astCost} onChange={(e) => setAstCost(e.target.value)} required />
-            <Input label="Useful Life (Years)" type="number" min="1" value={astLife} onChange={(e) => setAstLife(e.target.value)} required />
+            <Input label={isLo ? 'ມູນຄ່າຊື້ (ກີບ)' : 'Acquisition Cost (LAK)'} type="number" min="0" value={astCost} onChange={(e) => setAstCost(e.target.value)} required />
+            <Input label={isLo ? 'ອາຍຸການໃຊ້ງານ (ປີ)' : 'Useful Life (Years)'} type="number" min="1" value={astLife} onChange={(e) => setAstLife(e.target.value)} required />
           </div>
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setAstModal(false)}>Cancel</Button><Button type="submit">Register</Button></div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setAstModal(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{isLo ? 'ລົງທະບຽນ' : 'Register'}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={vehModal} onClose={() => setVehModal(false)} title="Register Fleet Vehicle">
+      <Modal open={vehModal} onClose={() => setVehModal(false)} title={isLo ? 'ລົງທະບຽນພາຫະນະອົງກອນ' : 'Register Fleet Vehicle'}>
         <form onSubmit={handleCreateVehicle} className="space-y-3">
-          <Input label="Registration Plate" value={vPlate} onChange={(e) => setVPlate(e.target.value)} required />
+          <Input label={isLo ? 'ປ້າຍທະບຽນລົດ' : 'Registration Plate'} value={vPlate} onChange={(e) => setVPlate(e.target.value)} required />
           <div className="grid grid-cols-2 gap-2">
-            <Input label="Brand" value={vBrand} onChange={(e) => setVBrand(e.target.value)} required />
-            <Input label="Model" value={vModel} onChange={(e) => setVModel(e.target.value)} required />
+            <Input label={isLo ? 'ຍີ່ຫໍ້' : 'Brand'} value={vBrand} onChange={(e) => setVBrand(e.target.value)} required />
+            <Input label={isLo ? 'ລຸ້ນ' : 'Model'} value={vModel} onChange={(e) => setVModel(e.target.value)} required />
           </div>
-          <Select label="Linked Asset (Optional)" value={vAssetId} onChange={(e) => setVAssetId(e.target.value)} options={[{ value: '', label: 'None / Direct' }, ...assets.map((a) => ({ value: a.id, label: `${a.assetCode} · ${a.name}` }))]} />
+          <Select
+            label={isLo ? 'ຊັບສິນທີ່ເຊື່ອມໂຍງ (ຖ້າມີ)' : 'Linked Asset (Optional)'}
+            value={vAssetId}
+            onChange={(e) => setVAssetId(e.target.value)}
+            options={[
+              { value: '', label: isLo ? 'ບໍ່ມີ / ລົງທະບຽນໂດຍກົງ' : 'None / Direct' },
+              ...assets.map((a) => ({ value: a.id, label: `${a.assetCode} · ${a.name}` }))
+            ]}
+          />
           <div className="grid grid-cols-2 gap-2">
-            <Input label="Seat Capacity" type="number" min="1" value={vSeats} onChange={(e) => setVSeats(e.target.value)} />
-            <Input label="Current Odometer (km)" type="number" min="0" value={vOdo} onChange={(e) => setVOdo(e.target.value)} />
+            <Input label={isLo ? 'ຈຳນວນບ່ອນນັ່ງ' : 'Seat Capacity'} type="number" min="1" value={vSeats} onChange={(e) => setVSeats(e.target.value)} />
+            <Input label={isLo ? 'ເລກກິໂລແມັດປັດຈຸບັນ (ກມ)' : 'Current Odometer (km)'} type="number" min="0" value={vOdo} onChange={(e) => setVOdo(e.target.value)} />
           </div>
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setVehModal(false)}>Cancel</Button><Button type="submit">Save</Button></div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setVehModal(false)}>{t('common.cancel')}</Button>
+            <Button type="submit">{t('common.save')}</Button>
+          </div>
         </form>
       </Modal>
 
-      <Modal open={bkModal} onClose={() => setBkModal(false)} title="Book Corporate Vehicle">
+      <Modal open={bkModal} onClose={() => setBkModal(false)} title={isLo ? 'ຈອງພາຫະນະອົງກອນ' : 'Book Corporate Vehicle'}>
         <form onSubmit={handleCreateBooking} className="space-y-3">
-          <Select label="Vehicle" value={bkVehicleId} onChange={(e) => setBkVehicleId(e.target.value)} options={vehicles.length ? vehicles.map((v) => ({ value: v.id, label: `${v.registrationPlate} (${v.brand} ${v.model} · ${v.seatCapacity} seats · ${v.status})` })) : [{ value: '', label: 'No vehicles registered' }]} />
+          <Select
+            label={isLo ? 'ພາຫະນະ' : 'Vehicle'}
+            value={bkVehicleId}
+            onChange={(e) => setBkVehicleId(e.target.value)}
+            options={
+              vehicles.length
+                ? vehicles.map((v) => ({
+                    value: v.id,
+                    label: `${v.registrationPlate} (${v.brand} ${v.model} · ${v.seatCapacity} ${isLo ? 'ບ່ອນນັ່ງ' : 'seats'} · ${translateStatus(v.status, lang)})`
+                  }))
+                : [{ value: '', label: isLo ? 'ຍັງບໍ່ມີພາຫະນະໃນລະບົບ' : 'No vehicles registered' }]
+            }
+          />
           <div className="grid grid-cols-2 gap-2">
-            <DatePicker label="Start Date" value={bkStart} onChange={(e) => setBkStart(e.target.value)} required />
-            <DatePicker label="End Date" value={bkEnd} onChange={(e) => setBkEnd(e.target.value)} required />
+            <DatePicker label={isLo ? 'ວັນທີເລີ່ມ' : 'Start Date'} value={bkStart} onChange={(e) => setBkStart(e.target.value)} required />
+            <DatePicker label={isLo ? 'ວັນທີສິ້ນສຸດ' : 'End Date'} value={bkEnd} onChange={(e) => setBkEnd(e.target.value)} required />
           </div>
-          <Input label="Passenger Count" type="number" min="1" value={bkPax} onChange={(e) => setBkPax(e.target.value)} required />
-          <Input label="Trip Purpose" value={bkPurpose} onChange={(e) => setBkPurpose(e.target.value)} required />
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setBkModal(false)}>Cancel</Button><Button type="submit" disabled={!bkVehicleId}>Submit Booking</Button></div>
+          <Input label={isLo ? 'ຈຳນວນຜູ້ໂດຍສານ' : 'Passenger Count'} type="number" min="1" value={bkPax} onChange={(e) => setBkPax(e.target.value)} required />
+          <Input label={isLo ? 'ຈຸດປະສົງການເດີນທາງ' : 'Trip Purpose'} value={bkPurpose} onChange={(e) => setBkPurpose(e.target.value)} required />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setBkModal(false)}>{t('common.cancel')}</Button>
+            <Button type="submit" disabled={!bkVehicleId}>{isLo ? 'ສົ່ງຄຳຮ້ອງຈອງລົດ' : 'Submit Booking'}</Button>
+          </div>
         </form>
       </Modal>
     </div>

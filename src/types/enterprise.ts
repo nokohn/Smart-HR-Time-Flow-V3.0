@@ -44,6 +44,7 @@ export type PermissionAction =
   | 'VIEW_SENSITIVE';
 
 export type MainModuleId =
+  | 'hub'
   | 'dashboard'
   | 'hrm'
   | 'documents'
@@ -522,6 +523,19 @@ export interface HolidayRecord {
   createdBy: string;
 }
 
+export type LeaveAccrualFrequency =
+  | 'ANNUAL_UPFRONT'
+  | 'MONTHLY'
+  | 'QUARTERLY'
+  | 'PER_EVENT';
+
+export type LeaveGenderScope = 'ALL' | 'FEMALE' | 'MALE';
+
+export interface LeaveTenureBonusTier {
+  minYears: number;
+  bonusDays: number;
+}
+
 export interface LeaveTypeRecord {
   id: string;
   organizationId: string;
@@ -531,9 +545,24 @@ export interface LeaveTypeRecord {
   nameEn: string;
   annualEntitlementDays: number;
   allowPartialDay: boolean;
+  isPaid?: boolean;
+  accrualFrequency?: LeaveAccrualFrequency;
+  accrualRatePerPeriod?: number;
+  prorateOnHire?: boolean;
+  probationWaitingDays?: number;
+  maxCarryOverDays?: number;
+  carryOverExpiryMonth?: number; // 0 = no expiry, 1..12 = month of following year
+  maxConsecutiveDays?: number;
+  requiresDocumentAfterDays?: number; // 0 = never required
+  genderScope?: LeaveGenderScope;
+  tenureBonusTiers?: LeaveTenureBonusTier[];
+  effectiveDate?: string;
+  notes?: string;
   approvalStatus: 'APPROVED' | 'NEEDS_APPROVAL';
+  approvedBy?: string;
   status: 'ACTIVE' | 'ARCHIVED';
   createdAt: string;
+  updatedAt?: string;
   createdBy: string;
   version: number;
 }
@@ -633,8 +662,47 @@ export interface PayrollRecordItem {
   version: number;
 }
 
+export type KpiMetricCategory =
+  | 'OPERATIONS'
+  | 'QUALITY'
+  | 'COMPLIANCE'
+  | 'TEAMWORK'
+  | 'INNOVATION'
+  | 'FINANCE'
+  | 'SAFETY'
+  | 'CUSTOMER';
+
+export interface KpiMetricDefinition {
+  id: string;
+  nameLo: string;
+  nameEn: string;
+  category: KpiMetricCategory;
+  weightPercent: number;
+  targetValue: string;
+  description?: string;
+}
+
+export interface KpiWeightConfigRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  nameLo: string;
+  nameEn: string;
+  metrics: KpiMetricDefinition[];
+  totalWeightPercent: number;
+  notes?: string;
+  status: 'ACTIVE' | 'ARCHIVED';
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  updatedBy?: string;
+  version: number;
+}
+
 export interface KpiIndicatorScore {
+  metricId?: string;
   name: string;
+  category?: KpiMetricCategory;
   weightPercent: number;
   targetValue: string;
   selfScore: number;
@@ -649,6 +717,8 @@ export interface KpiEvaluationRecord {
   linkedUserId?: string;
   cycleType: 'MONTHLY' | 'QUARTERLY' | 'SEMIANNUAL' | 'ANNUAL';
   cycleLabel: string;
+  weightConfigId?: string;
+  weightConfigVersion?: number;
   indicators: KpiIndicatorScore[];
   weightedScore: number;
   status: 'DRAFT' | 'SELF_ASSESSED' | 'SUPERVISOR_REVIEW' | 'HR_REVIEW' | 'APPEALED' | 'FINAL_APPROVED';

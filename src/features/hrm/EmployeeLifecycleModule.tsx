@@ -25,6 +25,7 @@ import { EmployeeSkillsMatrix } from '../../components/hrm/EmployeeSkillsMatrix'
 import { useToast } from '../../hooks/useToast';
 import {
   exportRowsToCsv,
+  formatDepartmentCode,
   formatLak,
   formatVientianeDate,
   saveScopedDoc,
@@ -37,6 +38,12 @@ import {
   formatEmployeeEducation,
   formatGenderLabel
 } from '../../utils/demographics';
+import {
+  formatCurrencyLak,
+  formatDays,
+  translateDomainEnum,
+  translateStatus
+} from '../../utils/laoLabels';
 import type {
   AttendanceEventRecord,
   BenefitRequestRecord,
@@ -58,13 +65,13 @@ import type {
   UserProfile
 } from '../../types/enterprise';
 
-const EMPLOYMENT_STATUS_OPTIONS: Array<{ value: EmploymentStatus; label: string }> = [
-  { value: 'ACTIVE', label: 'ACTIVE' },
-  { value: 'ON_LEAVE', label: 'ON_LEAVE' },
-  { value: 'SUSPENDED', label: 'SUSPENDED' },
-  { value: 'RESIGNED', label: 'RESIGNED' },
-  { value: 'RETIRED', label: 'RETIRED' },
-  { value: 'TERMINATED', label: 'TERMINATED' }
+const EMPLOYMENT_STATUS_VALUES: EmploymentStatus[] = [
+  'ACTIVE',
+  'ON_LEAVE',
+  'SUSPENDED',
+  'RESIGNED',
+  'RETIRED',
+  'TERMINATED'
 ];
 
 export const EmployeeLifecycleModule: React.FC<{
@@ -110,6 +117,12 @@ export const EmployeeLifecycleModule: React.FC<{
 }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
+  const isLo = lang === 'lo';
+
+  const employmentStatusOptions = React.useMemo(
+    () => EMPLOYMENT_STATUS_VALUES.map((value) => ({ value, label: translateStatus(value, lang) })),
+    [lang]
+  );
 
   const canManageHr = ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate);
   const canApproveHr = ['SUPER_ADMIN', 'HR_ADMIN'].includes(profile.roleTemplate);
@@ -151,7 +164,7 @@ export const EmployeeLifecycleModule: React.FC<{
   // Transfer Form
   const [transferModalOpen, setTransferModalOpen] = React.useState(false);
   const [tEmpId, setTEmpId] = React.useState('');
-  const [tToDept, setTToDept] = React.useState('BIZ-PLAN');
+  const [tToDept, setTToDept] = React.useState('B-PLAN');
   const [tEffectiveDate, setTEffectiveDate] = React.useState(new Date().toISOString().slice(0, 10));
   const [tReason, setTReason] = React.useState('');
 
@@ -225,7 +238,7 @@ export const EmployeeLifecycleModule: React.FC<{
     e.preventDefault();
     if (!canManageHr) return;
     if (!empCode.trim() || !fullNameLo.trim()) {
-      pushToast('error', 'Employee code and Lao name are required');
+      pushToast('error', isLo ? 'ກະລຸນາປ້ອນລະຫັດພະນັກງານ ແລະ ຊື່ພາສາລາວ' : 'Employee code and Lao name are required');
       return;
     }
 
@@ -274,7 +287,7 @@ export const EmployeeLifecycleModule: React.FC<{
           });
         }
         await writeAuditLog(profile, 'EMPLOYEE_UPDATED', 'EMPLOYEE', editingEmp.id, 'SUCCESS', `Updated ${empCode}`, deptId);
-        pushToast('success', 'Employee record updated');
+        pushToast('success', isLo ? 'ອັບເດດຂໍ້ມູນພະນັກງານສຳເລັດແລ້ວ' : 'Employee record updated');
       } else {
         const id = `emp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const payload: EmployeeRecord = {
@@ -318,18 +331,18 @@ export const EmployeeLifecycleModule: React.FC<{
           createdBy: profile.uid
         });
         await writeAuditLog(profile, 'EMPLOYEE_CREATED', 'EMPLOYEE', id, 'SUCCESS', `Created ${empCode}`, deptId);
-        pushToast('success', 'Employee created in registry');
+        pushToast('success', isLo ? 'ເພີ່ມພະນັກງານໃໝ່ໃນທະບຽນສຳເລັດແລ້ວ' : 'Employee created in registry');
       }
       setEmpModalOpen(false);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Failed to save employee');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ບັນທຶກຂໍ້ມູນພະນັກງານບໍ່ສຳເລັດ' : 'Failed to save employee');
     }
   };
 
   const handleSaveContract = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageHr || !cEmployeeId || !cNumber.trim()) {
-      pushToast('error', 'Employee and contract number required');
+      pushToast('error', isLo ? 'ກະລຸນາເລືອກພະນັກງານ ແລະ ປ້ອນເລກທີສັນຍາ' : 'Employee and contract number required');
       return;
     }
     const targetEmp = employees.find((emp) => emp.id === cEmployeeId);
@@ -355,7 +368,7 @@ export const EmployeeLifecycleModule: React.FC<{
       version: 1
     });
     await writeAuditLog(profile, 'EMPLOYMENT_CONTRACT_CREATED', 'EMPLOYMENT_CONTRACT', id, 'SUCCESS', cNumber.trim(), targetEmp.departmentId);
-    pushToast('success', 'Employment contract saved');
+    pushToast('success', isLo ? 'ບັນທຶກສັນຍາຈ້າງງານສຳເລັດແລ້ວ' : 'Employment contract saved');
     setContractModalOpen(false);
   };
 
@@ -365,7 +378,7 @@ export const EmployeeLifecycleModule: React.FC<{
     const emp = employees.find((x) => x.id === tEmpId);
     if (!emp) return;
     if (emp.departmentId === tToDept) {
-      pushToast('error', 'Target department must differ from current department');
+      pushToast('error', isLo ? 'ພະແນກປາຍທາງຕ້ອງແຕກຕ່າງຈາກພະແນກປັດຈຸບັນ' : 'Target department must differ from current department');
       return;
     }
     const now = new Date().toISOString();
@@ -385,7 +398,7 @@ export const EmployeeLifecycleModule: React.FC<{
       version: 1
     });
     await writeAuditLog(profile, 'TRANSFER_SUBMITTED', 'EMPLOYEE_TRANSFER', id, 'SUCCESS', `${emp.departmentId} -> ${tToDept}`, emp.departmentId);
-    pushToast('success', 'Transfer submitted for multi-stage review');
+    pushToast('success', isLo ? 'ສົ່ງຄຳຮ້ອງຍົກຍ້າຍເພື່ອກວດສອບຫຼາຍຂັ້ນຕອນແລ້ວ' : 'Transfer submitted for multi-stage review');
     setTransferModalOpen(false);
   };
 
@@ -425,7 +438,7 @@ export const EmployeeLifecycleModule: React.FC<{
       }
     }
     await writeAuditLog(profile, 'TRANSFER_TRANSITION', 'EMPLOYEE_TRANSFER', tr.id, 'SUCCESS', nextStatus, tr.departmentId);
-    pushToast('success', `Transfer moved to ${nextStatus}`);
+    pushToast('success', isLo ? `ອັບເດດສະຖານະການຍົກຍ້າຍເປັນ: ${translateStatus(nextStatus, lang)}` : `Transfer moved to ${nextStatus}`);
   };
 
   const handleCreateAppointment = async (e: React.FormEvent) => {
@@ -449,7 +462,7 @@ export const EmployeeLifecycleModule: React.FC<{
       version: 1
     });
     await writeAuditLog(profile, 'APPOINTMENT_SUBMITTED', 'EMPLOYEE_APPOINTMENT', id, 'SUCCESS', aPositionTitle.trim(), emp.departmentId);
-    pushToast('success', 'Appointment submitted for HR review (admin roles are never auto-granted)');
+    pushToast('success', isLo ? 'ສົ່ງຄຳຮ້ອງແຕ່ງຕັ້ງຕຳແໜ່ງໃຫ້ຝ່າຍບຸກຄະລາກອນກວດສອບແລ້ວ' : 'Appointment submitted for HR review (admin roles are never auto-granted)');
     setApptModalOpen(false);
   };
 
@@ -488,31 +501,31 @@ export const EmployeeLifecycleModule: React.FC<{
       }
     }
     await writeAuditLog(profile, 'APPOINTMENT_TRANSITION', 'EMPLOYEE_APPOINTMENT', apt.id, 'SUCCESS', nextStatus, apt.departmentId);
-    pushToast('success', `Appointment moved to ${nextStatus}`);
+    pushToast('success', isLo ? `ອັບເດດສະຖານະການແຕ່ງຕັ້ງເປັນ: ${translateStatus(nextStatus, lang)}` : `Appointment moved to ${nextStatus}`);
   };
 
   const empColumns: Array<ColumnDef<EmployeeRecord>> = [
-    { key: 'code', header: 'Code', sortValue: (r) => r.employeeCode, render: (r) => <span className="font-mono-tabular font-semibold whitespace-nowrap">{r.employeeCode}</span> },
+    { key: 'code', header: isLo ? 'ລະຫັດ' : 'Code', sortValue: (r) => r.employeeCode, render: (r) => <span className="font-mono-tabular font-semibold whitespace-nowrap">{r.employeeCode}</span> },
     {
       key: 'name',
-      header: lang === 'lo' ? 'ຊື່ ແລະ ນາມສະກຸນ' : 'Full Name',
+      header: isLo ? 'ຊື່ ແລະ ນາມສະກຸນ' : 'Full Name',
       sortValue: (r) => r.fullNameLo,
       render: (r) => (
         <div>
           <div className="font-medium">{r.fullNameLo}</div>
-          {r.fullNameEn && <div className="text-[11px] text-slate-500">{r.fullNameEn}</div>}
+          {r.fullNameEn && <div className="text-xs text-slate-700 dark:text-slate-300">{r.fullNameEn}</div>}
         </div>
       )
     },
     {
       key: 'gender',
-      header: lang === 'lo' ? 'ເພດ' : 'Gender',
+      header: isLo ? 'ເພດ' : 'Gender',
       sortValue: (r) => r.gender || '',
       render: (r) => <span className="whitespace-nowrap">{formatGenderLabel(r.gender, lang)}</span>
     },
     {
       key: 'age',
-      header: lang === 'lo' ? 'ອາຍຸ' : 'Age',
+      header: isLo ? 'ອາຍຸ' : 'Age',
       align: 'right',
       sortValue: (r) => computeAgeYears(r.birthDate, r.ageYears) ?? -1,
       render: (r) => {
@@ -522,22 +535,22 @@ export const EmployeeLifecycleModule: React.FC<{
     },
     {
       key: 'education',
-      header: lang === 'lo' ? 'ການສຶກສາ' : 'Education',
+      header: isLo ? 'ການສຶກສາ' : 'Education',
       sortValue: (r) => categorizeEducationLevel(r.educationLevel, r.generalEducation, lang),
       render: (r) => <span>{formatEmployeeEducation(r.educationLevel, r.generalEducation)}</span>
     },
-    { key: 'dept', header: t('common.department'), sortValue: (r) => r.departmentId, render: (r) => <span className="font-mono-tabular whitespace-nowrap">{r.departmentId}</span> },
-    { key: 'pos', header: lang === 'lo' ? 'ຕຳແໜ່ງ' : 'Position', render: (r) => r.jobPositionTitle || '—' },
-    { key: 'email', header: 'Email', render: (r) => r.email || '—' },
+    { key: 'dept', header: t('common.department'), sortValue: (r) => formatDepartmentCode(r.departmentId), render: (r) => <span className="font-mono-tabular whitespace-nowrap">{formatDepartmentCode(r.departmentId)}</span> },
+    { key: 'pos', header: isLo ? 'ຕຳແໜ່ງ' : 'Position', render: (r) => r.jobPositionTitle || '—' },
+    { key: 'email', header: isLo ? 'ອີເມວ' : 'Email', render: (r) => r.email || '—' },
     { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.employmentStatus} /> },
-    { key: 'acc', header: lang === 'lo' ? 'ບັນຊີລະບົບ' : 'Account', render: (r) => <StatusBadge status={r.accountStatus} /> },
+    { key: 'acc', header: isLo ? 'ບັນຊີລະບົບ' : 'Account', render: (r) => <StatusBadge status={r.accountStatus} /> },
     {
       key: 'actions',
       header: t('common.actions'),
       render: (r) => (
         <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
           <Button size="sm" variant="ghost" onClick={() => setDetailEmp(r)}>
-            View
+            {t('common.view')}
           </Button>
           {canManageHr && (
             <Button size="sm" variant="outline" onClick={() => openEditEmployee(r)}>
@@ -550,28 +563,32 @@ export const EmployeeLifecycleModule: React.FC<{
   ];
 
   const contractColumns: Array<ColumnDef<EmploymentContract>> = [
-    { key: 'num', header: 'Contract No', sortValue: (r) => r.contractNumber, render: (r) => <span className="font-mono-tabular font-semibold">{r.contractNumber}</span> },
+    { key: 'num', header: isLo ? 'ເລກທີສັນຍາ' : 'Contract No', sortValue: (r) => r.contractNumber, render: (r) => <span className="font-mono-tabular font-semibold">{r.contractNumber}</span> },
     {
       key: 'emp',
-      header: 'Employee',
+      header: isLo ? 'ພະນັກງານ' : 'Employee',
       render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId
     },
-    { key: 'dept', header: t('common.department'), render: (r) => r.departmentId },
-    { key: 'type', header: 'Type', render: (r) => r.contractType },
+    { key: 'dept', header: t('common.department'), render: (r) => formatDepartmentCode(r.departmentId) },
+    { key: 'type', header: isLo ? 'ປະເພດສັນຍາ' : 'Type', render: (r) => translateDomainEnum(r.contractType, lang) },
     {
       key: 'salary',
-      header: 'Base Salary (LAK)',
+      header: isLo ? 'ເງິນເດືອນພື້ນຖານ (ກີບ)' : 'Base Salary (LAK)',
       align: 'right',
-      render: (r) => (profile.canViewSensitive ? formatLak(r.baseSalaryLak) : t('common.unauthorizedField'))
+      render: (r) => (profile.canViewSensitive ? formatCurrencyLak(r.baseSalaryLak, lang) : t('common.unauthorizedField'))
     },
-    { key: 'dates', header: 'Term', render: (r) => `${formatVientianeDate(r.startDate)} — ${r.endDate ? formatVientianeDate(r.endDate) : 'Open'}` },
+    {
+      key: 'dates',
+      header: isLo ? 'ໄລຍະເວລາ' : 'Term',
+      render: (r) => `${formatVientianeDate(r.startDate)} — ${r.endDate ? formatVientianeDate(r.endDate) : isLo ? 'ບໍ່ມີກຳນົດ' : 'Open'}`
+    },
     { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> }
   ];
 
   const transferColumns: Array<ColumnDef<EmployeeTransfer>> = [
-    { key: 'emp', header: 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
-    { key: 'route', header: 'From -> To', render: (r) => <span className="font-mono-tabular">{r.fromDepartmentId} → {r.toDepartmentId}</span> },
-    { key: 'eff', header: 'Effective Date', render: (r) => formatVientianeDate(r.effectiveDate) },
+    { key: 'emp', header: isLo ? 'ພະນັກງານ' : 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
+    { key: 'route', header: isLo ? 'ຈາກພະແນກ → ໄປພະແນກ' : 'From -> To', render: (r) => <span className="font-mono-tabular">{r.fromDepartmentId} → {r.toDepartmentId}</span> },
+    { key: 'eff', header: isLo ? 'ວັນທີມີຜົນ' : 'Effective Date', render: (r) => formatVientianeDate(r.effectiveDate) },
     { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
     {
       key: 'actions',
@@ -581,16 +598,16 @@ export const EmployeeLifecycleModule: React.FC<{
           <div className="flex gap-1.5">
             {r.status === 'SUBMITTED' && (
               <Button size="sm" variant="outline" onClick={() => handleAdvanceTransfer(r, 'HR_REVIEW')}>
-                HR Review
+                {isLo ? 'ກວດສອບໂດຍ HR' : 'HR Review'}
               </Button>
             )}
             {(r.status === 'HR_REVIEW' || r.status === 'TO_DEPT_REVIEW' || r.status === 'FROM_DEPT_REVIEW') && (
               <Button size="sm" onClick={() => handleAdvanceTransfer(r, 'COMPLETED')}>
-                Approve & Apply
+                {isLo ? 'ອະນຸມັດ ແລະ ນຳໃຊ້' : 'Approve & Apply'}
               </Button>
             )}
             <Button size="sm" variant="ghost" onClick={() => handleAdvanceTransfer(r, 'REJECTED')}>
-              Reject
+              {t('common.reject')}
             </Button>
           </div>
         ) : (
@@ -600,10 +617,10 @@ export const EmployeeLifecycleModule: React.FC<{
   ];
 
   const appointmentColumns: Array<ColumnDef<EmployeeAppointment>> = [
-    { key: 'emp', header: 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
-    { key: 'pos', header: 'Target Position', render: (r) => r.targetPositionTitle },
-    { key: 'ref', header: 'Decision Ref', render: (r) => r.documentRef || '—' },
-    { key: 'eff', header: 'Effective Date', render: (r) => formatVientianeDate(r.effectiveDate) },
+    { key: 'emp', header: isLo ? 'ພະນັກງານ' : 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
+    { key: 'pos', header: isLo ? 'ຕຳແໜ່ງປາຍທາງ' : 'Target Position', render: (r) => r.targetPositionTitle },
+    { key: 'ref', header: isLo ? 'ເລກທີຂໍ້ຕົກລົງ' : 'Decision Ref', render: (r) => r.documentRef || '—' },
+    { key: 'eff', header: isLo ? 'ວັນທີມີຜົນ' : 'Effective Date', render: (r) => formatVientianeDate(r.effectiveDate) },
     { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
     {
       key: 'actions',
@@ -612,10 +629,10 @@ export const EmployeeLifecycleModule: React.FC<{
         canApproveHr && r.status === 'SUBMITTED' ? (
           <div className="flex gap-1.5">
             <Button size="sm" onClick={() => handleAdvanceAppointment(r, 'COMPLETED')}>
-              Approve & Appoint
+              {isLo ? 'ອະນຸມັດ ແລະ ແຕ່ງຕັ້ງ' : 'Approve & Appoint'}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => handleAdvanceAppointment(r, 'REJECTED')}>
-              Reject
+              {t('common.reject')}
             </Button>
           </div>
         ) : (
@@ -693,24 +710,24 @@ export const EmployeeLifecycleModule: React.FC<{
               tone="teal"
               icon={<Clock className="w-4 h-4" />}
             />
-            <KpiCard title="ACCOUNT_PENDING" value={scopedEmployees.filter((e) => e.accountStatus !== 'ACTIVE').length} tone="warning" icon={<ShieldCheck className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ລໍຖ້າເຊື່ອມບັນຊີຜູ້ໃຊ້' : 'Account Pending'} value={scopedEmployees.filter((e) => e.accountStatus !== 'ACTIVE').length} tone="warning" icon={<ShieldCheck className="w-4 h-4" />} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ພະນັກງານຕາມພະແນກ' : 'Employees by Department'}
-              subtitle={lang === 'lo' ? 'ຕາມຂອບເຂດທີ່ເລືອກ' : 'Filtered live DB'}
-              data={aggregateCounts(scopedEmployees, (e) => e.departmentId)}
+              title={isLo ? 'ພະນັກງານຕາມພະແນກ' : 'Employees by Department'}
+              subtitle={isLo ? 'ຕາມຂອບເຂດທີ່ເລືອກ' : 'Filtered live DB'}
+              data={aggregateCounts(scopedEmployees, (e) => formatDepartmentCode(e.departmentId))}
               color="#0755AD"
               accent="blue"
             />
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ສັດສ່ວນເພດ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Gender Breakdown (Live DB)'}
+              title={isLo ? 'ສັດສ່ວນເພດ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Gender Breakdown (Live DB)'}
               data={aggregateCounts(scopedEmployees, (e) => formatGenderLabel(e.gender, lang))}
               accent="indigo"
             />
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ລະດັບການສຶກສາ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Education Breakdown (Live DB)'}
+              title={isLo ? 'ລະດັບການສຶກສາ (ຈາກຖານຂໍ້ມູນຈິງ)' : 'Education Breakdown (Live DB)'}
               data={aggregateCounts(scopedEmployees, (e) => categorizeEducationLevel(e.educationLevel, e.generalEducation, lang))}
               color="#15966B"
               accent="emerald"
@@ -724,23 +741,28 @@ export const EmployeeLifecycleModule: React.FC<{
               setGenderFilter('ALL');
             }}
           >
-            <SearchBox value={search} onChange={setSearch} placeholder="Search code, name, email, education..." className="w-64" />
+            <SearchBox
+              value={search}
+              onChange={setSearch}
+              placeholder={isLo ? 'ຄົ້ນຫາລະຫັດ, ຊື່, ອີເມວ, ການສຶກສາ...' : 'Search code, name, email, education...'}
+              className="w-64"
+            />
             <Select
               label={t('common.status')}
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              options={[{ value: 'ALL', label: 'All Statuses' }, ...EMPLOYMENT_STATUS_OPTIONS]}
+              options={[{ value: 'ALL', label: isLo ? 'ທຸກສະຖານະ' : 'All Statuses' }, ...employmentStatusOptions]}
             />
             <Select
-              label={lang === 'lo' ? 'ເພດ' : 'Gender'}
+              label={isLo ? 'ເພດ' : 'Gender'}
               value={genderFilter}
               onChange={(e) => setGenderFilter(e.target.value)}
               options={[
-                { value: 'ALL', label: lang === 'lo' ? 'ທຸກເພດ' : 'All Genders' },
-                { value: 'MALE', label: lang === 'lo' ? 'ຊາຍ' : 'Male' },
-                { value: 'FEMALE', label: lang === 'lo' ? 'ຍິງ' : 'Female' },
-                { value: 'OTHER', label: lang === 'lo' ? 'ອື່ນໆ' : 'Other' },
-                { value: 'UNSPECIFIED', label: lang === 'lo' ? 'ຍັງບໍ່ໄດ້ລະບຸ' : 'Unspecified' }
+                { value: 'ALL', label: isLo ? 'ທຸກເພດ' : 'All Genders' },
+                { value: 'MALE', label: isLo ? 'ຊາຍ' : 'Male' },
+                { value: 'FEMALE', label: isLo ? 'ຍິງ' : 'Female' },
+                { value: 'OTHER', label: isLo ? 'ອື່ນໆ' : 'Other' },
+                { value: 'UNSPECIFIED', label: isLo ? 'ຍັງບໍ່ໄດ້ລະບຸ' : 'Unspecified' }
               ]}
             />
           </FilterPanel>
@@ -777,7 +799,11 @@ export const EmployeeLifecycleModule: React.FC<{
             title={t('hrmSub.employment-contracts')}
             subtitle={
               profile.canViewSensitive
-                ? 'VIEW_SENSITIVE active: base salaries displayed'
+                ? isLo
+                  ? 'ໄດ້ຮັບສິດເບິ່ງຂໍ້ມູນລະອຽດອ່ອນ: ສະແດງເງິນເດືອນພື້ນຖານ'
+                  : 'VIEW_SENSITIVE active: base salaries displayed'
+                : isLo
+                ? 'ປິດບັງເງິນເດືອນພື້ນຖານ ຍົກເວັ້ນຜູ້ມີສິດເບິ່ງຂໍ້ມູນລະອຽດອ່ອນ'
                 : 'Base salaries masked unless VIEW_SENSITIVE granted'
             }
             rightContent={
@@ -798,12 +824,12 @@ export const EmployeeLifecycleModule: React.FC<{
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={lang === 'lo' ? 'ສັນຍາຈ້າງງານທັງໝົດ' : 'Total Contracts'} value={contracts.length} tone="primary" icon={<FileSignature className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ກຳລັງມີຜົນບັງຄັບໃຊ້' : 'Active Contracts'} value={contracts.filter((c) => c.status === 'ACTIVE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ສັນຍາຖາວອນ' : 'Permanent'} value={contracts.filter((c) => c.contractType === 'PERMANENT').length} tone="indigo" icon={<Briefcase className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ສັນຍາຈ້າງງານທັງໝົດ' : 'Total Contracts'} value={contracts.length} tone="primary" icon={<FileSignature className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ກຳລັງມີຜົນບັງຄັບໃຊ້' : 'Active Contracts'} value={contracts.filter((c) => c.status === 'ACTIVE').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ສັນຍາຖາວອນ' : 'Permanent'} value={contracts.filter((c) => c.contractType === 'PERMANENT').length} tone="indigo" icon={<Briefcase className="w-4 h-4" />} />
             <KpiCard
-              title={lang === 'lo' ? 'ຍອດເງິນເດືອນພື້ນຖານລວມ' : 'Base Salary Total'}
-              value={profile.canViewSensitive ? formatLak(contracts.reduce((s, c) => s + (c.baseSalaryLak || 0), 0)) : t('common.unauthorizedField')}
+              title={isLo ? 'ຍອດເງິນເດືອນພື້ນຖານລວມ' : 'Base Salary Total'}
+              value={profile.canViewSensitive ? formatCurrencyLak(contracts.reduce((s, c) => s + (c.baseSalaryLak || 0), 0), lang) : t('common.unauthorizedField')}
               tone="teal"
               icon={<Banknote className="w-4 h-4" />}
             />
@@ -817,7 +843,7 @@ export const EmployeeLifecycleModule: React.FC<{
             />
             <ModuleBarChartCard
               title={lang === 'lo' ? 'ສັນຍາຈ້າງຕາມພະແນກ' : 'Contracts by Department'}
-              data={aggregateCounts(contracts, (c) => c.departmentId)}
+              data={aggregateCounts(contracts, (c) => formatDepartmentCode(c.departmentId))}
               color="#0755AD"
               accent="blue"
             />
@@ -847,7 +873,7 @@ export const EmployeeLifecycleModule: React.FC<{
                     }}
                   >
                     <Plus className="w-4 h-4" />
-                    New Transfer
+                    {isLo ? 'ສ້າງຄຳຮ້ອງຍົກຍ້າຍ' : 'New Transfer'}
                   </Button>
                   <Button
                     size="sm"
@@ -857,7 +883,7 @@ export const EmployeeLifecycleModule: React.FC<{
                     }}
                   >
                     <UserCheck className="w-4 h-4" />
-                    New Appointment
+                    {isLo ? 'ສ້າງຄຳຮ້ອງແຕ່ງຕັ້ງ' : 'New Appointment'}
                   </Button>
                 </div>
               ) : undefined
@@ -865,67 +891,73 @@ export const EmployeeLifecycleModule: React.FC<{
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={lang === 'lo' ? 'ຄຳຮ້ອງຍົກຍ້າຍທັງໝົດ' : 'Total Transfers'} value={transfers.length} tone="primary" icon={<ArrowRightLeft className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ຍົກຍ້າຍລໍຖ້າອະນຸມັດ' : 'Pending Transfers'} value={transfers.filter((tr) => !['COMPLETED', 'REJECTED'].includes(tr.status)).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ການແຕ່ງຕັ້ງທັງໝົດ' : 'Total Appointments'} value={appointments.length} tone="indigo" icon={<UserCheck className="w-4 h-4" />} />
-            <KpiCard title={lang === 'lo' ? 'ແຕ່ງຕັ້ງສຳເລັດແລ້ວ' : 'Completed Appointments'} value={appointments.filter((a) => a.status === 'COMPLETED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຄຳຮ້ອງຍົກຍ້າຍທັງໝົດ' : 'Total Transfers'} value={transfers.length} tone="primary" icon={<ArrowRightLeft className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ຍົກຍ້າຍລໍຖ້າອະນຸມັດ' : 'Pending Transfers'} value={transfers.filter((tr) => !['COMPLETED', 'REJECTED'].includes(tr.status)).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ການແຕ່ງຕັ້ງທັງໝົດ' : 'Total Appointments'} value={appointments.length} tone="indigo" icon={<UserCheck className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ແຕ່ງຕັ້ງສຳເລັດແລ້ວ' : 'Completed Appointments'} value={appointments.filter((a) => a.status === 'COMPLETED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ModuleBarChartCard
-              title={lang === 'lo' ? 'ສະຖານະການຍົກຍ້າຍພະແນກ' : 'Transfers by Status'}
+              title={isLo ? 'ສະຖານະການຍົກຍ້າຍພະແນກ' : 'Transfers by Status'}
               data={aggregateCounts(transfers, (tr) => tr.status)}
               color="#0755AD"
               accent="indigo"
             />
             <ModulePieChartCard
-              title={lang === 'lo' ? 'ສະຖານະການແຕ່ງຕັ້ງຕຳແໜ່ງ' : 'Appointments by Status'}
+              title={isLo ? 'ສະຖານະການແຕ່ງຕັ້ງຕຳແໜ່ງ' : 'Appointments by Status'}
               data={aggregateCounts(appointments, (ap) => ap.status)}
               accent="emerald"
             />
           </div>
 
           <div className="space-y-2">
-            <h3 className="text-sm font-semibold">Department Transfers</h3>
+            <h3 className="text-sm font-semibold">{isLo ? 'ການຍົກຍ້າຍລະຫວ່າງພະແນກ' : 'Department Transfers'}</h3>
             <DataTable data={transfers} columns={transferColumns} keyExtractor={(r) => r.id} />
           </div>
           <div className="space-y-2">
-            <h3 className="text-sm font-semibold">Position Appointments (Role changes remain Admin-controlled)</h3>
+            <h3 className="text-sm font-semibold">
+              {isLo ? 'ການແຕ່ງຕັ້ງຕຳແໜ່ງ (ສິດຜູ້ດູແລລະບົບຍັງຄວບຄຸມໂດຍຜູ້ບໍລິຫານລະບົບ)' : 'Position Appointments (Role changes remain Admin-controlled)'}
+            </h3>
             <DataTable data={appointments} columns={appointmentColumns} keyExtractor={(r) => r.id} />
           </div>
         </div>
       )}
 
       {/* Employee Create / Edit Modal */}
-      <Modal open={empModalOpen} onClose={() => setEmpModalOpen(false)} title={editingEmp ? 'Edit Employee' : 'Add Employee'}>
+      <Modal
+        open={empModalOpen}
+        onClose={() => setEmpModalOpen(false)}
+        title={editingEmp ? (isLo ? 'ແກ້ໄຂຂໍ້ມູນພະນັກງານ' : 'Edit Employee') : isLo ? 'ເພີ່ມພະນັກງານໃໝ່' : 'Add Employee'}
+      >
         <form onSubmit={handleSaveEmployee} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Employee Code" value={empCode} onChange={(e) => setEmpCode(e.target.value)} required />
+            <Input label={isLo ? 'ລະຫັດພະນັກງານ' : 'Employee Code'} value={empCode} onChange={(e) => setEmpCode(e.target.value)} required />
             <Select
               label={t('common.department')}
               value={deptId}
               onChange={(e) => setDeptId(e.target.value)}
-              options={units.map((u) => ({ value: u.departmentId, label: `${u.code} · ${u.nameLo}` }))}
+              options={units.map((u) => ({ value: u.departmentId, label: `${u.code} · ${isLo ? u.nameLo : u.nameEn || u.nameLo}` }))}
             />
           </div>
-          <Input label="Full Name (Lao)" value={fullNameLo} onChange={(e) => setFullNameLo(e.target.value)} required />
-          <Input label="Full Name (English)" value={fullNameEn} onChange={(e) => setFullNameEn(e.target.value)} />
+          <Input label={isLo ? 'ຊື່ ແລະ ນາມສະກຸນ (ພາສາລາວ)' : 'Full Name (Lao)'} value={fullNameLo} onChange={(e) => setFullNameLo(e.target.value)} required />
+          <Input label={isLo ? 'ຊື່ ແລະ ນາມສະກຸນ (ພາສາອັງກິດ)' : 'Full Name (English)'} value={fullNameEn} onChange={(e) => setFullNameEn(e.target.value)} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Select
-              label={lang === 'lo' ? 'ເພດ (Gender)' : 'Gender'}
+              label={isLo ? 'ເພດ' : 'Gender'}
               value={gender}
               onChange={(e) => setGender(e.target.value as 'MALE' | 'FEMALE' | 'OTHER' | '')}
               options={[
-                { value: '', label: lang === 'lo' ? '— ຍັງບໍ່ໄດ້ລະບຸ —' : '— Unspecified —' },
-                { value: 'MALE', label: lang === 'lo' ? 'ຊາຍ (Male)' : 'Male' },
-                { value: 'FEMALE', label: lang === 'lo' ? 'ຍິງ (Female)' : 'Female' },
-                { value: 'OTHER', label: lang === 'lo' ? 'ອື່ນໆ (Other)' : 'Other' }
+                { value: '', label: isLo ? '— ຍັງບໍ່ໄດ້ລະບຸ —' : '— Unspecified —' },
+                { value: 'MALE', label: isLo ? 'ຊາຍ' : 'Male' },
+                { value: 'FEMALE', label: isLo ? 'ຍິງ' : 'Female' },
+                { value: 'OTHER', label: isLo ? 'ອື່ນໆ' : 'Other' }
               ]}
             />
             <DatePicker
-              label={`${lang === 'lo' ? 'ວັນເດືອນປີເກີດ (Birth Date)' : 'Birth Date'}${(() => {
+              label={`${isLo ? 'ວັນເດືອນປີເກີດ' : 'Birth Date'}${(() => {
                 const a = computeAgeYears(birthDate, editingEmp?.ageYears);
-                return a !== null ? ` · ${lang === 'lo' ? 'ອາຍຸ' : 'Age'} ${a}` : '';
+                return a !== null ? ` · ${isLo ? 'ອາຍຸ' : 'Age'} ${a}` : '';
               })()}`}
               value={birthDate}
               onChange={(e) => setBirthDate(e.target.value)}
@@ -933,34 +965,34 @@ export const EmployeeLifecycleModule: React.FC<{
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              label={lang === 'lo' ? 'ລະດັບການສຶກສາ / ວິຊາສະເພາະ' : 'Education / Professional Degree'}
-              placeholder="e.g. ປະລິນຍາຕີ, ປະລິນຍາໂທ, ຊັ້ນສູງ..."
+              label={isLo ? 'ລະດັບການສຶກສາ / ວິຊາສະເພາະ' : 'Education / Professional Degree'}
+              placeholder={isLo ? 'ຕົວຢ່າງ: ປະລິນຍາຕີ, ປະລິນຍາໂທ, ຊັ້ນສູງ...' : 'e.g. Bachelor, Master, Diploma...'}
               value={educationLevel}
               onChange={(e) => setEducationLevel(e.target.value)}
             />
             <Input
-              label={lang === 'lo' ? 'ສາຍສາມັນ (General Education)' : 'General Education'}
-              placeholder="e.g. ມ.7 / ມ.ປາຍ..."
+              label={isLo ? 'ສາຍສາມັນ' : 'General Education'}
+              placeholder={isLo ? 'ຕົວຢ່າງ: ມ.7 / ມ.ປາຍ...' : 'e.g. High School...'}
               value={generalEducation}
               onChange={(e) => setGeneralEducation(e.target.value)}
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <Input label="Phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <Input label={isLo ? 'ອີເມວ' : 'Email'} type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Input label={isLo ? 'ເບີໂທລະສັບ' : 'Phone'} value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Job Position" value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} />
-            <DatePicker label="Hire Date" value={hireDate} onChange={(e) => setHireDate(e.target.value)} />
+            <Input label={isLo ? 'ຕຳແໜ່ງງານ' : 'Job Position'} value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} />
+            <DatePicker label={isLo ? 'ວັນທີເຂົ້າເຮັດວຽກ' : 'Hire Date'} value={hireDate} onChange={(e) => setHireDate(e.target.value)} />
           </div>
           <Select
-            label="Employment Status"
+            label={isLo ? 'ສະຖານະການເຮັດວຽກ' : 'Employment Status'}
             value={empStatus}
             onChange={(e) => setEmpStatus(e.target.value as EmploymentStatus)}
-            options={EMPLOYMENT_STATUS_OPTIONS}
+            options={employmentStatusOptions}
           />
           {editingEmp && editingEmp.employmentStatus !== empStatus && (
-            <Input label="Reason for Status Change" value={statusReason} onChange={(e) => setStatusReason(e.target.value)} required />
+            <Input label={isLo ? 'ເຫດຜົນການປ່ຽນສະຖານະ' : 'Reason for Status Change'} value={statusReason} onChange={(e) => setStatusReason(e.target.value)} required />
           )}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setEmpModalOpen(false)}>
@@ -984,68 +1016,68 @@ export const EmployeeLifecycleModule: React.FC<{
               activeId={detailTab}
               onChange={setDetailTab}
               items={[
-                { id: 'overview', label: '1. Overview' },
-                { id: 'org', label: '2. Organization' },
-                { id: 'contract', label: '3. Contracts' },
-                { id: 'transfers', label: '4. Transfers' },
-                { id: 'appointments', label: '5. Appointments' },
-                { id: 'attendance', label: '6. Attendance' },
-                { id: 'leave', label: '7. Leave' },
-                { id: 'overtime', label: '8. Overtime' },
-                { id: 'payroll', label: '9. Payroll' },
-                { id: 'kpi', label: '10. KPI' },
-                { id: 'training', label: '11. Training' },
-                { id: 'welfare', label: '12. Welfare' },
-                { id: 'history', label: '13. Status History' }
+                { id: 'overview', label: isLo ? 'ພາບລວມ' : 'Overview' },
+                { id: 'org', label: isLo ? 'ໂຄງສ້າງພະແນກ' : 'Organization' },
+                { id: 'contract', label: isLo ? 'ສັນຍາຈ້າງ' : 'Contracts' },
+                { id: 'transfers', label: isLo ? 'ການຍົກຍ້າຍ' : 'Transfers' },
+                { id: 'appointments', label: isLo ? 'ການແຕ່ງຕັ້ງ' : 'Appointments' },
+                { id: 'attendance', label: isLo ? 'ການເຂົ້າ-ອອກວຽກ' : 'Attendance' },
+                { id: 'leave', label: isLo ? 'ການລາພັກ' : 'Leave' },
+                { id: 'overtime', label: isLo ? 'ລ່ວງເວລາ' : 'Overtime' },
+                { id: 'payroll', label: isLo ? 'ເງິນເດືອນ' : 'Payroll' },
+                { id: 'kpi', label: isLo ? 'ປະເມີນຜົນງານ' : 'KPI' },
+                { id: 'training', label: isLo ? 'ຝຶກອົບຮົມ' : 'Training' },
+                { id: 'welfare', label: isLo ? 'ສະຫວັດດີການ' : 'Welfare' },
+                { id: 'history', label: isLo ? 'ປະຫວັດສະຖານະ' : 'Status History' }
               ]}
             />
 
             {detailTab === 'overview' && (
               <div className="grid grid-cols-2 gap-3 text-xs">
-                <div><span className="text-slate-500">Employee Code:</span> <strong className="font-mono-tabular">{detailEmp.employeeCode}</strong></div>
-                <div><span className="text-slate-500">Status:</span> <StatusBadge status={detailEmp.employmentStatus} /></div>
-                <div><span className="text-slate-500">Name (Lao):</span> <strong>{detailEmp.fullNameLo}</strong></div>
-                <div><span className="text-slate-500">Name (English):</span> {detailEmp.fullNameEn || '—'}</div>
-                <div><span className="text-slate-500">{lang === 'lo' ? 'ເພດ (Gender):' : 'Gender:'}</span> <strong>{formatGenderLabel(detailEmp.gender, lang)}</strong></div>
+                <div><span className="text-slate-700 dark:text-slate-300">{isLo ? 'ລະຫັດພະນັກງານ:' : 'Employee Code:'}</span> <strong className="font-mono-tabular">{detailEmp.employeeCode}</strong></div>
+                <div><span className="text-slate-700 dark:text-slate-300">{isLo ? 'ສະຖານະ:' : 'Status:'}</span> <StatusBadge status={detailEmp.employmentStatus} /></div>
+                <div><span className="text-slate-700 dark:text-slate-300">{isLo ? 'ຊື່ (ພາສາລາວ):' : 'Name (Lao):'}</span> <strong>{detailEmp.fullNameLo}</strong></div>
+                <div><span className="text-slate-700 dark:text-slate-300">{isLo ? 'ຊື່ (ພາສາອັງກິດ):' : 'Name (English):'}</span> {detailEmp.fullNameEn || '—'}</div>
+                <div><span className="text-slate-700 dark:text-slate-300">{isLo ? 'ເພດ:' : 'Gender:'}</span> <strong>{formatGenderLabel(detailEmp.gender, lang)}</strong></div>
                 <div>
-                  <span className="text-slate-500">{lang === 'lo' ? 'ອາຍຸ (Age):' : 'Age:'}</span>{' '}
+                  <span className="text-slate-700 dark:text-slate-300">{isLo ? 'ອາຍຸ:' : 'Age:'}</span>{' '}
                   <strong className="font-mono-tabular">
                     {(() => {
                       const a = computeAgeYears(detailEmp.birthDate, detailEmp.ageYears);
                       if (a === null) return '—';
-                      const unit = lang === 'lo' ? 'ປີ' : 'yrs';
+                      const unit = isLo ? 'ປີ' : 'yrs';
                       return `${a} ${unit}${detailEmp.birthDate ? ` (${formatVientianeDate(detailEmp.birthDate)})` : ''}`;
                     })()}
                   </strong>
                 </div>
-                <div><span className="text-slate-500">{lang === 'lo' ? 'ການສຶກສາ / ວິຊາສະເພາະ:' : 'Education / Degree:'}</span> <strong>{detailEmp.educationLevel || '—'}</strong></div>
-                <div><span className="text-slate-500">{lang === 'lo' ? 'ສາຍສາມັນ:' : 'General Education:'}</span> {detailEmp.generalEducation || '—'}</div>
-                <div><span className="text-slate-500">Email:</span> {detailEmp.email || '—'}</div>
-                <div><span className="text-slate-500">Account Status:</span> <StatusBadge status={detailEmp.accountStatus} /></div>
+                <div><span className="text-slate-700 dark:text-slate-300">{isLo ? 'ການສຶກສາ / ວິຊາສະເພາະ:' : 'Education / Degree:'}</span> <strong>{detailEmp.educationLevel || '—'}</strong></div>
+                <div><span className="text-slate-700 dark:text-slate-300">{isLo ? 'ສາຍສາມັນ:' : 'General Education:'}</span> {detailEmp.generalEducation || '—'}</div>
+                <div><span className="text-slate-700 dark:text-slate-300">{isLo ? 'ອີເມວ:' : 'Email:'}</span> {detailEmp.email || '—'}</div>
+                <div><span className="text-slate-700 dark:text-slate-300">{isLo ? 'ສະຖານະບັນຊີ:' : 'Account Status:'}</span> <StatusBadge status={detailEmp.accountStatus} /></div>
               </div>
             )}
 
             {detailTab === 'org' && (
               <div className="text-xs space-y-2">
-                <div>Department ID: <strong className="font-mono-tabular">{detailEmp.departmentId}</strong></div>
-                <div>Unit Type: <strong>{detailEmp.unitType}</strong></div>
-                <div>Position Title: <strong>{detailEmp.jobPositionTitle || '—'}</strong></div>
+                <div>{isLo ? 'ລະຫັດພະແນກ:' : 'Department ID:'} <strong className="font-mono-tabular">{formatDepartmentCode(detailEmp.departmentId)}</strong></div>
+                <div>{isLo ? 'ປະເພດໜ່ວຍງານ:' : 'Unit Type:'} <strong>{translateDomainEnum(detailEmp.unitType, lang)}</strong></div>
+                <div>{isLo ? 'ຕຳແໜ່ງງານ:' : 'Position Title:'} <strong>{detailEmp.jobPositionTitle || '—'}</strong></div>
               </div>
             )}
 
             {detailTab === 'contract' && (
               <div className="text-xs space-y-2">
                 {contracts.filter((c) => c.employeeId === detailEmp.id).length === 0 ? (
-                  <p className="text-slate-500">No employment contracts recorded.</p>
+                  <p className="text-slate-700 dark:text-slate-300">{isLo ? 'ຍັງບໍ່ມີບັນທຶກສັນຍາຈ້າງງານ.' : 'No employment contracts recorded.'}</p>
                 ) : (
                   contracts
                     .filter((c) => c.employeeId === detailEmp.id)
                     .map((c) => (
                       <div key={c.id} className="p-3 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                        <span>{c.contractNumber} ({c.contractType})</span>
+                        <span>{c.contractNumber} ({translateDomainEnum(c.contractType, lang)})</span>
                         <span className="font-mono-tabular">
                           {profile.canViewSensitive || detailEmp.linkedUserId === profile.uid
-                            ? formatLak(c.baseSalaryLak)
+                            ? formatCurrencyLak(c.baseSalaryLak, lang)
                             : t('common.unauthorizedField')}
                         </span>
                       </div>
@@ -1056,56 +1088,81 @@ export const EmployeeLifecycleModule: React.FC<{
 
             {detailTab === 'transfers' && (
               <div className="text-xs space-y-2">
-                {transfers.filter((tr) => tr.employeeId === detailEmp.id).map((tr) => (
-                  <div key={tr.id} className="p-2.5 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                    <span>{tr.fromDepartmentId} → {tr.toDepartmentId} ({formatVientianeDate(tr.effectiveDate)})</span>
-                    <StatusBadge status={tr.status} />
-                  </div>
-                ))}
+                {transfers.filter((tr) => tr.employeeId === detailEmp.id).length === 0 ? (
+                  <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
+                ) : (
+                  transfers.filter((tr) => tr.employeeId === detailEmp.id).map((tr) => (
+                    <div key={tr.id} className="p-2.5 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span>{formatDepartmentCode(tr.fromDepartmentId)} → {formatDepartmentCode(tr.toDepartmentId)} ({formatVientianeDate(tr.effectiveDate)})</span>
+                      <StatusBadge status={tr.status} />
+                    </div>
+                  ))
+                )}
               </div>
             )}
 
             {detailTab === 'appointments' && (
               <div className="text-xs space-y-2">
-                {appointments.filter((ap) => ap.employeeId === detailEmp.id).map((ap) => (
-                  <div key={ap.id} className="p-2.5 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                    <span>{ap.targetPositionTitle} ({formatVientianeDate(ap.effectiveDate)})</span>
-                    <StatusBadge status={ap.status} />
-                  </div>
-                ))}
+                {appointments.filter((ap) => ap.employeeId === detailEmp.id).length === 0 ? (
+                  <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
+                ) : (
+                  appointments.filter((ap) => ap.employeeId === detailEmp.id).map((ap) => (
+                    <div key={ap.id} className="p-2.5 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span>{ap.targetPositionTitle} ({formatVientianeDate(ap.effectiveDate)})</span>
+                      <StatusBadge status={ap.status} />
+                    </div>
+                  ))
+                )}
               </div>
             )}
 
             {detailTab === 'attendance' && (
               <div className="text-xs space-y-1.5">
-                {attendanceEvents.filter((a) => a.employeeId === detailEmp.id).slice(0, 10).map((a) => (
-                  <div key={a.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                    <span>{a.workDate} · {a.eventType} ({a.sourceMethod})</span>
-                    <StatusBadge status={a.attendanceStatus} />
-                  </div>
-                ))}
+                {attendanceEvents.filter((a) => a.employeeId === detailEmp.id).length === 0 ? (
+                  <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
+                ) : (
+                  attendanceEvents.filter((a) => a.employeeId === detailEmp.id).slice(0, 10).map((a) => (
+                    <div key={a.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span>{a.workDate} · {translateDomainEnum(a.eventType, lang)} ({translateDomainEnum(a.sourceMethod, lang)})</span>
+                      <StatusBadge status={a.attendanceStatus} />
+                    </div>
+                  ))
+                )}
               </div>
             )}
 
             {detailTab === 'leave' && (
               <div className="text-xs space-y-1.5">
-                {leaveRequests.filter((l) => l.employeeId === detailEmp.id).map((l) => (
-                  <div key={l.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                    <span>{formatVientianeDate(l.startDate)} → {formatVientianeDate(l.endDate)} ({l.daysRequested}d)</span>
-                    <StatusBadge status={l.status} />
-                  </div>
-                ))}
+                {leaveRequests.filter((l) => l.employeeId === detailEmp.id).length === 0 ? (
+                  <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
+                ) : (
+                  leaveRequests.filter((l) => l.employeeId === detailEmp.id).map((l) => (
+                    <div key={l.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span>{formatVientianeDate(l.startDate)} → {formatVientianeDate(l.endDate)} ({formatDays(l.daysRequested, lang)})</span>
+                      <StatusBadge status={l.status} />
+                    </div>
+                  ))
+                )}
               </div>
             )}
 
             {detailTab === 'overtime' && (
               <div className="text-xs space-y-1.5">
-                {overtimeRequests.filter((o) => o.employeeId === detailEmp.id).map((o) => (
-                  <div key={o.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                    <span>{formatVientianeDate(o.otDate)} · Req {o.requestedHours}h / Paid {o.approvedPayableHours ?? 0}h</span>
-                    <StatusBadge status={o.status} />
-                  </div>
-                ))}
+                {overtimeRequests.filter((o) => o.employeeId === detailEmp.id).length === 0 ? (
+                  <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
+                ) : (
+                  overtimeRequests.filter((o) => o.employeeId === detailEmp.id).map((o) => (
+                    <div key={o.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span>
+                        {formatVientianeDate(o.otDate)} ·{' '}
+                        {isLo
+                          ? `ຂໍ ${o.requestedHours} ຊມ. / ຈ່າຍ ${o.approvedPayableHours ?? 0} ຊມ.`
+                          : `Req ${o.requestedHours}h / Paid ${o.approvedPayableHours ?? 0}h`}
+                      </span>
+                      <StatusBadge status={o.status} />
+                    </div>
+                  ))
+                )}
               </div>
             )}
 
@@ -1120,7 +1177,7 @@ export const EmployeeLifecycleModule: React.FC<{
                   payrollRecords.filter((p) => p.employeeId === detailEmp.id).map((p) => (
                     <div key={p.id} className="p-2.5 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
                       <span>{p.periodCode}</span>
-                      <span className="font-mono-tabular font-semibold">{formatLak(p.netSalaryLak)}</span>
+                      <span className="font-mono-tabular font-semibold">{formatCurrencyLak(p.netSalaryLak, lang)}</span>
                       <StatusBadge status={p.status} />
                     </div>
                   ))
@@ -1130,12 +1187,16 @@ export const EmployeeLifecycleModule: React.FC<{
 
             {detailTab === 'kpi' && (
               <div className="text-xs space-y-1.5">
-                {kpiEvaluations.filter((k) => k.employeeId === detailEmp.id).map((k) => (
-                  <div key={k.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                    <span>{k.cycleLabel} · Score: {k.weightedScore}</span>
-                    <StatusBadge status={k.status} />
-                  </div>
-                ))}
+                {kpiEvaluations.filter((k) => k.employeeId === detailEmp.id).length === 0 ? (
+                  <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
+                ) : (
+                  kpiEvaluations.filter((k) => k.employeeId === detailEmp.id).map((k) => (
+                    <div key={k.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span>{k.cycleLabel} · {isLo ? 'ຄະແນນ:' : 'Score:'} {k.weightedScore}</span>
+                      <StatusBadge status={k.status} />
+                    </div>
+                  ))
+                )}
               </div>
             )}
 
@@ -1144,19 +1205,29 @@ export const EmployeeLifecycleModule: React.FC<{
                 {employeeSkills.filter((sk) => sk.employeeId === detailEmp.id && sk.status !== 'ARCHIVED').length > 0 && (
                   <div className="space-y-1.5">
                     <div className="font-semibold text-[#0B2447] dark:text-slate-200">
-                      {lang === 'lo' ? 'ທັກສະ & ໃບຢັ້ງຢືນ' : 'Skills & Certifications'}
+                      {isLo ? 'ທັກສະ & ໃບຢັ້ງຢືນ' : 'Skills & Certifications'}
                     </div>
                     {employeeSkills
                       .filter((sk) => sk.employeeId === detailEmp.id && sk.status !== 'ARCHIVED')
                       .map((sk) => (
                         <div key={sk.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between items-center">
                           <span>
-                            <strong>{sk.skillName}</strong> · <span className="font-mono-tabular">L{sk.proficiencyLevel}</span>
+                            <strong>{sk.skillName}</strong> · <span className="font-mono-tabular">{isLo ? `ລະດັບ ${sk.proficiencyLevel}` : `L${sk.proficiencyLevel}`}</span>
                             {sk.certificateNumber ? ` · ${sk.certificateNumber}` : ''}
                           </span>
                           <StatusBadge
                             status={sk.certified ? 'ACTIVE' : 'REGISTERED'}
-                            label={sk.certified ? (sk.expiryDate ? `Cert · ${formatVientianeDate(sk.expiryDate)}` : 'Certified') : `Level ${sk.proficiencyLevel}`}
+                            label={
+                              sk.certified
+                                ? sk.expiryDate
+                                  ? `${isLo ? 'ໃບຢັ້ງຢືນ' : 'Cert'} · ${formatVientianeDate(sk.expiryDate)}`
+                                  : isLo
+                                  ? 'ມີໃບຢັ້ງຢືນ'
+                                  : 'Certified'
+                                : isLo
+                                ? `ລະດັບ ${sk.proficiencyLevel}`
+                                : `Level ${sk.proficiencyLevel}`
+                            }
                           />
                         </div>
                       ))}
@@ -1164,10 +1235,10 @@ export const EmployeeLifecycleModule: React.FC<{
                 )}
                 <div className="space-y-1.5">
                   <div className="font-semibold text-[#0B2447] dark:text-slate-200">
-                    {lang === 'lo' ? 'ປະຫວັດການຝຶກອົບຮົມ' : 'Training Enrollments'}
+                    {isLo ? 'ປະຫວັດການຝຶກອົບຮົມ' : 'Training Enrollments'}
                   </div>
                   {trainingEnrollments.filter((tr) => tr.employeeId === detailEmp.id).length === 0 ? (
-                    <p className="text-slate-500">No training enrollments recorded.</p>
+                    <p className="text-slate-700 dark:text-slate-300">{isLo ? 'ຍັງບໍ່ມີບັນທຶກການຝຶກອົບຮົມ.' : 'No training enrollments recorded.'}</p>
                   ) : (
                     trainingEnrollments.filter((tr) => tr.employeeId === detailEmp.id).map((tr) => (
                       <div key={tr.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
@@ -1182,23 +1253,33 @@ export const EmployeeLifecycleModule: React.FC<{
 
             {detailTab === 'welfare' && (
               <div className="text-xs space-y-1.5">
-                {benefitRequests.filter((b) => b.employeeId === detailEmp.id).map((b) => (
-                  <div key={b.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                    <span>{b.titleLo} · {formatLak(b.amountLak)}</span>
-                    <StatusBadge status={b.status} />
-                  </div>
-                ))}
+                {benefitRequests.filter((b) => b.employeeId === detailEmp.id).length === 0 ? (
+                  <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
+                ) : (
+                  benefitRequests.filter((b) => b.employeeId === detailEmp.id).map((b) => (
+                    <div key={b.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span>{b.titleLo} · {formatCurrencyLak(b.amountLak, lang)}</span>
+                      <StatusBadge status={b.status} />
+                    </div>
+                  ))
+                )}
               </div>
             )}
 
             {detailTab === 'history' && (
               <div className="text-xs space-y-1.5">
-                {statusHistory.filter((h) => h.employeeId === detailEmp.id).map((h) => (
-                  <div key={h.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                    <span>{h.eventType}: {h.previousValue || '—'} → {h.newValue}</span>
-                    <span className="font-mono-tabular text-slate-500">{formatVientianeDate(h.effectiveDate)}</span>
-                  </div>
-                ))}
+                {statusHistory.filter((h) => h.employeeId === detailEmp.id).length === 0 ? (
+                  <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
+                ) : (
+                  statusHistory.filter((h) => h.employeeId === detailEmp.id).map((h) => (
+                    <div key={h.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span>
+                        {translateDomainEnum(h.eventType, lang)}: {h.previousValue ? translateStatus(h.previousValue, lang) : '—'} → {translateStatus(h.newValue, lang)}
+                      </span>
+                      <span className="font-mono-tabular text-slate-700 dark:text-slate-300">{formatVientianeDate(h.effectiveDate)}</span>
+                    </div>
+                  ))
+                )}
               </div>
             )}
           </div>
@@ -1206,34 +1287,34 @@ export const EmployeeLifecycleModule: React.FC<{
       </Modal>
 
       {/* Contract Modal */}
-      <Modal open={contractModalOpen} onClose={() => setContractModalOpen(false)} title="Create Employment Contract">
+      <Modal open={contractModalOpen} onClose={() => setContractModalOpen(false)} title={isLo ? 'ສ້າງສັນຍາຈ້າງງານ' : 'Create Employment Contract'}>
         <form onSubmit={handleSaveContract} className="space-y-4">
           <Select
-            label="Employee"
+            label={isLo ? 'ພະນັກງານ' : 'Employee'}
             value={cEmployeeId}
             onChange={(e) => setCEmployeeId(e.target.value)}
             options={employees.map((e) => ({ value: e.id, label: `${e.employeeCode} · ${e.fullNameLo}` }))}
           />
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Contract Number" value={cNumber} onChange={(e) => setCNumber(e.target.value)} required />
+            <Input label={isLo ? 'ເລກທີສັນຍາ' : 'Contract Number'} value={cNumber} onChange={(e) => setCNumber(e.target.value)} required />
             <Select
-              label="Contract Type"
+              label={isLo ? 'ປະເພດສັນຍາ' : 'Contract Type'}
               value={cType}
               onChange={(e) => setCType(e.target.value as EmploymentContract['contractType'])}
               options={[
-                { value: 'PERMANENT', label: 'PERMANENT' },
-                { value: 'FIXED_TERM', label: 'FIXED_TERM' },
-                { value: 'PROBATION', label: 'PROBATION' },
-                { value: 'CONSULTANT', label: 'CONSULTANT' }
+                { value: 'PERMANENT', label: translateDomainEnum('PERMANENT', lang) },
+                { value: 'FIXED_TERM', label: translateDomainEnum('FIXED_TERM', lang) },
+                { value: 'PROBATION', label: translateDomainEnum('PROBATION', lang) },
+                { value: 'CONSULTANT', label: translateDomainEnum('CONSULTANT', lang) }
               ]}
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <DatePicker label="Start Date" value={cStartDate} onChange={(e) => setCStartDate(e.target.value)} required />
-            <DatePicker label="End Date" value={cEndDate} onChange={(e) => setCEndDate(e.target.value)} />
+            <DatePicker label={isLo ? 'ວັນທີເລີ່ມຕົ້ນ' : 'Start Date'} value={cStartDate} onChange={(e) => setCStartDate(e.target.value)} required />
+            <DatePicker label={isLo ? 'ວັນທີສິ້ນສຸດ' : 'End Date'} value={cEndDate} onChange={(e) => setCEndDate(e.target.value)} />
           </div>
-          <Input label="Position Title" value={cPositionTitle} onChange={(e) => setCPositionTitle(e.target.value)} />
-          <Input label="Base Salary (LAK)" type="number" min="0" value={cSalaryLak} onChange={(e) => setCSalaryLak(e.target.value)} />
+          <Input label={isLo ? 'ຕຳແໜ່ງງານ' : 'Position Title'} value={cPositionTitle} onChange={(e) => setCPositionTitle(e.target.value)} />
+          <Input label={isLo ? 'ເງິນເດືອນພື້ນຖານ (ກີບ)' : 'Base Salary (LAK)'} type="number" min="0" value={cSalaryLak} onChange={(e) => setCSalaryLak(e.target.value)} />
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setContractModalOpen(false)}>{t('common.cancel')}</Button>
             <Button type="submit">{t('common.save')}</Button>
@@ -1242,22 +1323,22 @@ export const EmployeeLifecycleModule: React.FC<{
       </Modal>
 
       {/* Transfer Modal */}
-      <Modal open={transferModalOpen} onClose={() => setTransferModalOpen(false)} title="Submit Inter-Department Transfer">
+      <Modal open={transferModalOpen} onClose={() => setTransferModalOpen(false)} title={isLo ? 'ສົ່ງຄຳຮ້ອງຍົກຍ້າຍລະຫວ່າງພະແນກ' : 'Submit Inter-Department Transfer'}>
         <form onSubmit={handleCreateTransfer} className="space-y-4">
           <Select
-            label="Employee"
+            label={isLo ? 'ພະນັກງານ' : 'Employee'}
             value={tEmpId}
             onChange={(e) => setTEmpId(e.target.value)}
-            options={employees.map((e) => ({ value: e.id, label: `${e.employeeCode} · ${e.fullNameLo} (${e.departmentId})` }))}
+            options={employees.map((e) => ({ value: e.id, label: `${e.employeeCode} · ${e.fullNameLo} (${formatDepartmentCode(e.departmentId)})` }))}
           />
           <Select
-            label="Target Department"
+            label={isLo ? 'ພະແນກປາຍທາງ' : 'Target Department'}
             value={tToDept}
             onChange={(e) => setTToDept(e.target.value)}
-            options={units.map((u) => ({ value: u.departmentId, label: `${u.code} · ${u.nameLo}` }))}
+            options={units.map((u) => ({ value: u.departmentId, label: `${u.code} · ${isLo ? u.nameLo : u.nameEn || u.nameLo}` }))}
           />
-          <DatePicker label="Effective Date" value={tEffectiveDate} onChange={(e) => setTEffectiveDate(e.target.value)} required />
-          <Input label="Reason" value={tReason} onChange={(e) => setTReason(e.target.value)} required />
+          <DatePicker label={isLo ? 'ວັນທີມີຜົນ' : 'Effective Date'} value={tEffectiveDate} onChange={(e) => setTEffectiveDate(e.target.value)} required />
+          <Input label={isLo ? 'ເຫດຜົນ' : 'Reason'} value={tReason} onChange={(e) => setTReason(e.target.value)} required />
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setTransferModalOpen(false)}>{t('common.cancel')}</Button>
             <Button type="submit">{t('common.submit')}</Button>
@@ -1266,27 +1347,27 @@ export const EmployeeLifecycleModule: React.FC<{
       </Modal>
 
       {/* Appointment Modal */}
-      <Modal open={apptModalOpen} onClose={() => setApptModalOpen(false)} title="Submit Position Appointment">
+      <Modal open={apptModalOpen} onClose={() => setApptModalOpen(false)} title={isLo ? 'ສົ່ງຄຳຮ້ອງແຕ່ງຕັ້ງຕຳແໜ່ງ' : 'Submit Position Appointment'}>
         <form onSubmit={handleCreateAppointment} className="space-y-4">
           <Select
-            label="Employee"
+            label={isLo ? 'ພະນັກງານ' : 'Employee'}
             value={aEmpId}
             onChange={(e) => setAEmpId(e.target.value)}
             options={employees.map((e) => ({ value: e.id, label: `${e.employeeCode} · ${e.fullNameLo}` }))}
           />
           <Select
-            label="Position Catalog (Optional)"
+            label={isLo ? 'ບັນຊີຕຳແໜ່ງງານ (ທາງເລືອກ)' : 'Position Catalog (Optional)'}
             value={aPositionId}
             onChange={(e) => {
               setAPositionId(e.target.value);
               const pos = positions.find((p) => p.id === e.target.value);
               if (pos) setAPositionTitle(pos.titleLo);
             }}
-            options={[{ value: '', label: 'Custom Title' }, ...positions.map((p) => ({ value: p.id, label: `${p.code} · ${p.titleLo}` }))]}
+            options={[{ value: '', label: isLo ? 'ກຳນົດຊື່ຕຳແໜ່ງເອງ' : 'Custom Title' }, ...positions.map((p) => ({ value: p.id, label: `${p.code} · ${p.titleLo}` }))]}
           />
-          <Input label="Target Position Title" value={aPositionTitle} onChange={(e) => setAPositionTitle(e.target.value)} required />
-          <DatePicker label="Effective Date" value={aEffectiveDate} onChange={(e) => setAEffectiveDate(e.target.value)} required />
-          <Input label="Decision Document Reference" value={aDocRef} onChange={(e) => setADocRef(e.target.value)} />
+          <Input label={isLo ? 'ຊື່ຕຳແໜ່ງປາຍທາງ' : 'Target Position Title'} value={aPositionTitle} onChange={(e) => setAPositionTitle(e.target.value)} required />
+          <DatePicker label={isLo ? 'ວັນທີມີຜົນ' : 'Effective Date'} value={aEffectiveDate} onChange={(e) => setAEffectiveDate(e.target.value)} required />
+          <Input label={isLo ? 'ເລກທີເອກະສານຂໍ້ຕົກລົງ' : 'Decision Document Reference'} value={aDocRef} onChange={(e) => setADocRef(e.target.value)} />
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setApptModalOpen(false)}>{t('common.cancel')}</Button>
             <Button type="submit">{t('common.submit')}</Button>

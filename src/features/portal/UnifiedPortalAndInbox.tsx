@@ -8,12 +8,13 @@ import {
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
 import { useToast } from '../../hooks/useToast';
-import { formatLak, formatVientianeDate, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
+import { formatDepartmentCode, formatVientianeDate, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
 import {
   computeAgeYears,
   formatEmployeeEducation,
   formatGenderLabel
 } from '../../utils/demographics';
+import { formatCurrencyLak, formatDays, formatHours, translateStatus } from '../../utils/laoLabels';
 import type {
   AssetRecord,
   AttendanceEventRecord,
@@ -36,6 +37,7 @@ import type {
 interface UnifiedApprovalItem {
   id: string;
   collection: string;
+  moduleKey: string;
   moduleLabel: string;
   title: string;
   departmentId: string;
@@ -83,6 +85,7 @@ export const UnifiedPortalAndInbox: React.FC<{
 }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
+  const isLo = lang === 'lo';
   const [inboxTab, setInboxTab] = React.useState('pending');
 
   const isApprover = profile.category === 'ADMIN' || profile.roleTemplate === 'EXECUTIVE_USER' || profile.roleTemplate === 'FINANCE_REVIEWER';
@@ -90,25 +93,85 @@ export const UnifiedPortalAndInbox: React.FC<{
   const unifiedItems = React.useMemo<UnifiedApprovalItem[]>(() => {
     const items: UnifiedApprovalItem[] = [];
     transfers.forEach((tr) =>
-      items.push({ id: tr.id, collection: 'employee_transfers', moduleLabel: 'Transfer', title: `${tr.fromDepartmentId} → ${tr.toDepartmentId}`, departmentId: tr.departmentId, status: tr.status, createdBy: tr.createdBy, createdAt: tr.createdAt })
+      items.push({
+        id: tr.id,
+        collection: 'employee_transfers',
+        moduleKey: 'TRANSFER',
+        moduleLabel: isLo ? 'ການຍົກຍ້າຍ' : 'Transfer',
+        title: `${formatDepartmentCode(tr.fromDepartmentId)} → ${formatDepartmentCode(tr.toDepartmentId)}`,
+        departmentId: tr.departmentId,
+        status: tr.status,
+        createdBy: tr.createdBy,
+        createdAt: tr.createdAt
+      })
     );
     leaveRequests.forEach((lr) =>
-      items.push({ id: lr.id, collection: 'leave_requests', moduleLabel: 'Leave', title: `${lr.daysRequested}d · ${lr.reason}`, departmentId: lr.departmentId, status: lr.status, createdBy: lr.createdBy, createdAt: lr.createdAt })
+      items.push({
+        id: lr.id,
+        collection: 'leave_requests',
+        moduleKey: 'LEAVE',
+        moduleLabel: isLo ? 'ການລາພັກ' : 'Leave',
+        title: `${formatDays(lr.daysRequested, lang)} · ${lr.reason}`,
+        departmentId: lr.departmentId,
+        status: lr.status,
+        createdBy: lr.createdBy,
+        createdAt: lr.createdAt
+      })
     );
     overtimeRequests.forEach((ot) =>
-      items.push({ id: ot.id, collection: 'overtime_requests', moduleLabel: 'Overtime', title: `${ot.otDate} (${ot.requestedHours}h)`, departmentId: ot.departmentId, status: ot.status, createdBy: ot.createdBy, createdAt: ot.createdAt })
+      items.push({
+        id: ot.id,
+        collection: 'overtime_requests',
+        moduleKey: 'OVERTIME',
+        moduleLabel: isLo ? 'ລ່ວງເວລາ (OT)' : 'Overtime',
+        title: `${ot.otDate} (${formatHours(ot.requestedHours, lang)})`,
+        departmentId: ot.departmentId,
+        status: ot.status,
+        createdBy: ot.createdBy,
+        createdAt: ot.createdAt
+      })
     );
     documents.forEach((d) =>
-      items.push({ id: d.id, collection: 'documents', moduleLabel: 'Document', title: `${d.registrationNumber} · ${d.title}`, departmentId: d.departmentId, status: d.status, createdBy: d.createdBy, createdAt: d.createdAt })
+      items.push({
+        id: d.id,
+        collection: 'documents',
+        moduleKey: 'DOCUMENT',
+        moduleLabel: isLo ? 'ເອກະສານ' : 'Document',
+        title: `${d.registrationNumber} · ${d.title}`,
+        departmentId: d.departmentId,
+        status: d.status,
+        createdBy: d.createdBy,
+        createdAt: d.createdAt
+      })
     );
     purchaseRequests.forEach((p) =>
-      items.push({ id: p.id, collection: 'purchase_requests', moduleLabel: 'Procurement', title: `${p.prNumber} · ${p.purpose}`, departmentId: p.departmentId, status: p.status, createdBy: p.createdBy, createdAt: p.createdAt })
+      items.push({
+        id: p.id,
+        collection: 'purchase_requests',
+        moduleKey: 'PROCUREMENT',
+        moduleLabel: isLo ? 'ການຈັດຊື້' : 'Procurement',
+        title: `${p.prNumber} · ${p.purpose}`,
+        departmentId: p.departmentId,
+        status: p.status,
+        createdBy: p.createdBy,
+        createdAt: p.createdAt
+      })
     );
     vehicleBookings.forEach((v) =>
-      items.push({ id: v.id, collection: 'vehicle_bookings', moduleLabel: 'Fleet', title: v.purpose || v.vehicleId, departmentId: v.departmentId, status: v.status, createdBy: v.createdBy, createdAt: v.createdAt })
+      items.push({
+        id: v.id,
+        collection: 'vehicle_bookings',
+        moduleKey: 'FLEET',
+        moduleLabel: isLo ? 'ພາຫະນະ' : 'Fleet',
+        title: v.purpose || v.vehicleId,
+        departmentId: v.departmentId,
+        status: v.status,
+        createdBy: v.createdBy,
+        createdAt: v.createdAt
+      })
     );
     return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [transfers, leaveRequests, overtimeRequests, documents, purchaseRequests, vehicleBookings]);
+  }, [transfers, leaveRequests, overtimeRequests, documents, purchaseRequests, vehicleBookings, isLo, lang]);
 
   const pendingItems = unifiedItems.filter((i) =>
     ['SUBMITTED', 'REGISTERED', 'IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW', 'ACTUAL_CONFIRMED', 'BUDGET_REVIEW', 'FLEET_REVIEW'].includes(i.status)
@@ -123,17 +186,17 @@ export const UnifiedPortalAndInbox: React.FC<{
       approvedBy: profile.uid,
       updatedAt: new Date().toISOString()
     });
-    await writeAuditLog(profile, `INBOX_${decision}`, item.moduleLabel.toUpperCase(), item.id, 'SUCCESS', item.title, item.departmentId);
-    pushToast('success', `${item.moduleLabel} ${decision}`);
+    await writeAuditLog(profile, `INBOX_${decision}`, item.moduleKey, item.id, 'SUCCESS', item.title, item.departmentId);
+    pushToast('success', `${item.moduleLabel}: ${translateStatus(decision, lang)}`);
   };
 
   if (mode === 'approvals') {
     const displayed = inboxTab === 'pending' ? pendingItems : inboxTab === 'mine' ? mySubmitted : completedItems;
     const cols: Array<ColumnDef<UnifiedApprovalItem>> = [
-      { key: 'mod', header: 'Module', render: (r) => <span className="font-semibold">{r.moduleLabel}</span> },
-      { key: 'title', header: 'Request Summary', render: (r) => r.title },
-      { key: 'dept', header: t('common.department'), render: (r) => <span className="font-mono-tabular">{r.departmentId}</span> },
-      { key: 'date', header: 'Submitted', render: (r) => formatVientianeDate(r.createdAt) },
+      { key: 'mod', header: isLo ? 'ໂມດູນ' : 'Module', render: (r) => <span className="font-semibold">{r.moduleLabel}</span> },
+      { key: 'title', header: isLo ? 'ລາຍລະອຽດຄຳຮ້ອງ' : 'Request Summary', render: (r) => r.title },
+      { key: 'dept', header: t('common.department'), render: (r) => <span className="font-mono-tabular">{formatDepartmentCode(r.departmentId)}</span> },
+      { key: 'date', header: isLo ? 'ວັນທີສົ່ງ' : 'Submitted', render: (r) => formatVientianeDate(r.createdAt) },
       { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
       {
         key: 'act',
@@ -141,9 +204,9 @@ export const UnifiedPortalAndInbox: React.FC<{
         render: (r) =>
           isApprover && pendingItems.some((p) => p.id === r.id) ? (
             <div className="flex gap-1">
-              <Button size="sm" onClick={() => handleDecision(r, 'APPROVED')}>Approve</Button>
-              <Button size="sm" variant="outline" onClick={() => handleDecision(r, 'RETURNED')}>Return</Button>
-              <Button size="sm" variant="ghost" onClick={() => handleDecision(r, 'REJECTED')}>Reject</Button>
+              <Button size="sm" onClick={() => handleDecision(r, 'APPROVED')}>{t('common.approve')}</Button>
+              <Button size="sm" variant="outline" onClick={() => handleDecision(r, 'RETURNED')}>{isLo ? 'ສົ່ງຄືນແກ້ໄຂ' : 'Return'}</Button>
+              <Button size="sm" variant="ghost" onClick={() => handleDecision(r, 'REJECTED')}>{t('common.reject')}</Button>
             </div>
           ) : (
             '—'
@@ -157,26 +220,34 @@ export const UnifiedPortalAndInbox: React.FC<{
           tone="amber"
           icon={<Inbox className="w-5 h-5" />}
           title={t('modules.approvals')}
-          subtitle="Centralized cross-module workflow queue scoped by department and role"
-          rightContent={<StatusBadge status="ACTIVE" label={`${pendingItems.length} Pending`} />}
+          subtitle={
+            isLo
+              ? 'ຄິວອະນຸມັດລວມທຸກໂມດູນ ຄວບຄຸມຕາມຂອບເຂດພະແນກ ແລະ ບົດບາດ'
+              : 'Centralized cross-module workflow queue scoped by department and role'
+          }
+          rightContent={
+            <div className="px-3 py-1.5 rounded-md bg-white/95 dark:bg-slate-900/95 border border-white/40 dark:border-slate-700 shadow-xs">
+              <StatusBadge status="ACTIVE" label={isLo ? `ລໍຖ້າ ${pendingItems.length} ລາຍການ` : `${pendingItems.length} Pending`} />
+            </div>
+          }
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <KpiCard title={lang === 'lo' ? 'ຄຳຮ້ອງທັງໝົດໃນຄິວ' : 'Total Queue Items'} value={unifiedItems.length} tone="primary" icon={<Inbox className="w-4 h-4" />} />
-          <KpiCard title={lang === 'lo' ? 'ລໍຖ້າກວດສອບ/ອະນຸມັດ' : 'Pending Review'} value={pendingItems.length} tone="warning" icon={<Clock className="w-4 h-4" />} />
-          <KpiCard title={lang === 'lo' ? 'ອະນຸມັດ/ສຳເລັດແລ້ວ' : 'Approved / Completed'} value={completedItems.length} tone="success" icon={<FileCheck className="w-4 h-4" />} />
-          <KpiCard title={lang === 'lo' ? 'ສົ່ງໂດຍຂ້ອຍ' : 'Submitted By Me'} value={mySubmitted.length} tone="indigo" icon={<Send className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ຄຳຮ້ອງທັງໝົດໃນຄິວ' : 'Total Queue Items'} value={unifiedItems.length} tone="primary" icon={<Inbox className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ລໍຖ້າກວດສອບ/ອະນຸມັດ' : 'Pending Review'} value={pendingItems.length} tone="warning" icon={<Clock className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ອະນຸມັດ/ສຳເລັດແລ້ວ' : 'Approved / Completed'} value={completedItems.length} tone="success" icon={<FileCheck className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ສົ່ງໂດຍຂ້ອຍ' : 'Submitted By Me'} value={mySubmitted.length} tone="indigo" icon={<Send className="w-4 h-4" />} />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <ModuleBarChartCard
-            title={lang === 'lo' ? 'ຄຳຮ້ອງຕາມໂມດູນ' : 'Workflow Queue by Module'}
+            title={isLo ? 'ຄຳຮ້ອງຕາມໂມດູນ' : 'Workflow Queue by Module'}
             data={aggregateCounts(unifiedItems, (i) => i.moduleLabel)}
             color="#0755AD"
             accent="amber"
           />
           <ModulePieChartCard
-            title={lang === 'lo' ? 'ຄຳຮ້ອງຕາມສະຖານະ' : 'Workflow Queue by Status'}
+            title={isLo ? 'ຄຳຮ້ອງຕາມສະຖານະ' : 'Workflow Queue by Status'}
             data={aggregateCounts(unifiedItems, (i) => i.status)}
             accent="blue"
           />
@@ -186,9 +257,9 @@ export const UnifiedPortalAndInbox: React.FC<{
           activeId={inboxTab}
           onChange={setInboxTab}
           items={[
-            { id: 'pending', label: `Pending My Review (${pendingItems.length})` },
-            { id: 'mine', label: `Submitted By Me (${mySubmitted.length})` },
-            { id: 'completed', label: `Approved / Completed (${completedItems.length})` }
+            { id: 'pending', label: isLo ? `ລໍຖ້າຂ້ອຍກວດສອບ (${pendingItems.length})` : `Pending My Review (${pendingItems.length})` },
+            { id: 'mine', label: isLo ? `ສົ່ງໂດຍຂ້ອຍ (${mySubmitted.length})` : `Submitted By Me (${mySubmitted.length})` },
+            { id: 'completed', label: isLo ? `ອະນຸມັດ / ສຳເລັດແລ້ວ (${completedItems.length})` : `Approved / Completed (${completedItems.length})` }
           ]}
         />
 
@@ -209,36 +280,42 @@ export const UnifiedPortalAndInbox: React.FC<{
         tone="teal"
         icon={<UserCheck className="w-5 h-5" />}
         title={t('modules.portal')}
-        subtitle={`${profile.displayName} · ${profile.email} · ${profile.departmentId}`}
+        subtitle={`${profile.displayName} · ${profile.email} · ${formatDepartmentCode(profile.departmentId)}`}
         rightContent={
           <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => onNavigate('approvals')}>
-            <CheckCircle2 className="w-4 h-4" /> My Approval Inbox ({mySubmitted.length})
+            <CheckCircle2 className="w-4 h-4" /> {isLo ? `ກ່ອງອະນຸມັດຂອງຂ້ອຍ (${mySubmitted.length})` : `My Approval Inbox (${mySubmitted.length})`}
           </Button>
         }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard title="My Attendance Logs" value={myAttendance.length} tone="success" icon={<Clock className="w-4 h-4" />} />
-        <KpiCard title="My Submitted Requests" value={mySubmitted.length} tone="info" icon={<Send className="w-4 h-4" />} />
-        <KpiCard title="My Payslips" value={myPayslips.length} subtitle={myPayslips[0] ? formatLak(myPayslips[0].netSalaryLak) : '—'} tone="teal" icon={<Banknote className="w-4 h-4" />} />
-        <KpiCard title="My Assigned Assets" value={myAssets.length} tone="indigo" icon={<Laptop className="w-4 h-4" />} />
+        <KpiCard title={isLo ? 'ບັນທຶກເຂົ້າ-ອອກວຽກຂອງຂ້ອຍ' : 'My Attendance Logs'} value={myAttendance.length} tone="success" icon={<Clock className="w-4 h-4" />} />
+        <KpiCard title={isLo ? 'ຄຳຮ້ອງທີ່ຂ້ອຍສົ່ງ' : 'My Submitted Requests'} value={mySubmitted.length} tone="info" icon={<Send className="w-4 h-4" />} />
+        <KpiCard
+          title={isLo ? 'ໃບເງິນເດືອນຂອງຂ້ອຍ' : 'My Payslips'}
+          value={myPayslips.length}
+          subtitle={myPayslips[0] ? formatCurrencyLak(myPayslips[0].netSalaryLak, lang) : '—'}
+          tone="teal"
+          icon={<Banknote className="w-4 h-4" />}
+        />
+        <KpiCard title={isLo ? 'ຊັບສິນທີ່ມອບໝາຍໃຫ້ຂ້ອຍ' : 'My Assigned Assets'} value={myAssets.length} tone="indigo" icon={<Laptop className="w-4 h-4" />} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <ModulePieChartCard
-          title={lang === 'lo' ? 'ການລົງເວລາຂອງຂ້ອຍຕາມຊ່ອງທາງ' : 'My Attendance by Method'}
+          title={isLo ? 'ການລົງເວລາຂອງຂ້ອຍຕາມຊ່ອງທາງ' : 'My Attendance by Method'}
           data={aggregateCounts(myAttendance, (a) => a.sourceMethod)}
           accent="teal"
         />
         <ModuleBarChartCard
-          title={lang === 'lo' ? 'ກິດຈະກຳຂອງຂ້ອຍຕາມໂມດູນ' : 'My Activity Summary'}
+          title={isLo ? 'ກິດຈະກຳຂອງຂ້ອຍຕາມໂມດູນ' : 'My Activity Summary'}
           data={[
-            { name: 'Attendance', value: myAttendance.length },
-            { name: 'Requests', value: mySubmitted.length },
-            { name: 'Payslips', value: myPayslips.length },
-            { name: 'KPI', value: kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length },
-            { name: 'Travel', value: businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length },
-            { name: 'Assets', value: myAssets.length }
+            { name: isLo ? 'ເຂົ້າ-ອອກວຽກ' : 'Attendance', value: myAttendance.length },
+            { name: isLo ? 'ຄຳຮ້ອງ' : 'Requests', value: mySubmitted.length },
+            { name: isLo ? 'ໃບເງິນເດືອນ' : 'Payslips', value: myPayslips.length },
+            { name: isLo ? 'ປະເມີນ KPI' : 'KPI', value: kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length },
+            { name: isLo ? 'ເດີນທາງວຽກ' : 'Travel', value: businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length },
+            { name: isLo ? 'ຊັບສິນ' : 'Assets', value: myAssets.length }
           ].filter((d) => d.value > 0)}
           color="#15966B"
           accent="emerald"
@@ -249,51 +326,51 @@ export const UnifiedPortalAndInbox: React.FC<{
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-[#0B2447] dark:text-slate-100">
-            {lang === 'lo' ? 'ຂໍ້ມູນປະຫວັດພະນັກງານ (Employee Profile)' : 'My Employee Profile'}
+            {isLo ? 'ຂໍ້ມູນປະຫວັດພະນັກງານ' : 'My Employee Profile'}
           </h3>
           {selfEmp && <StatusBadge status={selfEmp.employmentStatus} />}
         </div>
         {!selfEmp ? (
-          <p className="text-xs text-slate-500">
-            {lang === 'lo'
-              ? 'ຍັງບໍ່ພົບຂໍ້ມູນ EmployeeRecord ທີ່ເຊື່ອມໂຍງກັບບັນຊີນີ້'
+          <p className="text-xs text-slate-700 dark:text-slate-300">
+            {isLo
+              ? 'ຍັງບໍ່ພົບຂໍ້ມູນທະບຽນພະນັກງານທີ່ເຊື່ອມໂຍງກັບບັນຊີນີ້ເທື່ອ.'
               : 'No linked EmployeeRecord found for this account yet.'}
           </p>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div>
-              <span className="text-slate-500">{lang === 'lo' ? 'ລະຫັດພະນັກງານ:' : 'Employee Code:'}</span>{' '}
+              <span className="text-slate-700 dark:text-slate-300">{isLo ? 'ລະຫັດພະນັກງານ:' : 'Employee Code:'}</span>{' '}
               <strong className="font-mono-tabular">{selfEmp.employeeCode}</strong>
             </div>
             <div>
-              <span className="text-slate-500">{lang === 'lo' ? 'ຊື່ ແລະ ນາມສະກຸນ:' : 'Full Name:'}</span>{' '}
+              <span className="text-slate-700 dark:text-slate-300">{isLo ? 'ຊື່ ແລະ ນາມສະກຸນ:' : 'Full Name:'}</span>{' '}
               <strong>{selfEmp.fullNameLo}</strong>
             </div>
             <div>
-              <span className="text-slate-500">{lang === 'lo' ? 'ເພດ (Gender):' : 'Gender:'}</span>{' '}
+              <span className="text-slate-700 dark:text-slate-300">{isLo ? 'ເພດ:' : 'Gender:'}</span>{' '}
               <strong>{formatGenderLabel(selfEmp.gender, lang)}</strong>
             </div>
             <div>
-              <span className="text-slate-500">{lang === 'lo' ? 'ອາຍຸ (Age):' : 'Calculated Age:'}</span>{' '}
+              <span className="text-slate-700 dark:text-slate-300">{isLo ? 'ອາຍຸ:' : 'Calculated Age:'}</span>{' '}
               <strong className="font-mono-tabular">
                 {(() => {
                   const calculatedAge = computeAgeYears(selfEmp.birthDate, selfEmp.ageYears);
                   if (calculatedAge === null) return '—';
-                  const unit = lang === 'lo' ? 'ປີ' : 'yrs';
+                  const unit = isLo ? 'ປີ' : 'yrs';
                   return `${calculatedAge} ${unit}${selfEmp.birthDate ? ` (${formatVientianeDate(selfEmp.birthDate)})` : ''}`;
                 })()}
               </strong>
             </div>
             <div>
-              <span className="text-slate-500">{lang === 'lo' ? 'ພະແນກ:' : 'Department:'}</span>{' '}
-              <strong className="font-mono-tabular">{selfEmp.departmentId}</strong>
+              <span className="text-slate-700 dark:text-slate-300">{isLo ? 'ພະແນກ:' : 'Department:'}</span>{' '}
+              <strong className="font-mono-tabular">{formatDepartmentCode(selfEmp.departmentId)}</strong>
             </div>
             <div>
-              <span className="text-slate-500">{lang === 'lo' ? 'ຕຳແໜ່ງ:' : 'Position:'}</span>{' '}
+              <span className="text-slate-700 dark:text-slate-300">{isLo ? 'ຕຳແໜ່ງ:' : 'Position:'}</span>{' '}
               <strong>{selfEmp.jobPositionTitle || '—'}</strong>
             </div>
             <div className="col-span-2">
-              <span className="text-slate-500">{lang === 'lo' ? 'ການສຶກສາ (Education):' : 'Education:'}</span>{' '}
+              <span className="text-slate-700 dark:text-slate-300">{isLo ? 'ການສຶກສາ:' : 'Education:'}</span>{' '}
               <strong>{formatEmployeeEducation(selfEmp.educationLevel, selfEmp.generalEducation)}</strong>
             </div>
           </div>
@@ -302,14 +379,16 @@ export const UnifiedPortalAndInbox: React.FC<{
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-3">
-          <h3 className="text-sm font-semibold">My Recent Payslips</h3>
+          <h3 className="text-sm font-semibold">{isLo ? 'ໃບເງິນເດືອນຫຼ້າສຸດຂອງຂ້ອຍ' : 'My Recent Payslips'}</h3>
           {myPayslips.length === 0 ? (
-            <p className="text-xs text-slate-500">No payslips released to your account yet.</p>
+            <p className="text-xs text-slate-700 dark:text-slate-300">
+              {isLo ? 'ຍັງບໍ່ມີໃບເງິນເດືອນທີ່ອອກໃຫ້ບັນຊີຂອງທ່ານເທື່ອ.' : 'No payslips released to your account yet.'}
+            </p>
           ) : (
             myPayslips.slice(0, 5).map((p) => (
               <div key={p.id} className="flex justify-between text-xs border-b border-slate-100 dark:border-slate-800 pb-2">
                 <span className="font-mono-tabular">{p.periodCode}</span>
-                <span className="font-mono-tabular font-semibold">{formatLak(p.netSalaryLak)}</span>
+                <span className="font-mono-tabular font-semibold">{formatCurrencyLak(p.netSalaryLak, lang)}</span>
                 <StatusBadge status={p.status} />
               </div>
             ))
@@ -317,11 +396,15 @@ export const UnifiedPortalAndInbox: React.FC<{
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-3">
-          <h3 className="text-sm font-semibold">My KPI & Travel Summary</h3>
-          <p className="text-xs text-slate-500">
-            KPI Evaluations: {kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length} · Business Trips: {businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length}
+          <h3 className="text-sm font-semibold">{isLo ? 'ສະຫຼຸບ KPI ແລະ ການເດີນທາງໄປວຽກຂອງຂ້ອຍ' : 'My KPI & Travel Summary'}</h3>
+          <p className="text-xs text-slate-700 dark:text-slate-300">
+            {isLo
+              ? `ການປະເມີນ KPI: ${kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length} · ການເດີນທາງໄປວຽກ: ${businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length}`
+              : `KPI Evaluations: ${kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length} · Business Trips: ${businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length}`}
           </p>
-          <p className="text-xs text-slate-500">Active Contracts in Department: {contracts.length}</p>
+          <p className="text-xs text-slate-700 dark:text-slate-300">
+            {isLo ? `ສັນຍາທີ່ມີຜົນບັງຄັບໃຊ້ໃນພະແນກ: ${contracts.length}` : `Active Contracts in Department: ${contracts.length}`}
+          </p>
         </div>
       </div>
     </div>

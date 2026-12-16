@@ -6,6 +6,7 @@ import { auth, testFirestoreConnection } from './firebase';
 import {
   buildDeptConstraints,
   ensureUserProfileAndSeedOrg,
+  formatDepartmentCode,
   subscribeScopedCollection,
   updateScopedDoc,
   writeAuditLog
@@ -38,6 +39,7 @@ import type {
   IntegrationEventRecord,
   JobPosition,
   KpiEvaluationRecord,
+  KpiWeightConfigRecord,
   LanguageCode,
   LeaveBalanceRecord,
   LeaveRequestRecord,
@@ -62,6 +64,9 @@ import type {
 } from './types/enterprise';
 
 // Lazy-loaded enterprise modules for fast initial paint & clean bundle splitting
+const UnifiedModuleHub = React.lazy(() =>
+  import('./features/hub/UnifiedModuleHub').then((m) => ({ default: m.UnifiedModuleHub }))
+);
 const ExecutiveDashboard = React.lazy(() =>
   import('./features/dashboard/ExecutiveDashboard').then((m) => ({ default: m.ExecutiveDashboard }))
 );
@@ -91,10 +96,17 @@ export default function App() {
   const [profile, setProfile] = React.useState<UserProfile | null>(null);
   const [authError, setAuthError] = React.useState<string | null>(null);
 
-  const [activeModule, setActiveModule] = React.useState<MainModuleId>('dashboard');
+  const [activeModule, setActiveModule] = React.useState<MainModuleId>('hub');
   const [activeHrmSub, setActiveHrmSub] = React.useState<HrmSubmoduleId>('hr-overview');
   const [selectedDepartment, setSelectedDepartment] = React.useState<string>('ALL');
   const [globalSearch, setGlobalSearch] = React.useState('');
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = React.useState(false);
+
+  React.useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   // Live Scoped Firestore Collections
   const [units, setUnits] = React.useState<OrganizationalUnit[]>([]);
@@ -121,6 +133,7 @@ export default function App() {
   const [payrollPolicies, setPayrollPolicies] = React.useState<PayrollPolicyRecord[]>([]);
   const [payrollRecords, setPayrollRecords] = React.useState<PayrollRecordItem[]>([]);
   const [kpiEvaluations, setKpiEvaluations] = React.useState<KpiEvaluationRecord[]>([]);
+  const [kpiWeightConfigs, setKpiWeightConfigs] = React.useState<KpiWeightConfigRecord[]>([]);
   const [trainingEnrollments, setTrainingEnrollments] = React.useState<TrainingEnrollmentRecord[]>([]);
   const [employeeSkills, setEmployeeSkills] = React.useState<EmployeeSkillRecord[]>([]);
   const [benefitRequests, setBenefitRequests] = React.useState<BenefitRequestRecord[]>([]);
@@ -153,14 +166,21 @@ export default function App() {
       }
       if (!fbUser.emailVerified) {
         setProfile(null);
-        setAuthError('Verified Google email is required to access LHSE Enterprise System.');
+        setAuthError(
+          i18n.language === 'en'
+            ? 'Verified Google email is required to access LHSE Enterprise System.'
+            : 'ຕ້ອງໃຊ້ບັນຊີອີເມວ Google ທີ່ຢືນຢັນແລ້ວ ເພື່ອເຂົ້າໃຊ້ງານລະບົບອົງກອນ.'
+        );
         setAuthReady(true);
         return;
       }
       try {
         const conn = await testFirestoreConnection();
         if (!conn.connected) {
-          setAuthError(conn.message || 'Firestore connection unavailable');
+          setAuthError(
+            conn.message ||
+              (i18n.language === 'en' ? 'Firestore connection unavailable' : 'ບໍ່ສາມາດເຊື່ອມຕໍ່ຖານຂໍ້ມູນໄດ້')
+          );
           setAuthReady(true);
           return;
         }
@@ -170,7 +190,13 @@ export default function App() {
         setSelectedDepartment(isCross ? 'ALL' : loadedProfile.departmentId);
         setAuthError(null);
       } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Unable to load enterprise profile');
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : i18n.language === 'en'
+            ? 'Unable to load enterprise profile'
+            : 'ບໍ່ສາມາດໂຫຼດຂໍ້ມູນບັນຊີຜູ້ໃຊ້ໄດ້'
+        );
       } finally {
         setAuthReady(true);
       }
@@ -190,7 +216,9 @@ export default function App() {
     const isPayrollAuth = isSuper || ['PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(profile.roleTemplate);
 
     const unsubs: Array<() => void> = [
-      subscribeScopedCollection<OrganizationalUnit>('organizational_units', orgScope, setUnits),
+      subscribeScopedCollection<OrganizationalUnit>('organizational_units', orgScope, (rows) =>
+        setUnits(rows.map((u) => ({ ...u, code: formatDepartmentCode(u.code) })))
+      ),
       subscribeScopedCollection<OfficeRecord>('offices', orgScope, setOffices),
       subscribeScopedCollection<JobPosition>('job_positions', orgScope, setPositions),
       subscribeScopedCollection<ReportingRelationship>('reporting_relationships', orgScope, setRelationships),
@@ -200,6 +228,7 @@ export default function App() {
       subscribeScopedCollection<HolidayRecord>('holidays', orgScope, setHolidays),
       subscribeScopedCollection<LeaveTypeRecord>('leave_types', orgScope, setLeaveTypes),
       subscribeScopedCollection<PayrollPolicyRecord>('payroll_policies', orgScope, setPayrollPolicies),
+      subscribeScopedCollection<KpiWeightConfigRecord>('kpi_weight_configs', orgScope, setKpiWeightConfigs),
       subscribeScopedCollection<SupplierRecord>('suppliers', orgScope, setSuppliers),
       subscribeScopedCollection<VehicleRecord>('vehicles', orgScope, setVehicles),
       subscribeScopedCollection<SystemSettingRecord>('system_settings', orgScope, setSystemSettings),
@@ -358,7 +387,10 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 flex items-center justify-center p-6">
         <div className="max-w-md w-full space-y-4">
-          <ErrorState title="Account Disabled" message={t('auth.disabledNotice')} />
+          <ErrorState
+            title={lang === 'lo' ? 'ບັນຊີຖືກລະງັບການໃຊ້ງານ' : 'Account Disabled'}
+            message={t('auth.disabledNotice')}
+          />
           <Button variant="outline" onClick={handleSignOut}>
             {t('auth.signOut')}
           </Button>
@@ -368,7 +400,31 @@ export default function App() {
   }
 
   return (
-    <AppShell
+    <>
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm flex items-center justify-center gap-3">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+          <button
+            type="button"
+            onClick={() => setGmpQuotaExceeded(false)}
+            className="text-xs font-semibold text-amber-900 hover:text-amber-950 underline shrink-0 cursor-pointer"
+          >
+            {lang === 'lo' ? 'ປິດ' : 'Dismiss'}
+          </button>
+        </div>
+      )}
+      <AppShell
       profile={profile}
       units={units}
       activeModule={activeModule}
@@ -387,6 +443,45 @@ export default function App() {
       onSignOut={handleSignOut}
     >
       <Suspense fallback={<LoadingSkeleton rows={6} />}>
+        {activeModule === 'hub' && (
+          <UnifiedModuleHub
+            profile={profile}
+            lang={lang}
+            selectedDepartment={selectedDepartment}
+            globalSearch={globalSearch}
+            onNavigate={handleNavigate}
+            units={units}
+            offices={offices}
+            positions={positions}
+            employees={employees}
+            employmentContracts={employmentContracts}
+            transfers={transfers}
+            appointments={appointments}
+            attendanceEvents={attendanceEvents}
+            devices={devices}
+            shifts={shifts}
+            holidays={holidays}
+            leaveRequests={leaveRequests}
+            overtimeRequests={overtimeRequests}
+            payrollRecords={payrollRecords}
+            kpiEvaluations={kpiEvaluations}
+            trainingEnrollments={trainingEnrollments}
+            benefitRequests={benefitRequests}
+            businessTrips={businessTrips}
+            documents={documents}
+            purchaseRequests={purchaseRequests}
+            suppliers={suppliers}
+            contracts={contracts}
+            assets={assets}
+            vehicles={vehicles}
+            vehicleBookings={vehicleBookings}
+            importJobs={importJobs}
+            users={users}
+            auditLogs={auditLogs}
+            systemSettings={systemSettings}
+          />
+        )}
+
         {activeModule === 'dashboard' && (
           <ExecutiveDashboard
             profile={profile}
@@ -394,6 +489,8 @@ export default function App() {
             units={units}
             employees={employees}
             attendanceEvents={attendanceEvents}
+            devices={devices}
+            deviceSyncLogs={deviceSyncLogs}
             leaveRequests={leaveRequests}
             overtimeRequests={overtimeRequests}
             payrollRecords={payrollRecords}
@@ -408,6 +505,7 @@ export default function App() {
             benefitRequests={benefitRequests}
             kpiEvaluations={kpiEvaluations}
             selectedDepartment={selectedDepartment}
+            onOpenAttendanceMonitor={() => handleNavigate('hrm', 'attendance')}
           />
         )}
 
@@ -442,6 +540,7 @@ export default function App() {
             payrollPolicies={payrollPolicies}
             payrollRecords={payrollRecords}
             kpiEvaluations={kpiEvaluations}
+            kpiWeightConfigs={kpiWeightConfigs}
             trainingEnrollments={trainingEnrollments}
             employeeSkills={employeeSkills}
             benefitRequests={benefitRequests}
@@ -485,6 +584,7 @@ export default function App() {
             profile={profile}
             lang={lang}
             selectedDepartment={selectedDepartment}
+            units={units}
             employees={employees}
             attendanceEvents={attendanceEvents}
             leaveRequests={leaveRequests}
@@ -496,6 +596,10 @@ export default function App() {
             contracts={contracts}
             assets={assets}
             vehicles={vehicles}
+            departmentBudgets={departmentBudgets}
+            businessTrips={businessTrips}
+            trainingEnrollments={trainingEnrollments}
+            benefitRequests={benefitRequests}
           />
         )}
 
@@ -543,6 +647,7 @@ export default function App() {
           />
         )}
       </Suspense>
-    </AppShell>
+      </AppShell>
+    </>
   );
 }

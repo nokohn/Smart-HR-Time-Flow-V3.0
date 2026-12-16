@@ -23,7 +23,13 @@ export const LoginPage: React.FC<{
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Sign-in cancelled or failed');
+      setLocalError(
+        err instanceof Error
+          ? err.message
+          : lang === 'lo'
+          ? 'ການເຂົ້າສູ່ລະບົບຖືກຍົກເລີກ ຫຼື ລົ້ມເຫຼວ'
+          : 'Sign-in cancelled or failed'
+      );
     } finally {
       setLoading(false);
     }
@@ -43,9 +49,14 @@ export const LoginPage: React.FC<{
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={onToggleLang}>
             <Globe className="w-4 h-4" />
-            <span>{lang === 'lo' ? 'LO / EN' : 'EN / LO'}</span>
+            <span>{lang === 'lo' ? 'ພາສາລາວ' : 'English'}</span>
           </Button>
-          <Button variant="outline" size="sm" onClick={onToggleTheme} aria-label="Toggle theme">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onToggleTheme}
+            aria-label={theme === 'light' ? t('common.darkTheme') : t('common.lightTheme')}
+          >
             {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
           </Button>
         </div>
@@ -59,14 +70,14 @@ export const LoginPage: React.FC<{
           <h1 className="text-2xl font-bold text-[#0B2447] dark:text-slate-100 leading-snug">
             {t('auth.signInTitle')}
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
             {t('auth.signInSubtitle')}
           </p>
         </div>
 
         <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-4">
           {activeError && (
-            <div className="p-3.5 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-[#D64545] dark:text-rose-300">
+            <div className="p-3.5 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-medium text-[#C52828] dark:text-rose-200">
               {activeError}
             </div>
           )}
@@ -82,14 +93,14 @@ export const LoginPage: React.FC<{
             <span>{loading ? t('auth.signingIn') : t('auth.signInGoogle')}</span>
           </Button>
 
-          <div className="flex items-start gap-2.5 text-xs text-slate-500 dark:text-slate-400 pt-2">
-            <ShieldCheck className="w-4 h-4 text-[#15966B] shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 pt-2">
+            <ShieldCheck className="w-4 h-4 text-[#0D7A56] dark:text-emerald-400 shrink-0 mt-0.5" />
             <span>{t('auth.securityNotice')}</span>
           </div>
         </div>
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto text-center text-xs text-slate-500 dark:text-slate-400">
+      <footer className="max-w-5xl w-full mx-auto text-center text-xs font-medium text-slate-700 dark:text-slate-300">
         {t('app.orgName')} · {t('app.timezone')} · {t('app.currency')}
       </footer>
     </div>

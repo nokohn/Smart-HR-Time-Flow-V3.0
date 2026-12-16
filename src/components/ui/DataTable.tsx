@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { Button, EmptyState, LoadingSkeleton } from './EnterpriseUI';
 
@@ -16,18 +17,19 @@ export const Pagination: React.FC<{
   totalPages: number;
   onPageChange: (nextPage: number) => void;
 }> = ({ page, totalPages, onPageChange }) => {
+  const { t } = useTranslation();
   if (totalPages <= 1) return null;
   return (
-    <div className="flex items-center justify-between pt-3 text-xs text-slate-600 dark:text-slate-400">
+    <div className="flex items-center justify-between pt-3 text-xs font-medium text-slate-700 dark:text-slate-200">
       <span className="font-mono-tabular">
-        Page {page} / {totalPages}
+        {t('common.pageOf', { page, total: totalPages })}
       </span>
       <div className="flex items-center gap-2">
         <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
-          Prev
+          {t('common.previous')}
         </Button>
         <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => onPageChange(page + 1)}>
-          Next
+          {t('common.next')}
         </Button>
       </div>
     </div>
@@ -40,7 +42,7 @@ export function DataTable<T>({
   columns,
   keyExtractor,
   loading = false,
-  emptyTitle = 'NO_DATA',
+  emptyTitle,
   emptyDescription,
   pageSize = 15,
   onRowClick
@@ -54,6 +56,7 @@ export function DataTable<T>({
   pageSize?: number;
   onRowClick?: (row: T) => void;
 }) {
+  const { t } = useTranslation();
   const [sortKey, setSortKey] = React.useState<string | null>(null);
   const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('asc');
   const [page, setPage] = React.useState(1);
@@ -82,20 +85,20 @@ export function DataTable<T>({
   const pagedData = sortedData.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   if (loading) return <LoadingSkeleton rows={5} />;
-  if (data.length === 0) return <EmptyState title={emptyTitle} description={emptyDescription} />;
+  if (data.length === 0) return <EmptyState title={emptyTitle || t('common.noData')} description={emptyDescription} />;
 
   return (
     <div className="space-y-2">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto">
         <table className="w-full border-collapse text-left text-sm">
           <thead>
-            <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60">
+            <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90">
               {columns.map((col) => {
                 const isSorted = sortKey === col.key;
                 return (
                   <th
                     key={col.key}
-                    className={`px-4 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap ${
+                    className={`px-4 py-3 text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap ${
                       col.align === 'right' ? 'text-right' : 'text-left'
                     }`}
                   >
@@ -143,7 +146,7 @@ export function DataTable<T>({
                 {columns.map((col) => (
                   <td
                     key={col.key}
-                    className={`px-4 py-2 text-xs text-slate-800 dark:text-slate-200 ${
+                    className={`px-4 py-2.5 text-sm text-slate-900 dark:text-slate-100 ${
                       col.align === 'right' ? 'text-right font-mono-tabular' : 'text-left'
                     }`}
                   >

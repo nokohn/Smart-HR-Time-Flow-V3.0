@@ -19,6 +19,7 @@ import {
 } from '../../components/charts/ModuleAnalyticsSection';
 import {
   apiFetch,
+  formatDepartmentCode,
   saveScopedDoc,
   updateScopedDoc,
   writeAuditLog
@@ -30,6 +31,7 @@ import {
   normalizeLaoText
 } from '../../utils/demographics';
 import { useToast } from '../../hooks/useToast';
+import { translateDomainEnum, translateStatus } from '../../utils/laoLabels';
 import type {
   EmployeeRecord,
   ImportJobRecord,
@@ -63,6 +65,7 @@ export const DataImportCenter: React.FC<{
 }> = ({ profile, lang, existingEmployees, importJobs }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
+  const isLo = lang === 'lo';
 
   const [importMode, setImportMode] = React.useState<ImportJobRecord['importMode']>('SKIP_DUPLICATES');
   const [parsing, setParsing] = React.useState(false);
@@ -93,7 +96,7 @@ export const DataImportCenter: React.FC<{
             id: e.id,
             email: e.email,
             fullNameLo: e.fullNameLo,
-            departmentId: e.departmentId
+            departmentId: formatDepartmentCode(e.departmentId)
           }))
         })
       });
@@ -107,9 +110,14 @@ export const DataImportCenter: React.FC<{
         'SUCCESS',
         `Parsed ${result.totalCandidates} candidates; scrubbed ${result.restrictedColumnsDetected.length} restricted column definitions.`
       );
-      pushToast('success', `${file.name}: ${result.totalCandidates} candidate rows inspected`);
+      pushToast(
+        'success',
+        isLo
+          ? `${file.name}: ກວດສອບລາຍຊື່ ${result.totalCandidates} ແຖວສຳເລັດ`
+          : `${file.name}: ${result.totalCandidates} candidate rows inspected`
+      );
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Failed to parse workbook');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ບໍ່ສາມາດອ່ານໄຟລ໌ Excel ໄດ້' : 'Failed to parse workbook');
     } finally {
       setParsing(false);
     }
@@ -124,9 +132,9 @@ export const DataImportCenter: React.FC<{
       a.download = 'LHSE_Synthetic_Employee_Fixture.xlsx';
       a.click();
       URL.revokeObjectURL(url);
-      pushToast('info', 'Downloaded 100% synthetic 8-sheet test fixture');
+      pushToast('info', isLo ? 'ດາວໂຫຼດໄຟລ໌ຕົວຢ່າງສັງເຄາະ 8 ຊີດສຳເລັດ' : 'Downloaded 100% synthetic 8-sheet test fixture');
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Failed to download fixture');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ບໍ່ສາມາດດາວໂຫຼດໄຟລ໌ຕົວຢ່າງໄດ້' : 'Failed to download fixture');
     }
   };
 
@@ -176,9 +184,10 @@ export const DataImportCenter: React.FC<{
 
         const byEmail = new Map<string, EmployeeRecord>();
         const byNameDept = new Map<string, EmployeeRecord>();
+        const usesLegacyBizPlanId = existingEmployees.some((e) => e.departmentId === 'BIZ-PLAN');
         existingEmployees.forEach((emp) => {
           if (emp.email) byEmail.set(emp.email.trim().toLowerCase(), emp);
-          byNameDept.set(`${normalizeLaoText(emp.fullNameLo)}|${emp.departmentId}`, emp);
+          byNameDept.set(`${normalizeLaoText(emp.fullNameLo)}|${formatDepartmentCode(emp.departmentId)}`, emp);
         });
 
         for (let i = 0; i < eligible.length; i += 20) {
@@ -188,7 +197,7 @@ export const DataImportCenter: React.FC<{
               const seqIndex = i + offset + 1;
               const existingMatch =
                 (row.email ? byEmail.get(row.email.trim().toLowerCase()) : undefined) ||
-                byNameDept.get(`${normalizeLaoText(row.fullNameLo)}|${row.departmentId}`);
+                byNameDept.get(`${normalizeLaoText(row.fullNameLo)}|${formatDepartmentCode(row.departmentId)}`);
 
               if (importMode === 'APPROVED_UPDATE' && existingMatch) {
                 const ageResolved = computeAgeYears(
@@ -215,7 +224,10 @@ export const DataImportCenter: React.FC<{
                 id: empId,
                 employeeCode: `LHSE-${String(existingEmployees.length + seqIndex).padStart(4, '0')}`,
                 organizationId: 'LHSE',
-                departmentId: row.departmentId,
+                departmentId:
+                  usesLegacyBizPlanId && row.departmentId === 'B-PLAN'
+                    ? 'BIZ-PLAN'
+                    : row.departmentId,
                 unitType: row.unitType,
                 fullNameLo: row.fullNameLo,
                 gender: row.gender || '',
@@ -251,9 +263,14 @@ export const DataImportCenter: React.FC<{
         'SUCCESS',
         `Mode ${importMode}: committed ${committedCount} sanitized employee records.`
       );
-      pushToast('success', `Import job ${jobId} completed (${committedCount} employees saved)`);
+      pushToast(
+        'success',
+        isLo
+          ? `ການນຳເຂົ້າ ${jobId} ສຳເລັດ (ບັນທຶກພະນັກງານ ${committedCount} ຄົນ)`
+          : `Import job ${jobId} completed (${committedCount} employees saved)`
+      );
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Commit failed');
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ບໍ່ສາມາດຢືນຢັນການນຳເຂົ້າໄດ້' : 'Commit failed');
     } finally {
       setCommitting(false);
     }
@@ -263,7 +280,9 @@ export const DataImportCenter: React.FC<{
     return (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6">
         <p className="text-sm text-[#D64545] font-semibold">
-          Access Denied: Only HR_ADMIN or SUPER_ADMIN can operate the Data Import Center.
+          {isLo
+            ? 'ບໍ່ມີສິດເຂົ້າເຖິງ: ສະເພາະຜູ້ດູແລຊັບພະຍາກອນມະນຸດ ຫຼື ຜູ້ດູແລລະບົບສູງສຸດເທົ່ານັ້ນທີ່ສາມາດໃຊ້ສູນນຳເຂົ້າຂໍ້ມູນໄດ້.'
+            : 'Access Denied: Only HR_ADMIN or SUPER_ADMIN can operate the Data Import Center.'}
         </p>
       </div>
     );
@@ -290,28 +309,32 @@ export const DataImportCenter: React.FC<{
           <FileUploader
             accept=".xlsx"
             label={parsing ? t('common.loading') : t('imports.uploadLabel')}
-            helperText="Employ_Data_with_Email(1).xlsx · Header row 4 · Data row 5+ · Max 10 MB · Zero formula execution"
+            helperText={
+              isLo
+                ? 'ໄຟລ໌ Excel (.xlsx) · ແຖວຫົວຄໍລຳແຖວທີ 4 · ຂໍ້ມູນເລີ່ມແຖວທີ 5+ · ຂະໜາດສູງສຸດ 10 MB · ປ້ອງກັນການປະມວນຜົນສູດ'
+                : 'Employ_Data_with_Email(1).xlsx · Header row 4 · Data row 5+ · Max 10 MB · Zero formula execution'
+            }
             disabled={parsing}
             onFileSelected={handleFileUpload}
           />
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-3">
           <Select
-            label={lang === 'lo' ? 'ໂໝດການນຳເຂົ້າ' : 'Import Mode'}
+            label={isLo ? 'ໂໝດການນຳເຂົ້າ' : 'Import Mode'}
             value={importMode}
             onChange={(e) => setImportMode(e.target.value as ImportJobRecord['importMode'])}
             options={[
-              { value: 'VALIDATE_ONLY', label: 'VALIDATE_ONLY (Staging Audit)' },
-              { value: 'SKIP_DUPLICATES', label: 'SKIP_DUPLICATES (Recommended)' },
-              { value: 'CREATE_NEW', label: 'CREATE_NEW' },
-              { value: 'APPROVED_UPDATE', label: 'APPROVED_UPDATE' }
+              { value: 'VALIDATE_ONLY', label: isLo ? 'ກວດສອບເທົ່ານັ້ນ (ບໍ່ບັນທຶກ)' : 'VALIDATE_ONLY (Staging Audit)' },
+              { value: 'SKIP_DUPLICATES', label: isLo ? 'ຂ້າມລາຍການຊ້ຳ (ແນະນຳ)' : 'SKIP_DUPLICATES (Recommended)' },
+              { value: 'CREATE_NEW', label: isLo ? 'ສ້າງລາຍການໃໝ່ທັງໝົດ' : 'CREATE_NEW' },
+              { value: 'APPROVED_UPDATE', label: isLo ? 'ອັບເດດຂໍ້ມູນທີ່ມີຢູ່ແລ້ວ' : 'APPROVED_UPDATE' }
             ]}
           />
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
+          <div className="text-xs text-slate-700 dark:text-slate-300 space-y-1">
             <div>{t('imports.referenceTargets')}</div>
             <div>
-              {lang === 'lo'
-                ? 'APPROVED_UPDATE: ອັບເດດຂໍ້ມູນພະນັກງານທີ່ມີຢູ່ແລ້ວ (ເພດ, ອາຍຸ, ການສຶກສາ) ໂດຍບໍ່ສ້າງລາຍຊື່ຊ້ຳ.'
+              {isLo
+                ? 'ໂໝດອັບເດດຂໍ້ມູນທີ່ມີຢູ່: ອັບເດດຂໍ້ມູນພະນັກງານທີ່ມີຢູ່ແລ້ວ (ເພດ, ອາຍຸ, ການສຶກສາ) ໂດຍບໍ່ສ້າງລາຍຊື່ຊ້ຳ.'
                 : 'APPROVED_UPDATE: updates matched existing employees (gender, age, education) without creating duplicates.'}
             </div>
           </div>
@@ -322,12 +345,18 @@ export const DataImportCenter: React.FC<{
         <div className="space-y-6">
           {/* Diagnostics KPI Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            <KpiCard title="Candidate Rows" value={analysis.totalCandidates} tone="primary" icon={<FileSpreadsheet className="w-4 h-4" />} />
-            <KpiCard title="Valid Rows" value={analysis.validRows} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
-            <KpiCard title="Invalid Rows" value={analysis.invalidRows} tone={analysis.invalidRows > 0 ? 'danger' : 'default'} icon={<ShieldAlert className="w-4 h-4" />} />
-            <KpiCard title="Duplicates" value={analysis.duplicateRows} tone={analysis.duplicateRows > 0 ? 'warning' : 'default'} icon={<AlertTriangle className="w-4 h-4" />} />
-            <KpiCard title="Missing Emails" value={analysis.missingEmails} subtitle="Remain ACCOUNT_PENDING" tone="info" icon={<Mail className="w-4 h-4" />} />
-            <KpiCard title="Dept Mismatches" value={analysis.departmentMismatches} tone="indigo" />
+            <KpiCard title={isLo ? 'ລາຍຊື່ທັງໝົດທີ່ພົບ' : 'Candidate Rows'} value={analysis.totalCandidates} tone="primary" icon={<FileSpreadsheet className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ແຖວທີ່ຖືກຕ້ອງ' : 'Valid Rows'} value={analysis.validRows} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ແຖວທີ່ບໍ່ຖືກຕ້ອງ' : 'Invalid Rows'} value={analysis.invalidRows} tone={analysis.invalidRows > 0 ? 'danger' : 'default'} icon={<ShieldAlert className="w-4 h-4" />} />
+            <KpiCard title={isLo ? 'ລາຍການຊ້ຳ' : 'Duplicates'} value={analysis.duplicateRows} tone={analysis.duplicateRows > 0 ? 'warning' : 'default'} icon={<AlertTriangle className="w-4 h-4" />} />
+            <KpiCard
+              title={isLo ? 'ຂາດອີເມວ' : 'Missing Emails'}
+              value={analysis.missingEmails}
+              subtitle={isLo ? 'ຄົງສະຖານະລໍຖ້າບັນຊີ' : 'Remain ACCOUNT_PENDING'}
+              tone="info"
+              icon={<Mail className="w-4 h-4" />}
+            />
+            <KpiCard title={isLo ? 'ພະແນກບໍ່ກົງກັນ' : 'Dept Mismatches'} value={analysis.departmentMismatches} tone="indigo" />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -338,7 +367,7 @@ export const DataImportCenter: React.FC<{
             />
             <ModuleBarChartCard
               title={lang === 'lo' ? 'ຈຳນວນລາຍຊື່ທີ່ນຳເຂົ້າຕາມພະແນກ' : 'Parsed Candidates by Department'}
-              data={aggregateCounts(analysis.candidates, (c) => c.departmentId)}
+              data={aggregateCounts(analysis.candidates, (c) => formatDepartmentCode(c.departmentId))}
               color="#0755AD"
               accent="blue"
             />
@@ -350,7 +379,7 @@ export const DataImportCenter: React.FC<{
               <ShieldAlert className="w-5 h-5 shrink-0" />
               <h2 className="text-sm font-bold font-lao">{t('imports.restrictedHeading')}</h2>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-700 dark:text-slate-300">
               {lang === 'lo'
                 ? 'ສະແດງສະເພາະຊື່ຄໍລຳ, ອ້າງອີງແຫຼ່ງຂໍ້ມູນ, ຈຳນວນທີ່ພົບ ແລະ ສະຖານະການຕັດອອກເທົ່ານັ້ນ — ບໍ່ສະແດງຄ່າຂໍ້ມູນພາຍໃນເດັດຂາດ.'
                 : 'Metadata, source references, counts, and exclusion policy only. Restricted cell values are never previewed, logged, or persisted.'}
@@ -359,11 +388,11 @@ export const DataImportCenter: React.FC<{
               data={[...analysis.restrictedColumnsDetected, ...analysis.unknownColumnsExcluded]}
               keyExtractor={(r) => `${r.sourceColumnRef}-${r.normalizedHeader}`}
               columns={[
-                { key: 'ref', header: 'Source Column', render: (r) => <span className="font-mono-tabular whitespace-nowrap">{r.sourceColumnRef}</span> },
-                { key: 'header', header: 'Normalized Header', render: (r) => <span className="font-lao font-semibold">{r.normalizedHeader}</span> },
-                { key: 'count', header: 'Cells Scrubbed', align: 'right', render: (r) => r.detectedCount },
-                { key: 'reason', header: 'Exclusion Reason', render: (r) => r.exclusionReason },
-                { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status="LOCKED" label={r.status} /> }
+                { key: 'ref', header: isLo ? 'ຄໍລຳຕົ້ນສະບັບ' : 'Source Column', render: (r) => <span className="font-mono-tabular whitespace-nowrap">{r.sourceColumnRef}</span> },
+                { key: 'header', header: isLo ? 'ຊື່ຫົວຄໍລຳ' : 'Normalized Header', render: (r) => <span className="font-lao font-semibold">{r.normalizedHeader}</span> },
+                { key: 'count', header: isLo ? 'ຈຳນວນຊ່ອງທີ່ລຶບອອກ' : 'Cells Scrubbed', align: 'right', render: (r) => r.detectedCount },
+                { key: 'reason', header: isLo ? 'ເຫດຜົນການຕັດອອກ' : 'Exclusion Reason', render: (r) => r.exclusionReason },
+                { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status="LOCKED" label={translateStatus(r.status, lang)} /> }
               ]}
             />
           </div>
@@ -371,12 +400,26 @@ export const DataImportCenter: React.FC<{
           {/* Reconciliation Box */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2">
             <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Reconciliation Diagnostics ({analysis.worksheetCount} sheets detected)
+              {isLo
+                ? `ການກວດສອບຄວາມສອດຄ່ອງ (ພົບ ${analysis.worksheetCount} ຊີດ)`
+                : `Reconciliation Diagnostics (${analysis.worksheetCount} sheets detected)`}
             </div>
-            <div className="flex flex-wrap gap-4 text-xs font-mono-tabular text-slate-600 dark:text-slate-400">
-              <span>Unit Sheets Candidates: {analysis.reconciliationSummary.detectedDepartmentRows}</span>
-              <span>Combined Sheet Rows: {analysis.reconciliationSummary.detectedCombinedRows}</span>
-              <span>Summary Target: {analysis.reconciliationSummary.referenceTargetTotal}</span>
+            <div className="flex flex-wrap gap-4 text-xs font-mono-tabular text-slate-700 dark:text-slate-300">
+              <span>
+                {isLo
+                  ? `ລາຍຊື່ຈາກຊີດພະແນກ: ${analysis.reconciliationSummary.detectedDepartmentRows}`
+                  : `Unit Sheets Candidates: ${analysis.reconciliationSummary.detectedDepartmentRows}`}
+              </span>
+              <span>
+                {isLo
+                  ? `ແຖວໃນຊີດລວມ: ${analysis.reconciliationSummary.detectedCombinedRows}`
+                  : `Combined Sheet Rows: ${analysis.reconciliationSummary.detectedCombinedRows}`}
+              </span>
+              <span>
+                {isLo
+                  ? `ເປົ້າໝາຍອ້າງອີງລວມ: ${analysis.reconciliationSummary.referenceTargetTotal}`
+                  : `Summary Target: ${analysis.reconciliationSummary.referenceTargetTotal}`}
+              </span>
             </div>
             {analysis.reconciliationSummary.warnings.map((w, i) => (
               <div key={i} className="text-xs text-[#B7791F]">{w}</div>
@@ -388,7 +431,7 @@ export const DataImportCenter: React.FC<{
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-sm font-semibold flex items-center gap-2">
                 <FileSpreadsheet className="w-4 h-4 text-[#0755AD]" />
-                <span>{lang === 'lo' ? 'ຕົວຢ່າງຂໍ້ມູນທີ່ຜ່ານການກັ່ນຕອງແລ້ວ (Sanitized Staging Preview)' : 'Sanitized Staging Preview'}</span>
+                <span>{isLo ? 'ຕົວຢ່າງຂໍ້ມູນທີ່ຜ່ານການກັ່ນຕອງແລ້ວ' : 'Sanitized Staging Preview'}</span>
               </h2>
               <Button disabled={committing} onClick={() => setConfirmOpen(true)}>
                 <CheckCircle2 className="w-4 h-4" />
@@ -400,11 +443,31 @@ export const DataImportCenter: React.FC<{
               activeId={previewFilter}
               onChange={setPreviewFilter}
               items={[
-                { id: 'ALL', label: `All (${analysis.candidates.length})` },
-                { id: 'VALID', label: `Valid (${analysis.candidates.filter((c) => c.validationStatus === 'VALID').length})` },
-                { id: 'WARNING', label: `Warnings (${analysis.candidates.filter((c) => c.validationStatus === 'WARNING').length})` },
-                { id: 'DUPLICATE', label: `Duplicates (${analysis.candidates.filter((c) => c.validationStatus === 'DUPLICATE').length})` },
-                { id: 'INVALID', label: `Invalid (${analysis.candidates.filter((c) => c.validationStatus === 'INVALID').length})` }
+                { id: 'ALL', label: isLo ? `ທັງໝົດ (${analysis.candidates.length})` : `All (${analysis.candidates.length})` },
+                {
+                  id: 'VALID',
+                  label: isLo
+                    ? `ຖືກຕ້ອງ (${analysis.candidates.filter((c) => c.validationStatus === 'VALID').length})`
+                    : `Valid (${analysis.candidates.filter((c) => c.validationStatus === 'VALID').length})`
+                },
+                {
+                  id: 'WARNING',
+                  label: isLo
+                    ? `ແຈ້ງເຕືອນ (${analysis.candidates.filter((c) => c.validationStatus === 'WARNING').length})`
+                    : `Warnings (${analysis.candidates.filter((c) => c.validationStatus === 'WARNING').length})`
+                },
+                {
+                  id: 'DUPLICATE',
+                  label: isLo
+                    ? `ຊ້ຳກັນ (${analysis.candidates.filter((c) => c.validationStatus === 'DUPLICATE').length})`
+                    : `Duplicates (${analysis.candidates.filter((c) => c.validationStatus === 'DUPLICATE').length})`
+                },
+                {
+                  id: 'INVALID',
+                  label: isLo
+                    ? `ບໍ່ຖືກຕ້ອງ (${analysis.candidates.filter((c) => c.validationStatus === 'INVALID').length})`
+                    : `Invalid (${analysis.candidates.filter((c) => c.validationStatus === 'INVALID').length})`
+                }
               ]}
             />
 
@@ -416,17 +479,17 @@ export const DataImportCenter: React.FC<{
               }
               keyExtractor={(c) => c.id}
               columns={[
-                { key: 'sheet', header: 'Sheet', render: (c) => <span className="whitespace-nowrap">{c.sheetName}</span> },
-                { key: 'no', header: 'No', render: (c) => <span className="font-mono-tabular">{c.sourceRefNo || '—'}</span> },
-                { key: 'name', header: 'Full Name (Lao)', render: (c) => <span className="font-lao font-medium">{c.fullNameLo}</span> },
+                { key: 'sheet', header: isLo ? 'ຊີດ' : 'Sheet', render: (c) => <span className="whitespace-nowrap">{c.sheetName}</span> },
+                { key: 'no', header: isLo ? 'ລ/ດ' : 'No', render: (c) => <span className="font-mono-tabular">{c.sourceRefNo || '—'}</span> },
+                { key: 'name', header: isLo ? 'ຊື່ ແລະ ນາມສະກຸນ' : 'Full Name (Lao)', render: (c) => <span className="font-lao font-medium">{c.fullNameLo}</span> },
                 {
                   key: 'gender',
-                  header: lang === 'lo' ? 'ເພດ' : 'Gender',
+                  header: isLo ? 'ເພດ' : 'Gender',
                   render: (c) => <span className="whitespace-nowrap">{formatGenderLabel(c.gender, lang)}</span>
                 },
                 {
                   key: 'age',
-                  header: lang === 'lo' ? 'ອາຍຸ' : 'Age',
+                  header: isLo ? 'ອາຍຸ' : 'Age',
                   align: 'right',
                   render: (c) => {
                     const age = computeAgeYears(c.birthDate, c.ageYears);
@@ -435,17 +498,17 @@ export const DataImportCenter: React.FC<{
                 },
                 {
                   key: 'education',
-                  header: lang === 'lo' ? 'ການສຶກສາ' : 'Education',
+                  header: isLo ? 'ການສຶກສາ' : 'Education',
                   render: (c) => <span>{formatEmployeeEducation(c.educationLevel, c.generalEducation)}</span>
                 },
-                { key: 'email', header: 'Email', render: (c) => c.email || <StatusBadge status="ACCOUNT_PENDING" label="ACCOUNT_PENDING" /> },
-                { key: 'pos', header: 'Position', render: (c) => c.jobPositionTitle || '—' },
-                { key: 'dept', header: t('common.department'), render: (c) => <span className="font-mono-tabular font-semibold whitespace-nowrap">{c.departmentId}</span> },
+                { key: 'email', header: isLo ? 'ອີເມວ' : 'Email', render: (c) => c.email || <StatusBadge status="ACCOUNT_PENDING" /> },
+                { key: 'pos', header: isLo ? 'ຕຳແໜ່ງ' : 'Position', render: (c) => c.jobPositionTitle || '—' },
+                { key: 'dept', header: t('common.department'), render: (c) => <span className="font-mono-tabular font-semibold whitespace-nowrap">{formatDepartmentCode(c.departmentId)}</span> },
                 { key: 'status', header: t('common.status'), render: (c) => <StatusBadge status={c.validationStatus} /> },
                 {
                   key: 'notes',
-                  header: lang === 'lo' ? 'ໝາຍເຫດການກວດສອບ' : 'Validation Notes',
-                  render: (c) => <span className="text-[11px] text-slate-500">{c.validationMessages.join(' · ') || 'OK'}</span>
+                  header: isLo ? 'ໝາຍເຫດການກວດສອບ' : 'Validation Notes',
+                  render: (c) => <span className="text-xs text-slate-700 dark:text-slate-300">{c.validationMessages.join(' · ') || (isLo ? 'ຜ່ານ' : 'OK')}</span>
                 }
               ]}
             />
@@ -453,25 +516,26 @@ export const DataImportCenter: React.FC<{
         </div>
       )}
 
-      {/* Historical Import Jobs Dashboard & Table */}
+      {/* Historical Import Jobs Table */}
       <div className="space-y-4">
         <h2 className="text-sm font-semibold">{lang === 'lo' ? 'ປະຫວັດການນຳເຂົ້າຂໍ້ມູນ' : 'Import Job History'}</h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <KpiCard title={lang === 'lo' ? 'ປະຫວັດການນຳເຂົ້າທັງໝົດ' : 'Total Import Jobs'} value={importJobs.length} tone="primary" icon={<Database className="w-4 h-4" />} />
-          <KpiCard title={lang === 'lo' ? 'ອະນຸມັດບັນທຶກແລ້ວ' : 'Approved Commits'} value={importJobs.filter((j) => j.status === 'APPROVED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
-          <KpiCard title={lang === 'lo' ? 'ພະນັກງານໃນຖານຂໍ້ມູນປັດຈຸບັນ' : 'Current Registry Employees'} value={existingEmployees.length} tone="teal" icon={<Users className="w-4 h-4" />} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <KpiCard title={isLo ? 'ປະຫວັດການນຳເຂົ້າທັງໝົດ' : 'Total Import Jobs'} value={importJobs.length} tone="primary" icon={<Database className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ອະນຸມັດບັນທຶກແລ້ວ' : 'Approved Commits'} value={importJobs.filter((j) => j.status === 'APPROVED' || j.status === 'COMPLETED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ແຖວຖືກຕ້ອງທີ່ນຳເຂົ້າລວມ' : 'Total Valid Rows'} value={importJobs.reduce((s, j) => s + (j.validRows || 0), 0)} subtitle={isLo ? `${importJobs.reduce((s, j) => s + (j.duplicateRows || 0), 0)} ລາຍການຊ້ຳ` : `${importJobs.reduce((s, j) => s + (j.duplicateRows || 0), 0)} duplicates`} tone="indigo" icon={<FileSpreadsheet className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ພະນັກງານໃນຖານຂໍ້ມູນປັດຈຸບັນ' : 'Current Registry Employees'} value={existingEmployees.length} tone="teal" icon={<Users className="w-4 h-4" />} />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <ModulePieChartCard
-            title={lang === 'lo' ? 'ປະຫວັດການນຳເຂົ້າຕາມໂໝດ' : 'Import Jobs by Mode'}
+            title={isLo ? 'ປະຫວັດການນຳເຂົ້າຕາມໂໝດ' : 'Import Jobs by Mode'}
             data={aggregateCounts(importJobs, (j) => j.importMode)}
             accent="indigo"
           />
           <ModuleBarChartCard
-            title={lang === 'lo' ? 'ພະນັກງານໃນທະບຽນປັດຈຸບັນຕາມພະແນກ' : 'Current Employee Registry by Dept'}
-            data={aggregateCounts(existingEmployees, (e) => e.departmentId)}
+            title={isLo ? 'ພະນັກງານໃນທະບຽນປັດຈຸບັນຕາມພະແນກ' : 'Current Employee Registry by Dept'}
+            data={aggregateCounts(existingEmployees, (e) => formatDepartmentCode(e.departmentId))}
             color="#15966B"
             accent="emerald"
           />
@@ -482,10 +546,10 @@ export const DataImportCenter: React.FC<{
           keyExtractor={(j) => j.id}
           emptyTitle={t('common.noData')}
           columns={[
-            { key: 'file', header: 'Workbook', render: (j) => j.fileName },
-            { key: 'mode', header: 'Mode', render: (j) => <span className="font-mono-tabular">{j.importMode}</span> },
-            { key: 'valid', header: 'Valid', align: 'right', render: (j) => j.validRows },
-            { key: 'dup', header: 'Duplicates', align: 'right', render: (j) => j.duplicateRows },
+            { key: 'file', header: isLo ? 'ຊື່ໄຟລ໌' : 'Workbook', render: (j) => j.fileName },
+            { key: 'mode', header: isLo ? 'ໂໝດ' : 'Mode', render: (j) => <span className="font-medium">{translateDomainEnum(j.importMode, lang)}</span> },
+            { key: 'valid', header: isLo ? 'ຖືກຕ້ອງ' : 'Valid', align: 'right', render: (j) => j.validRows },
+            { key: 'dup', header: isLo ? 'ຊ້ຳກັນ' : 'Duplicates', align: 'right', render: (j) => j.duplicateRows },
             { key: 'status', header: t('common.status'), render: (j) => <StatusBadge status={j.status} /> }
           ]}
         />
@@ -494,7 +558,11 @@ export const DataImportCenter: React.FC<{
       <ConfirmationDialog
         open={confirmOpen}
         title={t('common.confirmAction')}
-        message={`Confirm HR review and execute ${importMode} for ${analysis?.fileName || ''}? Missing emails will stay ACCOUNT_PENDING and restricted columns remain permanently excluded.`}
+        message={
+          isLo
+            ? `ຢືນຢັນການກວດສອບໂດຍຝ່າຍບຸກຄະລາກອນ ແລະ ດຳເນີນໂໝດ ${translateDomainEnum(importMode, lang)} ສຳລັບໄຟລ໌ ${analysis?.fileName || ''}? ລາຍຊື່ທີ່ບໍ່ມີອີເມວຈະຄົງສະຖານະລໍຖ້າບັນຊີ ແລະ ຄໍລຳຈຳກັດຈະຖືກຕັດອອກຖາວອນ.`
+            : `Confirm HR review and execute ${importMode} for ${analysis?.fileName || ''}? Missing emails will stay ACCOUNT_PENDING and restricted columns remain permanently excluded.`
+        }
         confirmLabel={t('common.approve')}
         cancelLabel={t('common.cancel')}
         onConfirm={handleCommitImport}

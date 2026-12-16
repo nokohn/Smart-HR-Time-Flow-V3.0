@@ -9,7 +9,8 @@ import {
 } from '../../components/charts/ModuleAnalyticsSection';
 import { useToast } from '../../hooks/useToast';
 import { ROLE_ACTION_MATRIX, ROLE_MODULE_MATRIX } from '../../types/rbac';
-import { formatVientianeDateTime, saveScopedDoc, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
+import { formatDepartmentCode, formatVientianeDateTime, saveScopedDoc, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
+import { translateDomainEnum, translateModuleId, translateRole, translateStatus } from '../../utils/laoLabels';
 import type {
   AuditLogRecord,
   IntegrationEventRecord,
@@ -20,27 +21,27 @@ import type {
   UserProfile
 } from '../../types/enterprise';
 
-const PRODUCTION_ACCEPTANCE_ITEMS: Array<{ key: string; labelLo: string }> = [
-  { key: 'chk_depts', labelLo: 'ຊື່ ແລະ ລະຫັດ 5 ພະແນກຖືກຕ້ອງ' },
-  { key: 'chk_bod', labelLo: 'ຢືນຢັນລະຫັດຄະນະອຳນວຍການ' },
-  { key: 'chk_excel', labelLo: 'HR ກວດສອບ Excel ແລະ ຍອດພະນັກງານ' },
-  { key: 'chk_restricted', labelLo: 'Restricted Data Filter ຜ່ານການທົດສອບ' },
-  { key: 'chk_auth', labelLo: 'Authentication ແລະ Admin/User ໃຊ້ງານໄດ້' },
-  { key: 'chk_isolation', labelLo: 'Department Data Isolation ຜ່ານ Security Test' },
-  { key: 'chk_zkteco', labelLo: 'ZKTeco K50 ທົດສອບກັບເຄື່ອງຈິງ' },
-  { key: 'chk_leave_ot', labelLo: 'ລະບຽບການລາພັກ ແລະ OT ຖືກອະນຸມັດ' },
-  { key: 'chk_payroll', labelLo: 'ສູດຄິດໄລ່ Payroll ຖືກອະນຸມັດ' },
-  { key: 'chk_kpi', labelLo: 'KPI ແລະ ເກນປະເມີນຖືກອະນຸມັດ' },
-  { key: 'chk_docs', labelLo: 'Document Management ໃຊ້ງານໄດ້' },
-  { key: 'chk_proc', labelLo: 'Procurement Workflow ຜ່ານການກວດຮັບ' },
-  { key: 'chk_contracts', labelLo: 'Contract Management ຜ່ານການກວດຮັບ' },
-  { key: 'chk_assets', labelLo: 'Asset Management ຜ່ານການກວດຮັບ' },
-  { key: 'chk_fleet', labelLo: 'Fleet Management ຜ່ານການກວດຮັບ' },
-  { key: 'chk_dashboard', labelLo: 'Dashboard & Reports ຖືກຕ້ອງຕາມສິດ' },
-  { key: 'chk_audit', labelLo: 'Audit Logs ບັນທຶກຄົບຖ້ວນ' },
-  { key: 'chk_backup', labelLo: 'Backup & Restore ທົດສອບຈິງແລ້ວ' },
-  { key: 'chk_security', labelLo: 'Security Checklist ຜ່ານ 100%' },
-  { key: 'chk_signoff', labelLo: 'HR ແລະ IT ອະນຸມັດເປີດໃຊ້ງານ' }
+const PRODUCTION_ACCEPTANCE_ITEMS: Array<{ key: string; labelLo: string; labelEn: string }> = [
+  { key: 'chk_depts', labelLo: 'ຊື່ ແລະ ລະຫັດ 5 ພະແນກຖືກຕ້ອງ', labelEn: 'All 5 department names and codes verified' },
+  { key: 'chk_bod', labelLo: 'ຢືນຢັນລະຫັດຄະນະອຳນວຍການ', labelEn: 'Executive Board (BOD) unit code confirmed' },
+  { key: 'chk_excel', labelLo: 'ຝ່າຍບຸກຄະລາກອນກວດສອບໄຟລ໌ Excel ແລະ ຍອດພະນັກງານ', labelEn: 'HR verified Excel workbook and headcount totals' },
+  { key: 'chk_restricted', labelLo: 'ລະບົບກັ່ນຕອງຂໍ້ມູນຈຳກັດຜ່ານການທົດສອບ', labelEn: 'Restricted data filter passed testing' },
+  { key: 'chk_auth', labelLo: 'ລະບົບຢືນຢັນຕົວຕົນ ແລະ ສິດຜູ້ດູແລ/ຜູ້ໃຊ້ໃຊ້ງານໄດ້', labelEn: 'Authentication and Admin/User roles operational' },
+  { key: 'chk_isolation', labelLo: 'ການແຍກຂໍ້ມູນຕາມພະແນກຜ່ານການທົດສອບຄວາມປອດໄພ', labelEn: 'Department data isolation passed security test' },
+  { key: 'chk_zkteco', labelLo: 'ເຄື່ອງສະແກນ ZKTeco K50 ທົດສອບກັບເຄື່ອງຈິງ', labelEn: 'ZKTeco K50 tested with physical device' },
+  { key: 'chk_leave_ot', labelLo: 'ລະບຽບການລາພັກ ແລະ ລ່ວງເວລາຖືກອະນຸມັດ', labelEn: 'Leave and overtime policies approved' },
+  { key: 'chk_payroll', labelLo: 'ສູດຄິດໄລ່ເງິນເດືອນຖືກອະນຸມັດ', labelEn: 'Payroll calculation formulas approved' },
+  { key: 'chk_kpi', labelLo: 'KPI ແລະ ເກນປະເມີນຖືກອະນຸມັດ', labelEn: 'KPI framework and evaluation criteria approved' },
+  { key: 'chk_docs', labelLo: 'ລະບົບຈັດການເອກະສານໃຊ້ງານໄດ້', labelEn: 'Document management operational' },
+  { key: 'chk_proc', labelLo: 'ຂັ້ນຕອນການຈັດຊື້ຜ່ານການກວດຮັບ', labelEn: 'Procurement workflow accepted' },
+  { key: 'chk_contracts', labelLo: 'ລະບົບຈັດການສັນຍາຜ່ານການກວດຮັບ', labelEn: 'Contract management accepted' },
+  { key: 'chk_assets', labelLo: 'ລະບົບຄຸ້ມຄອງຊັບສິນຜ່ານການກວດຮັບ', labelEn: 'Asset management accepted' },
+  { key: 'chk_fleet', labelLo: 'ລະບົບຄຸ້ມຄອງພາຫະນະຜ່ານການກວດຮັບ', labelEn: 'Fleet management accepted' },
+  { key: 'chk_dashboard', labelLo: 'ໜ້າຫຼັກ ແລະ ລາຍງານຖືກຕ້ອງຕາມສິດ', labelEn: 'Dashboard and reports match role permissions' },
+  { key: 'chk_audit', labelLo: 'ບັນທຶກການກວດສອບຄົບຖ້ວນ', labelEn: 'Audit logs recorded completely' },
+  { key: 'chk_backup', labelLo: 'ການສຳຮອງ ແລະ ກູ້ຄືນຂໍ້ມູນທົດສອບຈິງແລ້ວ', labelEn: 'Backup and restore tested in practice' },
+  { key: 'chk_security', labelLo: 'ລາຍການກວດສອບຄວາມປອດໄພຜ່ານ 100%', labelEn: 'Security checklist passed 100%' },
+  { key: 'chk_signoff', labelLo: 'ຝ່າຍບຸກຄະລາກອນ ແລະ ໄອທີອະນຸມັດເປີດໃຊ້ງານ', labelEn: 'HR and IT approved production launch' }
 ];
 
 export const SystemAdminModule: React.FC<{
@@ -54,6 +55,7 @@ export const SystemAdminModule: React.FC<{
 }> = ({ profile, lang, units, users, auditLogs, integrationEvents, systemSettings }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
+  const isLo = lang === 'lo';
   const [tab, setTab] = React.useState('users');
 
   const isSuper = profile.roleTemplate === 'SUPER_ADMIN';
@@ -71,7 +73,7 @@ export const SystemAdminModule: React.FC<{
 
   const handleToggleChecklist = async (key: string) => {
     if (!isSuper) {
-      pushToast('error', 'Only SUPER_ADMIN can record verification sign-off');
+      pushToast('error', isLo ? 'ສະເພາະຜູ້ດູແລລະບົບສູງສຸດເທົ່ານັ້ນທີ່ສາມາດບັນທຶກການກວດຮັບໄດ້' : 'Only SUPER_ADMIN can record verification sign-off');
       return;
     }
     const nextVal = checklistState[key] ? 'PENDING' : 'PASSED';
@@ -90,7 +92,7 @@ export const SystemAdminModule: React.FC<{
   const handleChangeUserRole = async (target: UserProfile, roleTemplate: RoleTemplate) => {
     if (!isSuper) return;
     if (target.uid === profile.uid && roleTemplate !== 'SUPER_ADMIN') {
-      pushToast('error', 'Cannot downgrade your own active SUPER_ADMIN session');
+      pushToast('error', isLo ? 'ບໍ່ສາມາດຫຼຸດສິດບັນຊີຜູ້ດູແລລະບົບສູງສຸດທີ່ກຳລັງໃຊ້ງານຢູ່ໄດ້' : 'Cannot downgrade your own active SUPER_ADMIN session');
       return;
     }
     const allowedModules = ROLE_MODULE_MATRIX[roleTemplate] || ['dashboard', 'portal'];
@@ -105,13 +107,13 @@ export const SystemAdminModule: React.FC<{
       version: (target.version || 1) + 1
     });
     await writeAuditLog(profile, 'USER_ROLE_CHANGED', 'USER', target.uid, 'SUCCESS', `${target.email} -> ${roleTemplate}`);
-    pushToast('success', `Updated role for ${target.email}`);
+    pushToast('success', isLo ? `ອັບເດດບົດບາດສຳລັບ ${target.email} ສຳເລັດ` : `Updated role for ${target.email}`);
   };
 
   const handleToggleUserStatus = async (target: UserProfile) => {
     if (!isSuper) return;
     if (target.uid === profile.uid) {
-      pushToast('error', 'Cannot disable your own active admin account');
+      pushToast('error', isLo ? 'ບໍ່ສາມາດປິດໃຊ້ງານບັນຊີຜູ້ດູແລລະບົບຂອງຕົນເອງທີ່ກຳລັງໃຊ້ຢູ່ໄດ້' : 'Cannot disable your own active admin account');
       return;
     }
     const nextStatus = target.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
@@ -121,11 +123,16 @@ export const SystemAdminModule: React.FC<{
       version: (target.version || 1) + 1
     });
     await writeAuditLog(profile, `USER_${nextStatus}`, 'USER', target.uid, 'SUCCESS', target.email);
-    pushToast('success', `User ${target.email} is now ${nextStatus}`);
+    pushToast(
+      'success',
+      isLo
+        ? `ສະຖານະບັນຊີ ${target.email} ຖືກປ່ຽນເປັນ ${translateStatus(nextStatus, lang)}`
+        : `User ${target.email} is now ${nextStatus}`
+    );
   };
 
   const userColumns: Array<ColumnDef<UserProfile>> = [
-    { key: 'name', header: 'User', render: (r) => <div><div className="font-semibold">{r.displayName}</div><div className="text-[11px] text-slate-500">{r.email}</div></div> },
+    { key: 'name', header: isLo ? 'ຜູ້ໃຊ້ງານ' : 'User', render: (r) => <div><div className="font-semibold">{r.displayName}</div><div className="text-xs text-slate-700 dark:text-slate-300">{r.email}</div></div> },
     {
       key: 'dept',
       header: t('common.department'),
@@ -141,21 +148,24 @@ export const SystemAdminModule: React.FC<{
             options={units.map((u) => ({ value: u.departmentId, label: u.code }))}
           />
         ) : (
-          r.departmentId
+          formatDepartmentCode(r.departmentId)
         )
     },
     {
       key: 'role',
-      header: 'Role Template',
+      header: isLo ? 'ບົດບາດຜູ້ໃຊ້' : 'Role Template',
       render: (r) =>
         isSuper ? (
           <Select
             value={r.roleTemplate}
             onChange={(e) => handleChangeUserRole(r, e.target.value as RoleTemplate)}
-            options={Object.keys(ROLE_MODULE_MATRIX).map((role) => ({ value: role, label: role }))}
+            options={(Object.keys(ROLE_MODULE_MATRIX) as RoleTemplate[]).map((role) => ({
+              value: role,
+              label: translateRole(role, lang)
+            }))}
           />
         ) : (
-          r.roleTemplate
+          translateRole(r.roleTemplate, lang)
         )
     },
     { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
@@ -165,7 +175,7 @@ export const SystemAdminModule: React.FC<{
       render: (r) =>
         isSuper && r.uid !== profile.uid ? (
           <Button size="sm" variant={r.status === 'ACTIVE' ? 'danger' : 'outline'} onClick={() => handleToggleUserStatus(r)}>
-            {r.status === 'ACTIVE' ? 'Disable' : 'Activate'}
+            {r.status === 'ACTIVE' ? (isLo ? 'ປິດໃຊ້ງານ' : 'Disable') : isLo ? 'ເປີດໃຊ້ງານ' : 'Activate'}
           </Button>
         ) : (
           '—'
@@ -179,29 +189,46 @@ export const SystemAdminModule: React.FC<{
         tone="indigo"
         icon={<Settings className="w-5 h-5" />}
         title={t('modules.admin')}
-        subtitle="RBAC, User Access, Audit Ledger, Integration Events & Production Readiness Sign-Off"
-        rightContent={<StatusBadge status={passedCount === 20 ? 'ACTIVE' : 'NEEDS_APPROVAL'} label={`Production Readiness: ${passedCount}/20`} />}
+        subtitle={
+          isLo
+            ? 'ການຄວບຄຸມສິດຕາມບົດບາດ, ຜູ້ໃຊ້ງານ, ບັນທຶກການກວດສອບ, ເຫດການເຊື່ອມໂຍງ ແລະ ການກວດຮັບກ່ອນເປີດໃຊ້'
+            : 'RBAC, User Access, Audit Ledger, Integration Events & Production Readiness Sign-Off'
+        }
+        rightContent={
+          <div className="px-3 py-1.5 rounded-md bg-white/95 dark:bg-slate-900/95 border border-white/40 dark:border-slate-700 shadow-xs">
+            <StatusBadge
+              status={passedCount === 20 ? 'ACTIVE' : 'NEEDS_APPROVAL'}
+              label={isLo ? `ຄວາມພ້ອມເປີດໃຊ້: ${passedCount}/20` : `Production Readiness: ${passedCount}/20`}
+            />
+          </div>
+        }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard title={lang === 'lo' ? 'ຜູ້ໃຊ້ລະບົບທັງໝົດ' : 'Total Users'} value={users.length} tone="primary" icon={<Users className="w-4 h-4" />} />
-        <KpiCard title={lang === 'lo' ? 'ບັນຊີທີ່ເປີດໃຊ້ງານ' : 'Active Users'} value={users.filter((u) => u.status === 'ACTIVE').length} tone="success" icon={<Shield className="w-4 h-4" />} />
-        <KpiCard title={lang === 'lo' ? 'ບັນທຶກ Audit Logs' : 'Audit Events'} value={auditLogs.length} subtitle={`${integrationEvents.length} integration events`} tone="indigo" icon={<Activity className="w-4 h-4" />} />
-        <KpiCard title={lang === 'lo' ? 'ຄວາມພ້ອມ Production' : 'Production Readiness'} value={`${passedCount}/20`} tone={passedCount === 20 ? 'success' : 'warning'} icon={<CheckSquare className="w-4 h-4" />} />
+        <KpiCard title={isLo ? 'ຜູ້ໃຊ້ລະບົບທັງໝົດ' : 'Total Users'} value={users.length} tone="primary" icon={<Users className="w-4 h-4" />} />
+        <KpiCard title={isLo ? 'ບັນຊີທີ່ເປີດໃຊ້ງານ' : 'Active Users'} value={users.filter((u) => u.status === 'ACTIVE').length} tone="success" icon={<Shield className="w-4 h-4" />} />
+        <KpiCard
+          title={isLo ? 'ບັນທຶກການກວດສອບ' : 'Audit Events'}
+          value={auditLogs.length}
+          subtitle={isLo ? `${integrationEvents.length} ເຫດການເຊື່ອມໂຍງ` : `${integrationEvents.length} integration events`}
+          tone="indigo"
+          icon={<Activity className="w-4 h-4" />}
+        />
+        <KpiCard title={isLo ? 'ຄວາມພ້ອມກ່ອນເປີດໃຊ້' : 'Production Readiness'} value={`${passedCount}/20`} tone={passedCount === 20 ? 'success' : 'warning'} icon={<CheckSquare className="w-4 h-4" />} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <ModuleBarChartCard
-          title={lang === 'lo' ? 'ຜູ້ໃຊ້ລະບົບຕາມບົດບາດ (RBAC)' : 'Users by Role Template'}
-          data={aggregateCounts(users, (u) => u.roleTemplate)}
+          title={isLo ? 'ຜູ້ໃຊ້ລະບົບຕາມບົດບາດ' : 'Users by Role Template'}
+          data={aggregateCounts(users, (u) => translateRole(u.roleTemplate, lang))}
           color="#0755AD"
           accent="indigo"
         />
         <ModulePieChartCard
-          title={lang === 'lo' ? 'ສະຖານະ Production Checklist (20 ຂໍ້)' : 'Production Readiness Breakdown'}
+          title={isLo ? 'ສະຖານະການກວດຮັບກ່ອນເປີດໃຊ້ (20 ຂໍ້)' : 'Production Readiness Breakdown'}
           data={[
-            { name: 'PASS', value: passedCount },
-            { name: 'PENDING', value: Math.max(0, 20 - passedCount) }
+            { name: isLo ? 'ຜ່ານແລ້ວ' : 'PASS', value: passedCount },
+            { name: isLo ? 'ລໍຖ້າກວດສອບ' : 'PENDING', value: Math.max(0, 20 - passedCount) }
           ].filter((d) => d.value > 0)}
           accent="emerald"
         />
@@ -211,11 +238,11 @@ export const SystemAdminModule: React.FC<{
         activeId={tab}
         onChange={setTab}
         items={[
-          { id: 'users', label: `Users & Scopes (${users.length})` },
-          { id: 'rbac', label: 'Role Permission Matrix (13)' },
-          { id: 'audit', label: `Audit Logs (${auditLogs.length})` },
-          { id: 'events', label: `Integration Events (${integrationEvents.length})` },
-          { id: 'checklist', label: `12. Production Checklist (${passedCount}/20)` }
+          { id: 'users', label: isLo ? `ຜູ້ໃຊ້ ແລະ ຂອບເຂດ (${users.length})` : `Users & Scopes (${users.length})` },
+          { id: 'rbac', label: isLo ? 'ຕາຕະລາງສິດຕາມບົດບາດ (13)' : 'Role Permission Matrix (13)' },
+          { id: 'audit', label: isLo ? `ບັນທຶກການກວດສອບ (${auditLogs.length})` : `Audit Logs (${auditLogs.length})` },
+          { id: 'events', label: isLo ? `ເຫດການເຊື່ອມໂຍງ (${integrationEvents.length})` : `Integration Events (${integrationEvents.length})` },
+          { id: 'checklist', label: isLo ? `ລາຍການກວດຮັບລະບົບ (${passedCount}/20)` : `Production Checklist (${passedCount}/20)` }
         ]}
       />
 
@@ -226,17 +253,17 @@ export const SystemAdminModule: React.FC<{
           <table className="w-full text-xs text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60">
-                <th className="px-4 py-2.5 font-semibold">Role Template</th>
-                <th className="px-4 py-2.5 font-semibold">Allowed Modules</th>
-                <th className="px-4 py-2.5 font-semibold">Allowed Actions</th>
+                <th className="px-4 py-2.5 font-semibold">{isLo ? 'ບົດບາດຜູ້ໃຊ້' : 'Role Template'}</th>
+                <th className="px-4 py-2.5 font-semibold">{isLo ? 'ໂມດູນທີ່ອະນຸຍາດ' : 'Allowed Modules'}</th>
+                <th className="px-4 py-2.5 font-semibold">{isLo ? 'ການກະທຳທີ່ອະນຸຍາດ' : 'Allowed Actions'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {(Object.keys(ROLE_MODULE_MATRIX) as RoleTemplate[]).map((role) => (
                 <tr key={role}>
-                  <td className="px-4 py-2.5 font-mono-tabular font-semibold whitespace-nowrap">{role}</td>
-                  <td className="px-4 py-2.5">{ROLE_MODULE_MATRIX[role].join(', ')}</td>
-                  <td className="px-4 py-2.5">{ROLE_ACTION_MATRIX[role].join(', ')}</td>
+                  <td className="px-4 py-2.5 font-semibold whitespace-nowrap">{translateRole(role, lang)}</td>
+                  <td className="px-4 py-2.5">{ROLE_MODULE_MATRIX[role].map((m) => translateModuleId(m, lang)).join(', ')}</td>
+                  <td className="px-4 py-2.5">{ROLE_ACTION_MATRIX[role].map((a) => translateDomainEnum(a, lang)).join(', ')}</td>
                 </tr>
               ))}
             </tbody>
@@ -249,12 +276,12 @@ export const SystemAdminModule: React.FC<{
           data={auditLogs}
           keyExtractor={(r) => r.id}
           columns={[
-            { key: 'time', header: 'Timestamp', sortValue: (r) => r.createdAt, render: (r) => <span className="font-mono-tabular">{formatVientianeDateTime(r.createdAt)}</span> },
-            { key: 'actor', header: 'Actor', render: (r) => r.actorEmail || r.actorUid },
-            { key: 'action', header: 'Action', render: (r) => <span className="font-mono-tabular font-semibold">{r.action}</span> },
-            { key: 'dept', header: 'Dept', render: (r) => r.departmentId },
-            { key: 'res', header: 'Resource', render: (r) => `${r.resourceType}:${r.resourceId || '—'}` },
-            { key: 'outcome', header: 'Outcome', render: (r) => <StatusBadge status={r.outcome === 'SUCCESS' ? 'APPROVED' : 'REJECTED'} label={r.outcome} /> }
+            { key: 'time', header: isLo ? 'ວັນທີ / ເວລາ' : 'Timestamp', sortValue: (r) => r.createdAt, render: (r) => <span className="font-mono-tabular">{formatVientianeDateTime(r.createdAt)}</span> },
+            { key: 'actor', header: isLo ? 'ຜູ້ດຳເນີນການ' : 'Actor', render: (r) => r.actorEmail || r.actorUid },
+            { key: 'action', header: isLo ? 'ກິດຈະກຳ' : 'Action', render: (r) => <span className="font-mono-tabular font-semibold">{r.action}</span> },
+            { key: 'dept', header: t('common.department'), render: (r) => formatDepartmentCode(r.departmentId) },
+            { key: 'res', header: isLo ? 'ຊັບພະຍາກອນ' : 'Resource', render: (r) => `${r.resourceType}:${r.resourceId || '—'}` },
+            { key: 'outcome', header: isLo ? 'ຜົນລັບ' : 'Outcome', render: (r) => <StatusBadge status={r.outcome === 'SUCCESS' ? 'APPROVED' : 'REJECTED'} label={translateStatus(r.outcome, lang)} /> }
           ]}
         />
       )}
@@ -264,9 +291,9 @@ export const SystemAdminModule: React.FC<{
           data={integrationEvents}
           keyExtractor={(r) => r.id}
           columns={[
-            { key: 'evt', header: 'Event Type', render: (r) => <span className="font-mono-tabular font-semibold">{r.eventType}</span> },
-            { key: 'flow', header: 'Source -> Target', render: (r) => `${r.sourceModule} → ${r.targetModule}` },
-            { key: 'key', header: 'Idempotency Key', render: (r) => <span className="font-mono-tabular text-[11px]">{r.idempotencyKey}</span> },
+            { key: 'evt', header: isLo ? 'ປະເພດເຫດການ' : 'Event Type', render: (r) => <span className="font-mono-tabular font-semibold">{r.eventType}</span> },
+            { key: 'flow', header: isLo ? 'ຕົ້ນທາງ → ປາຍທາງ' : 'Source → Target', render: (r) => `${translateModuleId(r.sourceModule, lang)} → ${translateModuleId(r.targetModule, lang)}` },
+            { key: 'key', header: isLo ? 'ລະຫັດກັນຊ້ຳ' : 'Idempotency Key', render: (r) => <span className="font-mono-tabular text-xs">{r.idempotencyKey}</span> },
             { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> }
           ]}
         />
@@ -277,11 +304,18 @@ export const SystemAdminModule: React.FC<{
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
             <div>
               <h2 className="text-base font-bold flex items-center gap-2">
-                <CheckSquare className="w-4 h-4 text-[#0755AD]" /> 12. Production Acceptance Checklist
+                <CheckSquare className="w-4 h-4 text-[#0755AD]" /> {isLo ? 'ລາຍການກວດຮັບກ່ອນເປີດໃຊ້ງານຈິງ' : 'Production Acceptance Checklist'}
               </h2>
-              <p className="text-xs text-slate-500">Production Readiness: {passedCount}/20 (Honest pre-release tracking — items require real LHSE verification)</p>
+              <p className="text-xs text-slate-700 dark:text-slate-300">
+                {isLo
+                  ? `ຄວາມພ້ອມເປີດໃຊ້ງານ: ${passedCount}/20 (ຕິດຕາມຕາມຄວາມຈິງ — ແຕ່ລະລາຍການຕ້ອງຜ່ານການກວດສອບຈິງຈາກ LHSE)`
+                  : `Production Readiness: ${passedCount}/20 (Honest pre-release tracking — items require real LHSE verification)`}
+              </p>
             </div>
-            <StatusBadge status={passedCount === 20 ? 'PASS' : 'BLOCKED'} label={passedCount === 20 ? 'READY' : 'BLOCKED'} />
+            <StatusBadge
+              status={passedCount === 20 ? 'PASS' : 'BLOCKED'}
+              label={passedCount === 20 ? (isLo ? 'ພ້ອມເປີດໃຊ້' : 'READY') : isLo ? 'ຍັງບໍ່ພ້ອມ' : 'BLOCKED'}
+            />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -299,8 +333,11 @@ export const SystemAdminModule: React.FC<{
                     onChange={() => handleToggleChecklist(item.key)}
                     className="w-4 h-4 accent-[#0755AD]"
                   />
-                  <span className="flex-1">{item.labelLo}</span>
-                  <StatusBadge status={checked ? 'PASS' : 'NEEDS_TESTING'} label={checked ? 'PASS' : 'PENDING'} />
+                  <span className="flex-1">{isLo ? item.labelLo : item.labelEn}</span>
+                  <StatusBadge
+                    status={checked ? 'PASS' : 'NEEDS_TESTING'}
+                    label={checked ? (isLo ? 'ຜ່ານ' : 'PASS') : isLo ? 'ລໍຖ້າ' : 'PENDING'}
+                  />
                 </label>
               );
             })}

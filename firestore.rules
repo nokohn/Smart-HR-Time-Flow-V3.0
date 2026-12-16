@@ -181,7 +181,8 @@ service cloud.firestore {
         incoming().nameEn is string && incoming().nameEn.size() <= 200;
       allow update: if (isSuperAdmin() || isHrAdmin()) && isValidId(unitId) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['nameLo', 'nameEn', 'parentUnitId', 'managerEmployeeId', 'officeLocation', 'effectiveDate', 'approvalStatus', 'isProvisionalCode', 'status', 'updatedAt', 'updatedBy', 'version']);
+        incoming().code is string && incoming().code.size() >= 1 && incoming().code.size() <= 32 &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'nameLo', 'nameEn', 'parentUnitId', 'managerEmployeeId', 'officeLocation', 'effectiveDate', 'approvalStatus', 'isProvisionalCode', 'status', 'updatedAt', 'updatedBy', 'version']);
       allow delete: if false;
     }
 
@@ -430,10 +431,73 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function isValidLeaveType(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'code', 'nameLo', 'nameEn',
+          'annualEntitlementDays', 'allowPartialDay', 'approvalStatus', 'status',
+          'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'code', 'nameLo', 'nameEn',
+          'annualEntitlementDays', 'allowPartialDay', 'isPaid',
+          'accrualFrequency', 'accrualRatePerPeriod', 'prorateOnHire',
+          'probationWaitingDays', 'maxCarryOverDays', 'carryOverExpiryMonth',
+          'maxConsecutiveDays', 'requiresDocumentAfterDays', 'genderScope',
+          'tenureBonusTiers', 'effectiveDate', 'notes',
+          'approvalStatus', 'approvedBy', 'status',
+          'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+        data.nameLo is string && data.nameLo.size() >= 1 && data.nameLo.size() <= 200 &&
+        data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 200 &&
+        data.annualEntitlementDays is number && data.annualEntitlementDays >= 0 && data.annualEntitlementDays <= 365 &&
+        data.allowPartialDay is bool &&
+        (!('isPaid' in data) || data.isPaid is bool) &&
+        (!('accrualFrequency' in data) || data.accrualFrequency in ['ANNUAL_UPFRONT', 'MONTHLY', 'QUARTERLY', 'PER_EVENT']) &&
+        (!('accrualRatePerPeriod' in data) || (data.accrualRatePerPeriod is number && data.accrualRatePerPeriod >= 0 && data.accrualRatePerPeriod <= 365)) &&
+        (!('prorateOnHire' in data) || data.prorateOnHire is bool) &&
+        (!('probationWaitingDays' in data) || (data.probationWaitingDays is number && data.probationWaitingDays >= 0 && data.probationWaitingDays <= 730)) &&
+        (!('maxCarryOverDays' in data) || (data.maxCarryOverDays is number && data.maxCarryOverDays >= 0 && data.maxCarryOverDays <= 180)) &&
+        (!('carryOverExpiryMonth' in data) || (data.carryOverExpiryMonth is number && data.carryOverExpiryMonth >= 0 && data.carryOverExpiryMonth <= 12)) &&
+        (!('maxConsecutiveDays' in data) || (data.maxConsecutiveDays is number && data.maxConsecutiveDays >= 0 && data.maxConsecutiveDays <= 365)) &&
+        (!('requiresDocumentAfterDays' in data) || (data.requiresDocumentAfterDays is number && data.requiresDocumentAfterDays >= 0 && data.requiresDocumentAfterDays <= 60)) &&
+        (!('genderScope' in data) || data.genderScope in ['ALL', 'FEMALE', 'MALE']) &&
+        (!('tenureBonusTiers' in data) || (data.tenureBonusTiers is list && data.tenureBonusTiers.size() <= 10 && (data.tenureBonusTiers.size() == 0 || data.tenureBonusTiers[0] is map))) &&
+        (!('effectiveDate' in data) || (data.effectiveDate is string && data.effectiveDate.size() <= 32)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 128)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.approvalStatus in ['APPROVED', 'NEEDS_APPROVAL'] &&
+        data.status in ['ACTIVE', 'ARCHIVED'] &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
     match /leave_types/{leaveTypeId} {
       allow get: if isActiveUser() && isValidId(leaveTypeId);
       allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
-      allow create, update: if (isSuperAdmin() || isHrAdmin()) && isValidId(leaveTypeId) && isValidOrgMeta(incoming());
+      allow create: if (isSuperAdmin() || isHrAdmin()) &&
+        isValidId(leaveTypeId) &&
+        isValidLeaveType(incoming()) &&
+        incoming().id == leaveTypeId &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if (isSuperAdmin() || isHrAdmin()) &&
+        isValidId(leaveTypeId) &&
+        isValidLeaveType(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'nameLo', 'nameEn', 'annualEntitlementDays', 'allowPartialDay',
+          'isPaid', 'accrualFrequency', 'accrualRatePerPeriod', 'prorateOnHire',
+          'probationWaitingDays', 'maxCarryOverDays', 'carryOverExpiryMonth',
+          'maxConsecutiveDays', 'requiresDocumentAfterDays', 'genderScope',
+          'tenureBonusTiers', 'effectiveDate', 'notes',
+          'approvalStatus', 'approvedBy', 'status', 'updatedAt', 'version'
+        ]);
       allow delete: if false;
     }
 
@@ -498,6 +562,57 @@ service cloud.firestore {
       allow list: if canListScopedResource() || (isActiveUser() && resource.data.linkedUserId == request.auth.uid);
       allow create: if isActiveUser() && isValidId(evalId) && isValidOrgMeta(incoming()) && hasNoRestrictedKeys(incoming());
       allow update: if isActiveUser() && isValidId(evalId) && hasNoRestrictedKeys(incoming()) && (existing().linkedUserId == request.auth.uid || isHrAdmin() || isDepartmentAdmin(existing().departmentId));
+      allow delete: if false;
+    }
+
+    function isValidKpiWeightConfig(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'nameLo', 'nameEn',
+          'metrics', 'totalWeightPercent', 'status', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'nameLo', 'nameEn',
+          'metrics', 'totalWeightPercent', 'notes', 'status',
+          'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'version'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.departmentId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.nameLo is string && data.nameLo.size() >= 1 && data.nameLo.size() <= 200 &&
+        data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 200 &&
+        data.metrics is list && data.metrics.size() >= 1 && data.metrics.size() <= 12 &&
+        data.metrics[0] is map &&
+        data.totalWeightPercent is number && data.totalWeightPercent == 100 &&
+        data.status in ['ACTIVE', 'ARCHIVED'] &&
+        data.version is number && data.version >= 1 && data.version <= 1000000 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    match /kpi_weight_configs/{configId} {
+      allow get: if isActiveUser() && isValidId(configId) && existing().organizationId == 'LHSE';
+      allow list: if isActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isActiveUser() &&
+        isValidId(configId) &&
+        isValidKpiWeightConfig(incoming()) &&
+        incoming().id == configId &&
+        incoming().createdBy == request.auth.uid &&
+        (isSuperAdmin() || isHrAdmin() || isDepartmentAdmin(incoming().departmentId));
+      allow update: if isActiveUser() &&
+        isValidId(configId) &&
+        isValidKpiWeightConfig(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        (isSuperAdmin() || isHrAdmin() || isDepartmentAdmin(existing().departmentId)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'nameLo', 'nameEn', 'metrics', 'totalWeightPercent',
+          'notes', 'status', 'updatedAt', 'updatedBy', 'version'
+        ]);
       allow delete: if false;
     }
 

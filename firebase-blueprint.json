@@ -570,7 +570,7 @@
     },
     "LeaveType": {
       "title": "LeaveType",
-      "description": "HR-approved leave policy type",
+      "description": "HR-approved leave policy type and accrual rule configuration",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -581,9 +581,24 @@
         "nameEn": { "type": "string", "maxLength": 200 },
         "annualEntitlementDays": { "type": "number" },
         "allowPartialDay": { "type": "boolean" },
+        "isPaid": { "type": "boolean" },
+        "accrualFrequency": { "type": "string", "enum": ["ANNUAL_UPFRONT", "MONTHLY", "QUARTERLY", "PER_EVENT"] },
+        "accrualRatePerPeriod": { "type": "number" },
+        "prorateOnHire": { "type": "boolean" },
+        "probationWaitingDays": { "type": "number" },
+        "maxCarryOverDays": { "type": "number" },
+        "carryOverExpiryMonth": { "type": "number" },
+        "maxConsecutiveDays": { "type": "number" },
+        "requiresDocumentAfterDays": { "type": "number" },
+        "genderScope": { "type": "string", "enum": ["ALL", "FEMALE", "MALE"] },
+        "tenureBonusTiers": { "type": "array" },
+        "effectiveDate": { "type": "string", "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 500 },
         "approvalStatus": { "type": "string", "enum": ["APPROVED", "NEEDS_APPROVAL"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
         "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
         "createdBy": { "type": "string", "maxLength": 128 },
         "version": { "type": "number" }
       },
@@ -731,6 +746,28 @@
         "version": { "type": "number" }
       },
       "required": ["id", "organizationId", "departmentId", "employeeId", "cycleType", "cycleLabel", "weightedScore", "status", "createdAt", "createdBy", "version"]
+    },
+    "KpiWeightConfig": {
+      "title": "KpiWeightConfig",
+      "description": "Department-scoped custom KPI weighted scoring template enforcing 100% total weight across configurable performance metrics",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameLo": { "type": "string", "maxLength": 200 },
+        "nameEn": { "type": "string", "maxLength": 200 },
+        "metrics": { "type": "array" },
+        "totalWeightPercent": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "nameLo", "nameEn", "metrics", "totalWeightPercent", "status", "createdAt", "createdBy", "version"]
     },
     "TrainingEnrollment": {
       "title": "TrainingEnrollment",
@@ -1214,6 +1251,10 @@
     "/kpi_evaluations/{evalId}": {
       "schema": { "$ref": "#/entities/KpiEvaluation" },
       "description": "Weighted KPI performance evaluations"
+    },
+    "/kpi_weight_configs/{configId}": {
+      "schema": { "$ref": "#/entities/KpiWeightConfig" },
+      "description": "Department-level customizable KPI percentage weighting configurations summing to 100%"
     },
     "/training_enrollments/{enrollmentId}": {
       "schema": { "$ref": "#/entities/TrainingEnrollment" },
