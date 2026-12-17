@@ -265,7 +265,7 @@
         "departmentScopes": { "type": "array" },
         "allowedModules": { "type": "array" },
         "canViewSensitive": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["ACTIVE", "DISABLED", "INVITED"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "DISABLED", "SUSPENDED", "INVITED"] },
         "tokenVersion": { "type": "number" },
         "mfaEnforced": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -651,7 +651,7 @@
     },
     "OvertimeRequest": {
       "title": "OvertimeRequest",
-      "description": "Overtime request requiring supervisor review, actual confirmation, and HR approval before payroll",
+      "description": "DEPRECATED V3.1 READ-ONLY ARCHIVE: Historical overtime records preserved non-destructively under LHSE No-Overtime Policy. All new creates/updates/deletes are denied.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -674,7 +674,7 @@
     },
     "PayrollPolicy": {
       "title": "PayrollPolicy",
-      "description": "Effective-dated payroll tax/social security policy (requires HR/Finance approval before payroll finalization)",
+      "description": "Effective-dated payroll tax/social security policy (requires HR/Finance approval; LHSE No-Overtime Policy enforces overtimeMultiplier == 0 if present)",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -684,7 +684,7 @@
         "nameEn": { "type": "string", "maxLength": 200 },
         "taxRatePercent": { "type": "number" },
         "socialSecurityRatePercent": { "type": "number" },
-        "overtimeMultiplier": { "type": "number" },
+        "overtimeMultiplier": { "type": "number", "description": "Deprecated under LHSE No-Overtime Policy; must be 0 if present" },
         "effectiveDate": { "type": "string", "maxLength": 32 },
         "approvalStatus": { "type": "string", "enum": ["NEEDS_APPROVAL", "APPROVED", "ARCHIVED"] },
         "approvedBy": { "type": "string", "maxLength": 128 },
@@ -692,7 +692,7 @@
         "createdBy": { "type": "string", "maxLength": 128 },
         "version": { "type": "number" }
       },
-      "required": ["id", "organizationId", "departmentId", "nameLo", "nameEn", "taxRatePercent", "socialSecurityRatePercent", "overtimeMultiplier", "effectiveDate", "approvalStatus", "createdAt", "createdBy", "version"]
+      "required": ["id", "organizationId", "departmentId", "nameLo", "nameEn", "taxRatePercent", "socialSecurityRatePercent", "effectiveDate", "approvalStatus", "createdAt", "createdBy", "version"]
     },
     "PayrollRecord": {
       "title": "PayrollRecord",
@@ -1125,6 +1125,50 @@
         "version": { "type": "number" }
       },
       "required": ["id", "organizationId", "departmentId", "employeeId", "skillName", "category", "proficiencyLevel", "certified", "status", "createdAt", "createdBy", "version"]
+    },
+    "UserAccessLog": {
+      "title": "UserAccessLog",
+      "description": "Authenticated user access and session tracking record for login/logout monitoring and security revocation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 200 },
+        "roleTemplate": {
+          "type": "string",
+          "enum": [
+            "SUPER_ADMIN",
+            "HR_ADMIN",
+            "DEPARTMENT_ADMIN",
+            "PAYROLL_ADMIN",
+            "DOCUMENT_ADMIN",
+            "PROCUREMENT_ADMIN",
+            "CONTRACT_ADMIN",
+            "ASSET_ADMIN",
+            "FLEET_ADMIN",
+            "FINANCE_REVIEWER",
+            "EXECUTIVE_USER",
+            "AUDITOR",
+            "EMPLOYEE_USER"
+          ]
+        },
+        "eventType": { "type": "string", "enum": ["LOGIN", "SESSION_ACTIVE", "LOGOUT"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "ENDED", "REVOKED"] },
+        "browser": { "type": "string", "maxLength": 64 },
+        "platform": { "type": "string", "maxLength": 64 },
+        "deviceType": { "type": "string", "enum": ["DESKTOP", "MOBILE", "TABLET"] },
+        "language": { "type": "string", "enum": ["lo", "en"] },
+        "loginAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "logoutAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "revokedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "organizationId", "departmentId", "actorUid", "actorEmail", "displayName", "roleTemplate", "eventType", "status", "browser", "platform", "deviceType", "language", "loginAt", "createdAt", "createdBy"]
     }
   },
   "firestore": {
@@ -1315,6 +1359,10 @@
     "/employee_skills/{skillId}": {
       "schema": { "$ref": "#/entities/EmployeeSkill" },
       "description": "Employee competency skills matrix ratings and certification expiry records"
+    },
+    "/user_access_logs/{logId}": {
+      "schema": { "$ref": "#/entities/UserAccessLog" },
+      "description": "Authenticated user login/logout sessions and access tracking telemetry"
     }
   }
 }

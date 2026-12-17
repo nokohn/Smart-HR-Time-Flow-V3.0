@@ -303,7 +303,8 @@ export interface AttendanceScheduleCalculation {
   lateMinutes: number;
   earlyDepartureMinutes: number;
   breakMinutes: number;
-  potentialOvertimeMinutes: number;
+  excessDurationMinutes: number;
+  potentialOvertimeMinutes: 0;
   missingEvents: string[];
 }
 
@@ -331,6 +332,7 @@ export function calculateScheduleAttendance(
       lateMinutes: 0,
       earlyDepartureMinutes: 0,
       breakMinutes: shift.breakMinutes,
+      excessDurationMinutes: 0,
       potentialOvertimeMinutes: 0,
       missingEvents
     };
@@ -357,7 +359,8 @@ export function calculateScheduleAttendance(
   const actualWorkedMinutes = Math.max(0, grossWorked - shift.breakMinutes);
   const lateMinutes = Math.max(0, inMins - (startMins + shift.graceMinutes));
   const earlyDepartureMinutes = Math.max(0, endMins - outMins);
-  const potentialOvertimeMinutes = Math.max(0, actualWorkedMinutes - scheduledMinutes);
+  // Attendance duration remains strictly informational and independent from overtime compensation (LHSE No-Overtime Policy)
+  const excessDurationMinutes = Math.max(0, actualWorkedMinutes - scheduledMinutes);
 
   return {
     scheduledMinutes,
@@ -365,18 +368,19 @@ export function calculateScheduleAttendance(
     lateMinutes,
     earlyDepartureMinutes,
     breakMinutes: shift.breakMinutes,
-    potentialOvertimeMinutes,
+    excessDurationMinutes,
+    potentialOvertimeMinutes: 0,
     missingEvents
   };
 }
 
 /**
- * PHASE 09: Decimal-safe LAK Payroll Engine
+ * PHASE 09: Decimal-safe LAK Payroll Engine (LHSE No-Overtime Policy enforced: OT pay is always 0)
  */
 export interface PayrollInput {
   baseSalaryLak: number;
   allowancesLak: number;
-  approvedOtLak: number;
+  approvedOtLak?: number;
   bonusesLak: number;
   deductionsLak: number;
   taxRatePercent: number;
@@ -388,16 +392,17 @@ export interface PayrollOutput {
   taxLak: number;
   socialSecurityLak: number;
   netSalaryLak: number;
+  approvedOtLak: 0;
 }
 
 export function calculateDecimalSafePayroll(input: PayrollInput): PayrollOutput {
-  const base = Math.round(input.baseSalaryLak);
-  const allow = Math.round(input.allowancesLak);
-  const ot = Math.round(input.approvedOtLak);
-  const bonus = Math.round(input.bonusesLak);
-  const deductions = Math.round(input.deductionsLak);
+  const base = Math.max(0, Math.round(input.baseSalaryLak));
+  const allow = Math.max(0, Math.round(input.allowancesLak));
+  // LHSE No-Overtime Policy: overtime compensation is permanently excluded from payroll calculations
+  const bonus = Math.max(0, Math.round(input.bonusesLak));
+  const deductions = Math.max(0, Math.round(input.deductionsLak));
 
-  const grossEarningsLak = base + allow + ot + bonus;
+  const grossEarningsLak = base + allow + bonus;
   const taxLak = Math.round((grossEarningsLak * Math.round(input.taxRatePercent * 100)) / 10000);
   const socialSecurityLak = Math.round((grossEarningsLak * Math.round(input.socialSecurityRatePercent * 100)) / 10000);
   const netSalaryLak = Math.max(0, grossEarningsLak - deductions - taxLak - socialSecurityLak);
@@ -406,7 +411,8 @@ export function calculateDecimalSafePayroll(input: PayrollInput): PayrollOutput 
     grossEarningsLak,
     taxLak,
     socialSecurityLak,
-    netSalaryLak
+    netSalaryLak,
+    approvedOtLak: 0
   };
 }
 

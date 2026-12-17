@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Activity,
   ArrowRightLeft,
   Award,
   Banknote,
@@ -15,7 +16,6 @@ import {
   FileText,
   FileUp,
   Fingerprint,
-  Flame,
   GraduationCap,
   HeartHandshake,
   Inbox,
@@ -27,8 +27,10 @@ import {
   Plane,
   Receipt,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   ShoppingCart,
+  SlidersHorizontal,
   Truck,
   UserCheck,
   UserCog,
@@ -133,6 +135,27 @@ export const MAIN_MODULE_ICONS: Record<MainModuleId, ModuleIconMeta> = {
     surfaceBadge: 'bg-gradient-to-br from-[#1E1B4B] to-[#4338CA] text-white shadow-xs',
     accentText: 'text-[#4338CA] dark:text-indigo-400'
   },
+  'user-access': {
+    icon: Activity,
+    sidebarBadge: 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/25',
+    sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
+    surfaceBadge: 'bg-gradient-to-br from-[#0369A1] to-[#0284C7] text-white shadow-xs',
+    accentText: 'text-[#0369A1] dark:text-sky-400'
+  },
+  'security-system': {
+    icon: ShieldAlert,
+    sidebarBadge: 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-400/25',
+    sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
+    surfaceBadge: 'bg-gradient-to-br from-[#9F1239] to-[#E11D48] text-white shadow-xs',
+    accentText: 'text-[#BE123C] dark:text-rose-400'
+  },
+  'system-settings': {
+    icon: SlidersHorizontal,
+    sidebarBadge: 'bg-slate-400/20 text-slate-200 ring-1 ring-slate-300/25',
+    sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
+    surfaceBadge: 'bg-gradient-to-br from-[#1E293B] to-[#0B2447] text-white shadow-xs',
+    accentText: 'text-[#0B2447] dark:text-slate-200'
+  },
   approvals: {
     icon: Inbox,
     sidebarBadge: 'bg-orange-500/20 text-orange-300 ring-1 ring-orange-400/25',
@@ -233,13 +256,6 @@ export const HRM_SUBMODULE_ICONS: Record<HrmSubmoduleId, ModuleIconMeta> = {
     sidebarActiveBadge: 'bg-indigo-400/30 text-white',
     surfaceBadge: 'bg-gradient-to-br from-[#4F46E5] to-[#6366F1] text-white shadow-xs',
     accentText: 'text-[#4F46E5] dark:text-indigo-400'
-  },
-  overtime: {
-    icon: Flame,
-    sidebarBadge: 'bg-amber-400/15 text-amber-300',
-    sidebarActiveBadge: 'bg-amber-400/30 text-white',
-    surfaceBadge: 'bg-gradient-to-br from-[#D97706] to-[#F59E0B] text-white shadow-xs',
-    accentText: 'text-[#D97706] dark:text-amber-400'
   },
   payroll: {
     icon: Banknote,

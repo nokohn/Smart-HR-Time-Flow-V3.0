@@ -128,7 +128,6 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
     props.shifts,
     props.holidays,
     props.leaveRequests,
-    props.overtimeRequests,
     props.payrollRecords,
     props.kpiEvaluations,
     props.trainingEnrollments,
@@ -144,7 +143,8 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
     props.importJobs,
     props.users,
     props.auditLogs,
-    props.systemSettings
+    props.systemSettings,
+    props.userAccessLogs
   ]);
 
   const filteredModules = React.useMemo(() => {

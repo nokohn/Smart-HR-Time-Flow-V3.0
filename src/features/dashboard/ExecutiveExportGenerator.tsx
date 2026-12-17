@@ -8,7 +8,7 @@ import {
   writeAuditLog
 } from '../../services/firestoreService';
 import { buildExecutiveSummaryCsvExport } from '../../utils/executiveCsvExport';
-import { formatCurrencyLak, formatHours, translateRole } from '../../utils/laoLabels';
+import { formatCurrencyLak, translateRole } from '../../utils/laoLabels';
 import type { DepartmentBudgetTrackingResult, BudgetTrackingStatus } from '../../utils/budgetTracking';
 import type { KpiScorecardsResult, KpiScoreStatus } from '../../utils/kpiScorecards';
 import type { DepartmentalKpiTrendResult } from '../../utils/kpiTrends';
@@ -24,7 +24,7 @@ export interface ExecutiveExportDataset {
     todayAttendanceEvents: number;
     todayIso: string;
     pendingLeaves: number;
-    approvedOtHours: number;
+    approvedOtHours?: number;
     totalNetPayrollLak: number | null;
     payrollRecordCount: number;
     scopedDocuments: number;
@@ -213,7 +213,7 @@ export const ExecutiveExportActions: React.FC<{
           totalEmployees: dataset.summary.totalEmployees,
           todayAttendanceEvents: dataset.summary.todayAttendanceEvents,
           pendingLeaves: dataset.summary.pendingLeaves,
-          approvedOtHours: dataset.summary.approvedOtHours,
+          approvedOtHours: 0,
           totalNetPayrollLak: profile.canViewSensitive ? dataset.summary.totalNetPayrollLak : null,
           payrollRecordCount: dataset.summary.payrollRecordCount,
           scopedDocuments: dataset.summary.scopedDocuments,
@@ -570,7 +570,7 @@ export const ExecutivePrintableReport: React.FC<{
               {summary.todayAttendanceEvents} / {summary.pendingLeaves}
             </div>
             <div className="text-[10px] text-slate-600">
-              {formatHours(summary.approvedOtHours, lang)} {isLo ? 'ລ່ວງເວລາ' : 'OT'}
+              {isLo ? 'ນະໂຍບາຍ LHSE: ບໍ່ມີ OT' : 'LHSE No-Overtime Policy'}
             </div>
           </div>
 

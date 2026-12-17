@@ -56,6 +56,9 @@ export type MainModuleId =
   | 'reports'
   | 'admin'
   | 'audit'
+  | 'user-access'
+  | 'security-system'
+  | 'system-settings'
   | 'approvals'
   | 'portal';
 
@@ -72,7 +75,6 @@ export type HrmSubmoduleId =
   | 'work-shifts'
   | 'holidays'
   | 'leave'
-  | 'overtime'
   | 'payroll'
   | 'payslips'
   | 'kpi'
@@ -92,7 +94,7 @@ export interface UserProfile {
   departmentScopes: string[];
   allowedModules: MainModuleId[];
   canViewSensitive: boolean;
-  status: 'ACTIVE' | 'DISABLED' | 'INVITED';
+  status: 'ACTIVE' | 'DISABLED' | 'SUSPENDED' | 'INVITED';
   tokenVersion: number;
   mfaEnforced: boolean;
   createdAt: string;
@@ -602,6 +604,10 @@ export interface LeaveBalanceRecord {
   version: number;
 }
 
+/**
+ * @deprecated Historical read-only archive preserved for non-destructive audit history.
+ * LHSE No-Overtime Policy prohibits creating, modifying, or paying overtime.
+ */
 export interface OvertimeRequestRecord {
   id: string;
   organizationId: string;
@@ -628,7 +634,8 @@ export interface PayrollPolicyRecord {
   nameEn: string;
   taxRatePercent: number;
   socialSecurityRatePercent: number;
-  overtimeMultiplier: number;
+  /** Enforced as 0 under LHSE No-Overtime Policy */
+  overtimeMultiplier?: number;
   effectiveDate: string;
   approvalStatus: 'NEEDS_APPROVAL' | 'APPROVED' | 'ARCHIVED';
   approvedBy?: string;
@@ -647,7 +654,8 @@ export interface PayrollRecordItem {
   policyId?: string;
   baseSalaryLak: number;
   allowancesLak: number;
-  approvedOtLak: number;
+  /** Enforced as 0 under LHSE No-Overtime Policy */
+  approvedOtLak?: number;
   bonusesLak: number;
   grossEarningsLak: number;
   deductionsLak: number;
@@ -1074,4 +1082,26 @@ export interface SystemSettingRecord {
   status: 'ACTIVE' | 'NEEDS_APPROVAL' | 'NOT_CONFIGURED';
   updatedAt: string;
   updatedBy: string;
+}
+
+export interface UserAccessLogRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  actorUid: string;
+  actorEmail: string;
+  displayName: string;
+  roleTemplate: RoleTemplate;
+  eventType: 'LOGIN' | 'SESSION_ACTIVE' | 'LOGOUT';
+  status: 'ACTIVE' | 'ENDED' | 'REVOKED';
+  browser: string;
+  platform: string;
+  deviceType: 'DESKTOP' | 'MOBILE' | 'TABLET';
+  language: LanguageCode;
+  loginAt: string;
+  logoutAt?: string;
+  revokedBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
 }

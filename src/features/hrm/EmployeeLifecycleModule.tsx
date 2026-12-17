@@ -59,7 +59,6 @@ import type {
   LanguageCode,
   LeaveRequestRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PayrollRecordItem,
   TrainingEnrollmentRecord,
   UserProfile
@@ -87,7 +86,6 @@ export const EmployeeLifecycleModule: React.FC<{
   statusHistory: EmployeeStatusHistory[];
   attendanceEvents: AttendanceEventRecord[];
   leaveRequests: LeaveRequestRecord[];
-  overtimeRequests: OvertimeRequestRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
   trainingEnrollments: TrainingEnrollmentRecord[];
@@ -107,7 +105,6 @@ export const EmployeeLifecycleModule: React.FC<{
   statusHistory,
   attendanceEvents,
   leaveRequests,
-  overtimeRequests,
   payrollRecords,
   kpiEvaluations,
   trainingEnrollments,
@@ -1023,7 +1020,6 @@ export const EmployeeLifecycleModule: React.FC<{
                 { id: 'appointments', label: isLo ? 'ການແຕ່ງຕັ້ງ' : 'Appointments' },
                 { id: 'attendance', label: isLo ? 'ການເຂົ້າ-ອອກວຽກ' : 'Attendance' },
                 { id: 'leave', label: isLo ? 'ການລາພັກ' : 'Leave' },
-                { id: 'overtime', label: isLo ? 'ລ່ວງເວລາ' : 'Overtime' },
                 { id: 'payroll', label: isLo ? 'ເງິນເດືອນ' : 'Payroll' },
                 { id: 'kpi', label: isLo ? 'ປະເມີນຜົນງານ' : 'KPI' },
                 { id: 'training', label: isLo ? 'ຝຶກອົບຮົມ' : 'Training' },
@@ -1140,26 +1136,6 @@ export const EmployeeLifecycleModule: React.FC<{
                     <div key={l.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
                       <span>{formatVientianeDate(l.startDate)} → {formatVientianeDate(l.endDate)} ({formatDays(l.daysRequested, lang)})</span>
                       <StatusBadge status={l.status} />
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {detailTab === 'overtime' && (
-              <div className="text-xs space-y-1.5">
-                {overtimeRequests.filter((o) => o.employeeId === detailEmp.id).length === 0 ? (
-                  <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
-                ) : (
-                  overtimeRequests.filter((o) => o.employeeId === detailEmp.id).map((o) => (
-                    <div key={o.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                      <span>
-                        {formatVientianeDate(o.otDate)} ·{' '}
-                        {isLo
-                          ? `ຂໍ ${o.requestedHours} ຊມ. / ຈ່າຍ ${o.approvedPayableHours ?? 0} ຊມ.`
-                          : `Req ${o.requestedHours}h / Paid ${o.approvedPayableHours ?? 0}h`}
-                      </span>
-                      <StatusBadge status={o.status} />
                     </div>
                   ))
                 )}

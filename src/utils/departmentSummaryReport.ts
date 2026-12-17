@@ -15,7 +15,6 @@ import {
 } from './kpiScorecards';
 import {
   formatCurrencyLak,
-  formatHours,
   translateDomainEnum,
   translateRole
 } from './laoLabels';
@@ -33,7 +32,6 @@ import type {
   LanguageCode,
   LeaveRequestRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PayrollRecordItem,
   PurchaseRequestRecord,
   TrainingEnrollmentRecord,
@@ -127,8 +125,6 @@ export interface DepartmentSummaryReportData {
     leavePendingCount: number;
     leaveApprovedCount: number;
     leaveApprovedDays: number;
-    overtimeRequestCount: number;
-    approvedOtHours: number;
   };
   kpi: {
     overallScore: number | null;
@@ -187,7 +183,6 @@ export interface BuildDepartmentSummaryInput {
   employees: EmployeeRecord[];
   attendanceEvents: AttendanceEventRecord[];
   leaveRequests: LeaveRequestRecord[];
-  overtimeRequests: OvertimeRequestRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
   documents: DocumentRecord[];
@@ -330,7 +325,6 @@ export function buildDepartmentSummaryReportData(
     employees,
     attendanceEvents,
     leaveRequests,
-    overtimeRequests,
     payrollRecords,
     kpiEvaluations,
     documents,
@@ -393,7 +387,6 @@ export function buildDepartmentSummaryReportData(
   );
   const scopedAttendance = attendanceEvents.filter((a) => matchesDept(a.departmentId));
   const scopedLeaves = leaveRequests.filter((l) => matchesDept(l.departmentId));
-  const scopedOvertime = overtimeRequests.filter((o) => matchesDept(o.departmentId));
   const scopedPayroll = payrollRecords.filter((p) => matchesDept(p.departmentId));
   const scopedKpi = kpiEvaluations.filter((k) => matchesDept(k.departmentId));
   const scopedDocuments = documents.filter((d) => matchesDept(d.departmentId));
@@ -437,7 +430,7 @@ export function buildDepartmentSummaryReportData(
 
   const averageAge = ageKnownCount > 0 ? Math.round((ageSum / ageKnownCount) * 10) / 10 : null;
 
-  // Attendance, Leave & Overtime
+  // Attendance & Leave (LHSE No-Overtime Policy enforced)
   const lateCount = scopedAttendance.filter((a) => a.attendanceStatus === 'LATE').length;
   const absentCount = scopedAttendance.filter((a) => a.attendanceStatus === 'ABSENT').length;
   const leavePendingCount = scopedLeaves.filter((l) =>
@@ -445,9 +438,6 @@ export function buildDepartmentSummaryReportData(
   ).length;
   const approvedLeaves = scopedLeaves.filter((l) => l.status === 'APPROVED');
   const leaveApprovedDays = approvedLeaves.reduce((acc, l) => acc + (Number(l.daysRequested) || 0), 0);
-  const approvedOtHours = scopedOvertime
-    .filter((o) => o.status === 'APPROVED')
-    .reduce((acc, o) => acc + (o.approvedPayableHours ?? o.actualConfirmedHours ?? 0), 0);
 
   // KPI Scorecards
   const kpiScorecardsResult = buildKpiEvaluationScorecards({
@@ -641,9 +631,7 @@ export function buildDepartmentSummaryReportData(
       leaveTotalCount: scopedLeaves.length,
       leavePendingCount,
       leaveApprovedCount: approvedLeaves.length,
-      leaveApprovedDays,
-      overtimeRequestCount: scopedOvertime.length,
-      approvedOtHours
+      leaveApprovedDays
     },
     kpi: {
       overallScore,
@@ -817,8 +805,8 @@ export function buildDepartmentSummaryPrintHtml(
             <div class="kpi-sub">${escapeHtml(getBudgetStatusText(data.financeAndBudget.budgetStatus, lang))} · ${isLo ? 'ປີ' : 'FY'} ${data.fiscalYear}</div>
           </div>
           <div class="kpi-box">
-            <div class="kpi-label">${isLo ? 'ລາພັກລໍຖ້າ / ລ່ວງເວລາ' : 'Pending Leave / Approved OT'}</div>
-            <div class="kpi-value mono">${data.attendanceAndLeave.leavePendingCount} / ${escapeHtml(formatHours(data.attendanceAndLeave.approvedOtHours, lang))}</div>
+            <div class="kpi-label">${isLo ? 'ລາພັກລໍຖ້າ / ອະນຸມັດ' : 'Pending / Approved Leave'}</div>
+            <div class="kpi-value mono">${data.attendanceAndLeave.leavePendingCount} / ${data.attendanceAndLeave.leaveApprovedDays}d</div>
             <div class="kpi-sub">${isLo ? `ລົງເວລາ ${data.attendanceAndLeave.totalAttendanceEvents} ຄັ້ງ` : `${data.attendanceAndLeave.totalAttendanceEvents} attendance logs`}</div>
           </div>
         </div>
@@ -1000,7 +988,7 @@ export function buildDepartmentSummaryPrintHtml(
       <section class="section avoid-break">
         <div class="section-heading">
           <span class="section-num">04</span>
-          <h2>${isLo ? 'ສະຖິຕິການເຂົ້າ-ອອກວຽກ, ການລາພັກ ແລະ ໂຄງສ້າງບຸກຄະລາກອນ' : 'Attendance, Leave, Overtime & Demographics'}</h2>
+          <h2>${isLo ? 'ສະຖິຕິການເຂົ້າ-ອອກວຽກ, ການລາພັກ ແລະ ໂຄງສ້າງບຸກຄະລາກອນ' : 'Attendance, Leave & Demographics'}</h2>
         </div>
         <div class="two-col">
           <table class="kv-table">
@@ -1025,10 +1013,6 @@ export function buildDepartmentSummaryPrintHtml(
               <tr>
                 <td>${isLo ? 'ວັນລາພັກທີ່ອະນຸມັດລວມ' : 'Total Approved Leave Days'}</td>
                 <td class="num mono">${data.attendanceAndLeave.leaveApprovedDays} ${isLo ? 'ວັນ' : 'days'}</td>
-              </tr>
-              <tr>
-                <td>${isLo ? 'ຊົ່ວໂມງເຮັດວຽກລ່ວງເວລາ (OT)' : 'Approved Overtime Hours'}</td>
-                <td class="num mono">${escapeHtml(formatHours(data.attendanceAndLeave.approvedOtHours, lang))}</td>
               </tr>
             </tbody>
           </table>

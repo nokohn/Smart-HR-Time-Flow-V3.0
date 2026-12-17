@@ -20,7 +20,6 @@ import type {
   LanguageCode,
   LeaveRequestRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PurchaseRequestRecord,
   TrainingEnrollmentRecord,
   VehicleBookingRecord
@@ -45,7 +44,6 @@ export interface RemoteColleagueActivityCardProps {
   employees: EmployeeRecord[];
   attendanceEvents: AttendanceEventRecord[];
   leaveRequests: LeaveRequestRecord[];
-  overtimeRequests: OvertimeRequestRecord[];
   documents: DocumentRecord[];
   purchaseRequests: PurchaseRequestRecord[];
   contracts: ContractRecord[];
@@ -85,7 +83,6 @@ export const RemoteColleagueActivityCard: React.FC<RemoteColleagueActivityCardPr
   employees,
   attendanceEvents,
   leaveRequests,
-  overtimeRequests,
   documents,
   purchaseRequests,
   contracts,
@@ -127,7 +124,6 @@ export const RemoteColleagueActivityCard: React.FC<RemoteColleagueActivityCardPr
         employees,
         attendanceEvents,
         leaveRequests,
-        overtimeRequests,
         documents,
         purchaseRequests,
         contracts,
@@ -149,7 +145,6 @@ export const RemoteColleagueActivityCard: React.FC<RemoteColleagueActivityCardPr
       employees,
       attendanceEvents,
       leaveRequests,
-      overtimeRequests,
       documents,
       purchaseRequests,
       contracts,

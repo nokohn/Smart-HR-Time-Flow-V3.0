@@ -20,10 +20,10 @@ export const LHSE_HQ_GEOFENCE_DEFAULT: LhseDefaultGeofence = {
   nameEn: 'LHSE Headquarters Vientiane',
   addressLo: 'ນະຄອນຫຼວງວຽງຈັນ',
   addressEn: 'Vientiane Capital',
-  latitude: 17.967303,
-  longitude: 102.615814,
-  radiusMeters: 200,
-  dmsLabel: '17°58\'02.29"N 102°36\'56.93"E'
+  latitude: 17.967233,
+  longitude: 102.615733,
+  radiusMeters: 10,
+  dmsLabel: '17°58\'02.04"N 102°36\'56.64"E'
 };
 
 export const LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT: LhseDefaultGeofence = {

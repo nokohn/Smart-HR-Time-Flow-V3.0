@@ -1,0 +1,943 @@
+import React from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  Download,
+  KeyRound,
+  Lock,
+  RefreshCw,
+  Save,
+  ShieldAlert,
+  ShieldCheck,
+  UserCheck,
+  UserX
+} from 'lucide-react';
+import {
+  Button,
+  ConfirmationDialog,
+  DataTable,
+  ErrorState,
+  FilterPanel,
+  Input,
+  KpiCard,
+  ModuleBanner,
+  SearchBox,
+  Select,
+  StatusBadge,
+  Tabs,
+  type ColumnDef
+} from '../../components/ui';
+import { useToast } from '../../hooks/useToast';
+import {
+  apiFetch,
+  exportRowsToCsv,
+  formatDepartmentCode,
+  formatVientianeDate,
+  formatVientianeDateTime,
+  saveScopedDoc,
+  updateScopedDoc,
+  writeAuditLog
+} from '../../services/firestoreService';
+import { translateRole, translateStatus } from '../../utils/laoLabels';
+import type {
+  AuditLogRecord,
+  LanguageCode,
+  SystemSettingRecord,
+  UserProfile
+} from '../../types/enterprise';
+
+interface BackendSecurityEvent {
+  id: string;
+  timestampUtc: string;
+  category: string;
+  action: string;
+  outcome: 'ALLOWED' | 'DENIED' | 'BLOCKED' | 'ERROR';
+  actorUid?: string;
+  departmentId?: string;
+  detail: string;
+}
+
+interface UnifiedSecurityEvent {
+  id: string;
+  source: 'BACKEND' | 'FIRESTORE';
+  timestamp: string;
+  category: string;
+  action: string;
+  outcome: string;
+  actor: string;
+  departmentCode: string;
+  detail: string;
+}
+
+interface SecurityControlItem {
+  id: string;
+  titleLo: string;
+  titleEn: string;
+  detailLo: string;
+  detailEn: string;
+  scope: string;
+}
+
+const V31_SECURITY_CONTROLS: SecurityControlItem[] = [
+  {
+    id: 'zero-header-trust',
+    titleLo: 'ຢືນຢັນຕົວຕົນແບບບໍ່ເຊື່ອ Header ຈາກ Client',
+    titleEn: 'Zero Header-Trust Firebase Authentication',
+    detailLo: 'ກວດສອບ Firebase ID Token ຝັ່ງ Server ສະເໝີ ແລະ ບໍ່ຍອມຮັບ x-lhse-role / x-lhse-dept / x-lhse-status ຈາກຜູ້ໃຊ້.',
+    detailEn: 'Verifies Firebase ID Tokens server-side and rejects untrusted x-lhse-role, x-lhse-dept, and x-lhse-status headers.',
+    scope: 'AUTH · RBAC'
+  },
+  {
+    id: 'ssrf-gateway-allowlist',
+    titleLo: 'ປ້ອງກັນ SSRF ສຳລັບເຄື່ອງສະແກນ ZKTeco',
+    titleEn: 'Biometric Gateway SSRF Allowlist',
+    detailLo: 'ປະຕິເສດ URL ພາຍນອກ ຫຼື IP ເຄືອຂ່າຍພາຍໃນທີ່ບໍ່ໄດ້ອະນຸຍາດ ພ້ອມຈຳກັດເວລາ ແລະ ຂະໜາດການຕອບກັບ.',
+    detailEn: 'Blocks arbitrary client URLs and private network ranges with strict allowlist, timeout, and payload limits.',
+    scope: 'GATEWAY · SSRF'
+  },
+  {
+    id: 'qr-hmac-replay',
+    titleLo: 'QR ລົງເວລາ HMAC-SHA256 ໃຊ້ຄັ້ງດຽວ',
+    titleEn: 'Single-Use Anti-Replay QR Attendance',
+    detailLo: 'ລົງລາຍເຊັນ HMAC-SHA256 ພ້ອມ Nonce, ກຳນົດເວລາໝົດອາຍຸ ແລະ ປ້ອງກັນການສະແກນຊ້ຳແບບ Atomic.',
+    detailEn: 'Cryptographic HMAC-SHA256 verification with secure nonce, TTL expiry, and atomic single-use consumption.',
+    scope: 'QR · ANTI-REPLAY'
+  },
+  {
+    id: 'gps-server-10m',
+    titleLo: 'ກວດສອບພິກັດ GPS ສຳນັກງານໃຫຍ່ 10 ແມັດ ຝັ່ງ Server',
+    titleEn: 'Server-Verified 10m LHSE HQ Geofence',
+    detailLo: 'ຄິດໄລ່ໄລຍະຫ່າງຈາກພິກັດ 17.967233, 102.615733 ຝັ່ງ Server ໂດຍບໍ່ເຊື່ອຄ່າໄລຍະຈາກບຣາວເຊີ.',
+    detailEn: 'Server-side Haversine validation against LHSE HQ (17.967233, 102.615733 · 10m policy) without trusting client distance.',
+    scope: 'GPS · GEOFENCE'
+  },
+  {
+    id: 'no-overtime-lock',
+    titleLo: 'ລັອກນະໂຍບາຍ LHSE ບໍ່ອະນຸຍາດ OT',
+    titleEn: 'LHSE No-Overtime Policy Enforcement',
+    detailLo: 'ປິດການສ້າງຄຳຮ້ອງ OT, ການອະນຸມັດ OT ແລະ ການຄິດໄລ່ເງິນ OT ໃນເງິນເດືອນທັງໝົດ ພ້ອມເກັບປະຫວັດເກົ່າໄວ້.',
+    detailEn: 'Blocks new OT creation, approvals, and payroll OT pay across API, UI, and Firestore while preserving legacy history.',
+    scope: 'POLICY · PAYROLL'
+  },
+  {
+    id: 'restricted-scrubber',
+    titleLo: 'ກັ່ນຕອງຄໍລຳຂໍ້ມູນຈຳກັດອັດຕະໂນມັດ',
+    titleEn: 'Restricted Data Field Scrubber',
+    detailLo: 'ກັ່ນຕອງຂໍ້ມູນລະອຽດອ່ອນ (ເງິນເດືອນ, ເລກບັນຊີ, ຂໍ້ມູນສ່ວນຕົວ) ໃນການນຳເຂົ້າ ແລະ ສົ່ງອອກຕາມສິດ.',
+    detailEn: 'Scrubs sensitive financial and personal columns on import and export according to role permissions.',
+    scope: 'DATA · PRIVACY'
+  },
+  {
+    id: 'firestore-default-deny',
+    titleLo: 'ກົດຄວາມປອດໄພ Firestore ແບບ Default-Deny',
+    titleEn: 'Default-Deny Cloud Firestore Security Rules',
+    detailLo: 'ແຍກຂໍ້ມູນຕາມພະແນກ, ກວດສອບໂຄງສ້າງທຸກ Document, ຫ້າມລຶບ Audit Log ແລະ User Access Log ຖາວອນ.',
+    detailEn: 'Department isolation, strict field schema validation, and immutable append-only audit & access ledgers.',
+    scope: 'DATABASE · RULES'
+  }
+];
+
+export const SecuritySystemModule: React.FC<{
+  profile: UserProfile;
+  lang: LanguageCode;
+  users: UserProfile[];
+  auditLogs: AuditLogRecord[];
+  systemSettings: SystemSettingRecord[];
+}> = ({ profile, lang, users, auditLogs, systemSettings }) => {
+  const { t } = useTranslation();
+  const { pushToast } = useToast();
+  const isLo = lang === 'lo';
+
+  const canViewModule = ['SUPER_ADMIN', 'AUDITOR'].includes(profile.roleTemplate);
+  const isSuper = profile.roleTemplate === 'SUPER_ADMIN';
+
+  const [tab, setTab] = React.useState<'posture' | 'events' | 'accounts' | 'policies'>('posture');
+  const [backendEvents, setBackendEvents] = React.useState<BackendSecurityEvent[]>([]);
+  const [loadingFeed, setLoadingFeed] = React.useState(false);
+  const [feedError, setFeedError] = React.useState<string | null>(null);
+  const [lastRefreshedAt, setLastRefreshedAt] = React.useState<string>('');
+
+  const [eventSearch, setEventSearch] = React.useState('');
+  const [categoryFilter, setCategoryFilter] = React.useState('ALL');
+  const [accountSearch, setAccountSearch] = React.useState('');
+  const [pendingAction, setPendingAction] = React.useState<{
+    type: 'STATUS' | 'TOKEN_BUMP';
+    user: UserProfile;
+    nextStatus?: UserProfile['status'];
+  } | null>(null);
+
+  // Editable Security Policies persisted in system_settings
+  const getSettingValue = React.useCallback(
+    (key: string, fallback: string) => systemSettings.find((s) => s.key === key)?.value || fallback,
+    [systemSettings]
+  );
+
+  const [sessionTimeoutMin, setSessionTimeoutMin] = React.useState(() =>
+    getSettingValue('sec_session_timeout_min', '480')
+  );
+  const [requireMfaAdmins, setRequireMfaAdmins] = React.useState(() =>
+    getSettingValue('sec_require_mfa_admins', 'ENABLED')
+  );
+  const [qrTtlMinutes, setQrTtlMinutes] = React.useState(() =>
+    getSettingValue('sec_qr_ttl_minutes', '5')
+  );
+  const [gpsHqStrictMeters, setGpsHqStrictMeters] = React.useState(() =>
+    getSettingValue('sec_gps_hq_strict_meters', '10')
+  );
+  const [ssrfGatewayMode, setSsrfGatewayMode] = React.useState(() =>
+    getSettingValue('sec_ssrf_gateway_mode', 'STRICT_ALLOWLIST')
+  );
+  const [savingPolicies, setSavingPolicies] = React.useState(false);
+
+  React.useEffect(() => {
+    setSessionTimeoutMin(getSettingValue('sec_session_timeout_min', '480'));
+    setRequireMfaAdmins(getSettingValue('sec_require_mfa_admins', 'ENABLED'));
+    setQrTtlMinutes(getSettingValue('sec_qr_ttl_minutes', '5'));
+    setGpsHqStrictMeters(getSettingValue('sec_gps_hq_strict_meters', '10'));
+    setSsrfGatewayMode(getSettingValue('sec_ssrf_gateway_mode', 'STRICT_ALLOWLIST'));
+  }, [getSettingValue]);
+
+  const fetchSecurityFeed = React.useCallback(async () => {
+    if (!canViewModule) return;
+    setLoadingFeed(true);
+    setFeedError(null);
+    try {
+      const res = await apiFetch<{ events: BackendSecurityEvent[] }>(
+        '/api/v1/security/audit-events?limit=100',
+        profile
+      );
+      setBackendEvents(Array.isArray(res.events) ? res.events : []);
+      setLastRefreshedAt(new Date().toISOString());
+    } catch (err) {
+      setFeedError(
+        err instanceof Error
+          ? err.message
+          : isLo
+          ? 'ບໍ່ສາມາດໂຫຼດເຫດການຄວາມປອດໄພຈາກ Server ໄດ້'
+          : 'Unable to load backend security events'
+      );
+    } finally {
+      setLoadingFeed(false);
+    }
+  }, [canViewModule, profile, isLo]);
+
+  React.useEffect(() => {
+    void fetchSecurityFeed();
+  }, [fetchSecurityFeed]);
+
+  const combinedEvents = React.useMemo<UnifiedSecurityEvent[]>(() => {
+    const serverMapped: UnifiedSecurityEvent[] = backendEvents.map((e) => ({
+      id: `srv-${e.id}`,
+      source: 'BACKEND',
+      timestamp: e.timestampUtc,
+      category: e.category || 'SECURITY',
+      action: e.action,
+      outcome: e.outcome,
+      actor: e.actorUid || 'system',
+      departmentCode: e.departmentId ? formatDepartmentCode(e.departmentId) : 'LHSE',
+      detail: e.detail || '—'
+    }));
+
+    const firestoreSecurityLogs: UnifiedSecurityEvent[] = auditLogs
+      .filter((l) => {
+        const act = (l.action || '').toUpperCase();
+        return (
+          l.outcome === 'DENIED' ||
+          l.outcome === 'FAILED' ||
+          act.includes('SECURITY') ||
+          act.includes('REVOKED') ||
+          act.includes('USER_ROLE') ||
+          act.includes('USER_DISABLED') ||
+          act.includes('USER_SUSPENDED') ||
+          act.includes('MFA') ||
+          act.includes('TOKEN')
+        );
+      })
+      .map((l) => ({
+        id: `fs-${l.id}`,
+        source: 'FIRESTORE',
+        timestamp: l.createdAt,
+        category: l.outcome === 'DENIED' ? 'RBAC' : l.resourceType || 'AUDIT',
+        action: l.action,
+        outcome: l.outcome,
+        actor: l.actorEmail || l.actorUid,
+        departmentCode: l.departmentId ? formatDepartmentCode(l.departmentId) : 'LHSE',
+        detail: l.summary || '—'
+      }));
+
+    return [...serverMapped, ...firestoreSecurityLogs].sort((a, b) =>
+      (b.timestamp || '').localeCompare(a.timestamp || '')
+    );
+  }, [backendEvents, auditLogs]);
+
+  const filteredEvents = React.useMemo(() => {
+    const q = eventSearch.trim().toLowerCase();
+    return combinedEvents.filter((ev) => {
+      if (categoryFilter !== 'ALL' && ev.category.toUpperCase() !== categoryFilter) return false;
+      if (!q) return true;
+      const hay = `${ev.category} ${ev.action} ${ev.outcome} ${ev.actor} ${ev.departmentCode} ${ev.detail}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [combinedEvents, categoryFilter, eventSearch]);
+
+  const filteredAccounts = React.useMemo(() => {
+    const q = accountSearch.trim().toLowerCase();
+    return users
+      .filter((u) => {
+        if (!q) return true;
+        return `${u.displayName} ${u.email} ${u.roleTemplate} ${u.departmentId} ${u.status}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) => a.email.localeCompare(b.email));
+  }, [users, accountSearch]);
+
+  if (!canViewModule) {
+    return (
+      <ErrorState
+        title={isLo ? 'ບໍ່ມີສິດເຂົ້າເຖິງລະບົບຄວາມປອດໄພ' : 'Access Denied'}
+        message={
+          isLo
+            ? 'ສະເພາະຜູ້ດູແລລະບົບສູງສຸດ ຫຼື ຜູ້ກວດສອບພາຍໃນເທົ່ານັ້ນທີ່ສາມາດເຂົ້າເຖິງໂມດູນ Security System.'
+            : 'Only SUPER_ADMIN or AUDITOR can access the Security System governance module.'
+        }
+      />
+    );
+  }
+
+  const deniedOrBlockedCount = combinedEvents.filter((e) =>
+    ['DENIED', 'BLOCKED', 'FAILED', 'ERROR'].includes(e.outcome.toUpperCase())
+  ).length;
+  const mfaCount = users.filter((u) => u.mfaEnforced).length;
+  const restrictedAccountsCount = users.filter(
+    (u) => u.status === 'SUSPENDED' || u.status === 'DISABLED'
+  ).length;
+
+  const handleToggleMfa = async (target: UserProfile) => {
+    if (!isSuper) return;
+    const nextMfa = !target.mfaEnforced;
+    await updateScopedDoc('users', target.uid, {
+      mfaEnforced: nextMfa,
+      updatedAt: new Date().toISOString(),
+      version: (target.version || 1) + 1
+    });
+    await writeAuditLog(
+      profile,
+      nextMfa ? 'SECURITY_MFA_ENABLED' : 'SECURITY_MFA_DISABLED',
+      'USER',
+      target.uid,
+      'SUCCESS',
+      `${target.email} -> mfaEnforced=${nextMfa}`,
+      target.departmentId
+    );
+    pushToast(
+      'success',
+      isLo
+        ? `ອັບເດດສະຖານະ MFA ສຳລັບ ${target.email} ສຳເລັດ`
+        : `Updated MFA enforcement for ${target.email}`
+    );
+  };
+
+  const handleConfirmAccountAction = async () => {
+    if (!isSuper || !pendingAction) return;
+    const { type, user, nextStatus } = pendingAction;
+    if (user.uid === profile.uid && type === 'STATUS' && nextStatus !== 'ACTIVE') {
+      pushToast(
+        'error',
+        isLo ? 'ບໍ່ສາມາດລະງັບບັນຊີຜູ້ດູແລລະບົບຂອງຕົນເອງໄດ້' : 'Cannot suspend or disable your own active admin account'
+      );
+      setPendingAction(null);
+      return;
+    }
+
+    try {
+      const now = new Date().toISOString();
+      if (type === 'STATUS' && nextStatus) {
+        await updateScopedDoc('users', user.uid, {
+          status: nextStatus,
+          tokenVersion: (user.tokenVersion || 1) + 1,
+          updatedAt: now,
+          version: (user.version || 1) + 1
+        });
+        await writeAuditLog(
+          profile,
+          `USER_${nextStatus}`,
+          'USER',
+          user.uid,
+          'SUCCESS',
+          `Security status updated for ${user.email} -> ${nextStatus}`,
+          user.departmentId
+        );
+        pushToast(
+          'success',
+          isLo
+            ? `ປ່ຽນສະຖານະບັນຊີ ${user.email} ເປັນ ${translateStatus(nextStatus, lang)}`
+            : `Account ${user.email} status set to ${nextStatus}`
+        );
+      } else if (type === 'TOKEN_BUMP') {
+        const nextTokenVer = (user.tokenVersion || 1) + 1;
+        await updateScopedDoc('users', user.uid, {
+          tokenVersion: nextTokenVer,
+          updatedAt: now,
+          version: (user.version || 1) + 1
+        });
+        await writeAuditLog(
+          profile,
+          'SECURITY_TOKEN_VERSION_BUMPED',
+          'USER',
+          user.uid,
+          'SUCCESS',
+          `Incremented tokenVersion to v${nextTokenVer} for ${user.email}`,
+          user.departmentId
+        );
+        pushToast(
+          'success',
+          isLo
+            ? `ຣີເຊັດ Token ຂອງ ${user.email} ເປັນ v${nextTokenVer} ສຳເລັດ`
+            : `Bumped tokenVersion to v${nextTokenVer} for ${user.email}`
+        );
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Security update failed');
+    } finally {
+      setPendingAction(null);
+    }
+  };
+
+  const handleSavePolicies = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuper) return;
+
+    const timeoutNum = Math.max(15, Math.min(1440, Number(sessionTimeoutMin) || 480));
+    const qrNum = Math.max(1, Math.min(30, Number(qrTtlMinutes) || 5));
+    const gpsNum = Math.max(5, Math.min(10, Number(gpsHqStrictMeters) || 10));
+
+    setSavingPolicies(true);
+    try {
+      const now = new Date().toISOString();
+      const entries: Array<{ key: string; value: string }> = [
+        { key: 'sec_session_timeout_min', value: String(timeoutNum) },
+        { key: 'sec_require_mfa_admins', value: requireMfaAdmins },
+        { key: 'sec_qr_ttl_minutes', value: String(qrNum) },
+        { key: 'sec_gps_hq_strict_meters', value: String(gpsNum) },
+        { key: 'sec_ssrf_gateway_mode', value: ssrfGatewayMode }
+      ];
+
+      for (const item of entries) {
+        await saveScopedDoc('system_settings', item.key, {
+          id: item.key,
+          organizationId: 'LHSE',
+          key: item.key,
+          value: item.value,
+          status: 'ACTIVE',
+          updatedAt: now,
+          updatedBy: profile.uid
+        });
+      }
+
+      await writeAuditLog(
+        profile,
+        'SECURITY_POLICY_UPDATED',
+        'SYSTEM_SETTING',
+        'security-policies',
+        'SUCCESS',
+        `timeout=${timeoutNum}m, mfaAdmins=${requireMfaAdmins}, qrTtl=${qrNum}m, hqGps=${gpsNum}m, ssrf=${ssrfGatewayMode}`
+      );
+
+      setSessionTimeoutMin(String(timeoutNum));
+      setQrTtlMinutes(String(qrNum));
+      setGpsHqStrictMeters(String(gpsNum));
+
+      pushToast(
+        'success',
+        isLo ? 'ບັນທຶກນະໂຍບາຍຄວາມປອດໄພສຳເລັດແລ້ວ' : 'Security policies saved successfully'
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Unable to save security policies');
+    } finally {
+      setSavingPolicies(false);
+    }
+  };
+
+  const handleExportSecurityCsv = async () => {
+    const today = formatVientianeDate(new Date().toISOString());
+    const filename = `lhse-security-events-${today}.csv`;
+    exportRowsToCsv(
+      filename,
+      ['Timestamp (Asia/Vientiane)', 'Source', 'Category', 'Action', 'Outcome', 'Actor', 'Department', 'Detail'],
+      filteredEvents.map((e) => [
+        formatVientianeDateTime(e.timestamp),
+        e.source,
+        e.category,
+        e.action,
+        e.outcome,
+        e.actor,
+        e.departmentCode,
+        e.detail
+      ])
+    );
+    await writeAuditLog(
+      profile,
+      'SECURITY_EVENTS_EXPORTED_CSV',
+      'SECURITY',
+      filename,
+      'SUCCESS',
+      `Exported ${filteredEvents.length} security events`
+    ).catch(() => {});
+    pushToast(
+      'success',
+      isLo ? `ສົ່ງອອກ CSV ແລ້ວ (${filteredEvents.length} ລາຍການ)` : `Exported ${filteredEvents.length} security events`
+    );
+  };
+
+  const eventColumns: Array<ColumnDef<UnifiedSecurityEvent>> = [
+    {
+      key: 'time',
+      header: isLo ? 'ວັນທີ / ເວລາ' : 'Timestamp',
+      sortValue: (r) => r.timestamp,
+      render: (r) => <span className="font-mono-tabular text-xs whitespace-nowrap">{formatVientianeDateTime(r.timestamp)}</span>
+    },
+    {
+      key: 'cat',
+      header: isLo ? 'ໝວດໝູ່ / ແຫຼ່ງຂໍ້ມູນ' : 'Category & Source',
+      sortValue: (r) => `${r.category}-${r.source}`,
+      render: (r) => (
+        <div className="text-xs">
+          <div className="font-mono-tabular font-semibold text-[#0B2447] dark:text-sky-300">{r.category}</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">{r.source}</div>
+        </div>
+      )
+    },
+    {
+      key: 'action',
+      header: isLo ? 'ເຫດການ' : 'Security Action',
+      sortValue: (r) => r.action,
+      render: (r) => <span className="font-mono-tabular text-xs font-semibold">{r.action}</span>
+    },
+    {
+      key: 'actor',
+      header: isLo ? 'ຜູ້ດຳເນີນການ' : 'Actor / Dept',
+      sortValue: (r) => r.actor,
+      render: (r) => (
+        <div className="text-xs">
+          <div className="font-medium truncate max-w-[180px]">{r.actor}</div>
+          <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">{r.departmentCode}</div>
+        </div>
+      )
+    },
+    {
+      key: 'outcome',
+      header: isLo ? 'ຜົນລັບ' : 'Outcome',
+      sortValue: (r) => r.outcome,
+      render: (r) => <StatusBadge status={r.outcome} />
+    },
+    {
+      key: 'detail',
+      header: isLo ? 'ລາຍລະອຽດ' : 'Detail',
+      render: (r) => <span className="text-xs text-slate-600 dark:text-slate-300">{r.detail}</span>
+    }
+  ];
+
+  const accountColumns: Array<ColumnDef<UserProfile>> = [
+    {
+      key: 'user',
+      header: isLo ? 'ບັນຊີຜູ້ໃຊ້' : 'Account',
+      sortValue: (r) => r.displayName,
+      render: (r) => (
+        <div>
+          <div className="font-semibold text-xs">{r.displayName}</div>
+          <div className="text-[11px] text-slate-600 dark:text-slate-400">{r.email}</div>
+        </div>
+      )
+    },
+    {
+      key: 'role',
+      header: isLo ? 'ບົດບາດ / ພະແນກ' : 'Role & Dept',
+      sortValue: (r) => r.roleTemplate,
+      render: (r) => (
+        <div className="text-xs">
+          <div className="font-medium">{translateRole(r.roleTemplate, lang)}</div>
+          <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+            {formatDepartmentCode(r.departmentId)}
+          </div>
+        </div>
+      )
+    },
+    {
+      key: 'mfa',
+      header: 'MFA',
+      sortValue: (r) => (r.mfaEnforced ? 1 : 0),
+      render: (r) => (
+        <div className="flex items-center gap-2">
+          <StatusBadge
+            status={r.mfaEnforced ? 'ENFORCED' : 'WARNING'}
+            label={r.mfaEnforced ? (isLo ? 'ບັງຄັບໃຊ້' : 'Enforced') : isLo ? 'ທົ່ວໄປ' : 'Optional'}
+          />
+          {isSuper && (
+            <Button size="sm" variant="ghost" onClick={() => void handleToggleMfa(r)}>
+              {r.mfaEnforced ? (isLo ? 'ປິດ' : 'Off') : isLo ? 'ເປີດ' : 'On'}
+            </Button>
+          )}
+        </div>
+      )
+    },
+    {
+      key: 'token',
+      header: isLo ? 'ລຸ້ນ Token' : 'Token Ver.',
+      sortValue: (r) => r.tokenVersion || 1,
+      render: (r) => <span className="font-mono-tabular text-xs font-semibold">v{r.tokenVersion || 1}</span>
+    },
+    {
+      key: 'status',
+      header: t('common.status'),
+      sortValue: (r) => r.status,
+      render: (r) => <StatusBadge status={r.status} />
+    },
+    {
+      key: 'actions',
+      header: t('common.actions'),
+      render: (r) => {
+        if (!isSuper) return <span className="text-xs text-slate-400">{isLo ? 'ອ່ານຢ່າງດຽວ' : 'Read-only'}</span>;
+        const isSelf = r.uid === profile.uid;
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setPendingAction({ type: 'TOKEN_BUMP', user: r })}
+              title={isLo ? 'ເພີ່ມ Token Version ເພື່ອບັງຄັບຢືນຢັນໃໝ່' : 'Increment tokenVersion'}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              {isLo ? 'ຣີເຊັດ Token' : 'Rotate Token'}
+            </Button>
+            {!isSelf && r.status === 'ACTIVE' && (
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => setPendingAction({ type: 'STATUS', user: r, nextStatus: 'SUSPENDED' })}
+              >
+                <UserX className="w-3.5 h-3.5" />
+                {isLo ? 'ພັກບັນຊີ' : 'Suspend'}
+              </Button>
+            )}
+            {!isSelf && r.status !== 'ACTIVE' && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setPendingAction({ type: 'STATUS', user: r, nextStatus: 'ACTIVE' })}
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                {isLo ? 'ເປີດຄືນ' : 'Reactivate'}
+              </Button>
+            )}
+          </div>
+        );
+      }
+    }
+  ];
+
+  return (
+    <div className="space-y-6">
+      <ModuleBanner
+        tone="rose"
+        icon={<ShieldAlert className="w-5 h-5" />}
+        title={t('modules.security-system')}
+        subtitle={
+          isLo
+            ? 'ສູນຄວບຄຸມຄວາມປອດໄພ V3.1, ຕິດຕາມເຫດການປະຕິເສດສິດ, ຈັດການ MFA/Token ແລະ ນະໂຍບາຍຄວາມປອດໄພອົງກອນ'
+            : 'V3.1 Security Posture, Live Threat & Denial Feed, Account Hardening & Policy Controls'
+        }
+        rightContent={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="bg-white/95 dark:bg-slate-900"
+              onClick={() => void fetchSecurityFeed()}
+              disabled={loadingFeed}
+            >
+              <RefreshCw className={`w-4 h-4 ${loadingFeed ? 'animate-spin' : ''}`} />
+              {isLo ? 'ໂຫຼດຂໍ້ມູນສົດ' : 'Refresh Feed'}
+            </Button>
+            <Button
+              size="sm"
+              className="bg-white text-[#881337] hover:bg-rose-50 border border-white/40"
+              onClick={() => void handleExportSecurityCsv()}
+              disabled={filteredEvents.length === 0}
+            >
+              <Download className="w-4 h-4" />
+              {isLo ? 'ສົ່ງອອກ CSV' : 'Export CSV'}
+            </Button>
+          </div>
+        }
+      />
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard
+          title={isLo ? 'ມາດຕະການປ້ອງກັນ V3.1' : 'Active V3.1 Guards'}
+          value={`${V31_SECURITY_CONTROLS.length} / ${V31_SECURITY_CONTROLS.length}`}
+          subtitle={isLo ? 'ບັງຄັບໃຊ້ຄົບທຸກຊັ້ນຄວາມປອດໄພ' : 'All enterprise controls enforced'}
+          tone="success"
+          icon={<ShieldCheck className="w-4 h-4" />}
+        />
+        <KpiCard
+          title={isLo ? 'ເຫດການປະຕິເສດ / ແຈ້ງເຕືອນ' : 'Denied & Blocked Events'}
+          value={deniedOrBlockedCount}
+          subtitle={
+            lastRefreshedAt
+              ? `${isLo ? 'ອັບເດດ' : 'Synced'} ${formatVientianeDateTime(lastRefreshedAt)}`
+              : isLo
+              ? 'ຂໍ້ມູນຈາກ Server & Firestore'
+              : 'Live backend & Firestore feed'
+          }
+          tone={deniedOrBlockedCount > 0 ? 'danger' : 'teal'}
+          icon={<ShieldAlert className="w-4 h-4" />}
+        />
+        <KpiCard
+          title={isLo ? 'ບັນຊີເປີດໃຊ້ MFA' : 'MFA-Enforced Accounts'}
+          value={`${mfaCount} / ${users.length}`}
+          subtitle={
+            users.length
+              ? `${Math.round((mfaCount / users.length) * 100)}% ${isLo ? 'ຂອງບັນຊີທັງໝົດ' : 'coverage'}`
+              : '0%'
+          }
+          tone="primary"
+          icon={<KeyRound className="w-4 h-4" />}
+        />
+        <KpiCard
+          title={isLo ? 'ບັນຊີຖືກພັກ / ປິດໃຊ້ງານ' : 'Suspended / Disabled'}
+          value={restrictedAccountsCount}
+          subtitle={isLo ? 'ບໍ່ສາມາດເຂົ້າເຖິງ API & ຖານຂໍ້ມູນ' : 'Blocked from API & Firestore'}
+          tone={restrictedAccountsCount > 0 ? 'warning' : 'default'}
+          icon={<Lock className="w-4 h-4" />}
+        />
+      </div>
+
+      {feedError && (
+        <ErrorState
+          title={isLo ? 'ແຈ້ງເຕືອນການເຊື່ອມຕໍ່ Security Feed' : 'Backend Security Feed Unavailable'}
+          message={feedError}
+          onRetry={() => void fetchSecurityFeed()}
+        />
+      )}
+
+      <Tabs
+        activeId={tab}
+        onChange={(id) => setTab(id as 'posture' | 'events' | 'accounts' | 'policies')}
+        items={[
+          { id: 'posture', label: isLo ? 'ສະຖານະການປ້ອງກັນ V3.1 (7)' : 'V3.1 Security Posture (7)' },
+          { id: 'events', label: isLo ? `ເຫດການຄວາມປອດໄພ (${combinedEvents.length})` : `Security Events (${combinedEvents.length})` },
+          { id: 'accounts', label: isLo ? `ຄວບຄຸມບັນຊີ & MFA (${users.length})` : `Account Hardening (${users.length})` },
+          { id: 'policies', label: isLo ? 'ນະໂຍບາຍຄວາມປອດໄພ' : 'Security Policies' }
+        ]}
+      />
+
+      {tab === 'posture' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {V31_SECURITY_CONTROLS.map((ctrl) => (
+            <div
+              key={ctrl.id}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[#0B2447] dark:text-white">
+                    {isLo ? ctrl.titleLo : ctrl.titleEn}
+                  </div>
+                  <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 mt-0.5">
+                    {ctrl.scope}
+                  </div>
+                </div>
+                <StatusBadge status="ENFORCED" />
+              </div>
+              <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                {isLo ? ctrl.detailLo : ctrl.detailEn}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'events' && (
+        <div className="space-y-4">
+          <FilterPanel
+            onReset={() => {
+              setEventSearch('');
+              setCategoryFilter('ALL');
+            }}
+          >
+            <SearchBox
+              value={eventSearch}
+              onChange={setEventSearch}
+              placeholder={isLo ? 'ຄົ້ນຫາເຫດການ, ຜູ້ໃຊ້, ລາຍລະອຽດ...' : 'Search action, actor, detail...'}
+              className="w-64"
+            />
+            <Select
+              label={isLo ? 'ໝວດໝູ່ຄວາມປອດໄພ' : 'Security Category'}
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: isLo ? 'ທຸກໝວດໝູ່' : 'All Categories' },
+                { value: 'AUTH', label: 'AUTH' },
+                { value: 'RBAC', label: 'RBAC' },
+                { value: 'SSRF', label: 'SSRF' },
+                { value: 'QR', label: 'QR' },
+                { value: 'GPS', label: 'GPS' },
+                { value: 'WORKFLOW', label: 'WORKFLOW' },
+                { value: 'PAYROLL', label: 'PAYROLL' },
+                { value: 'POLICY', label: 'POLICY' },
+                { value: 'EXPORT', label: 'EXPORT' }
+              ]}
+            />
+          </FilterPanel>
+
+          <DataTable
+            data={filteredEvents}
+            columns={eventColumns}
+            keyExtractor={(r) => r.id}
+            emptyTitle={
+              isLo
+                ? 'ຍັງບໍ່ມີເຫດການແຈ້ງເຕືອນຄວາມປອດໄພໃນຊ່ວງນີ້'
+                : 'No security events recorded in the current filter'
+            }
+          />
+        </div>
+      )}
+
+      {tab === 'accounts' && (
+        <div className="space-y-4">
+          <FilterPanel onReset={() => setAccountSearch('')}>
+            <SearchBox
+              value={accountSearch}
+              onChange={setAccountSearch}
+              placeholder={isLo ? 'ຄົ້ນຫາບັນຊີ, ອີເມວ, ບົດບາດ...' : 'Search account, email, role...'}
+              className="w-72"
+            />
+          </FilterPanel>
+
+          <DataTable
+            data={filteredAccounts}
+            columns={accountColumns}
+            keyExtractor={(r) => r.uid}
+            emptyTitle={isLo ? 'ບໍ່ພົບບັນຊີຜູ້ໃຊ້' : 'No accounts found'}
+          />
+        </div>
+      )}
+
+      {tab === 'policies' && (
+        <form
+          onSubmit={handleSavePolicies}
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+            <div>
+              <h3 className="text-base font-bold text-[#0B2447] dark:text-white">
+                {isLo ? 'ພາຣາມິເຕີນະໂຍບາຍຄວາມປອດໄພ LHSE' : 'LHSE Security Policy Parameters'}
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                {isLo
+                  ? 'ບັນທຶກລົງຖານຂໍ້ມູນ system_settings ພ້ອມບັນທຶກ Audit Log ທຸກຄັ້ງທີ່ມີການປ່ຽນແປງ'
+                  : 'Persisted in Cloud Firestore system_settings with full audit trail on every update'}
+              </p>
+            </div>
+            {!isSuper && (
+              <StatusBadge status="WARNING" label={isLo ? 'ໂໝດອ່ານຢ່າງດຽວ' : 'Read-only (Auditor)'} />
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Input
+              label={isLo ? 'ອາຍຸ Session ສູງສຸດ (ນາທີ · 15–1440)' : 'Max Session Timeout (minutes · 15–1440)'}
+              type="number"
+              min={15}
+              max={1440}
+              disabled={!isSuper}
+              value={sessionTimeoutMin}
+              onChange={(e) => setSessionTimeoutMin(e.target.value)}
+            />
+            <Select
+              label={isLo ? 'ບັງຄັບ MFA ສຳລັບບັນຊີ Admin' : 'Require MFA for Admin Accounts'}
+              disabled={!isSuper}
+              value={requireMfaAdmins}
+              onChange={(e) => setRequireMfaAdmins(e.target.value)}
+              options={[
+                { value: 'ENABLED', label: isLo ? 'ບັງຄັບໃຊ້ (ແນະນຳ)' : 'Enforced (Recommended)' },
+                { value: 'OPTIONAL', label: isLo ? 'ຕາມຄວາມສະໝັກໃຈ' : 'Optional' }
+              ]}
+            />
+            <Input
+              label={isLo ? 'ອາຍຸ QR ລົງເວລາ (ນາທີ · 1–30)' : 'QR Attendance Token TTL (minutes · 1–30)'}
+              type="number"
+              min={1}
+              max={30}
+              disabled={!isSuper}
+              value={qrTtlMinutes}
+              onChange={(e) => setQrTtlMinutes(e.target.value)}
+            />
+            <Input
+              label={isLo ? 'ລັດສະໝີ GPS ສຳນັກງານໃຫຍ່ VTE-HQ (ສູງສຸດ 10 ແມັດ)' : 'Strict VTE-HQ GPS Geofence Cap (5–10m)'}
+              type="number"
+              min={5}
+              max={10}
+              disabled={!isSuper}
+              value={gpsHqStrictMeters}
+              onChange={(e) => setGpsHqStrictMeters(e.target.value)}
+            />
+            <Select
+              label={isLo ? 'ໂໝດປ້ອງກັນ SSRF ຂອງ Gateway ເຄື່ອງສະແກນ' : 'Biometric Gateway SSRF Protection Mode'}
+              disabled={!isSuper}
+              value={ssrfGatewayMode}
+              onChange={(e) => setSsrfGatewayMode(e.target.value)}
+              options={[
+                { value: 'STRICT_ALLOWLIST', label: isLo ? 'ເຂັ້ມງວດ · Allowlist ເທົ່ານັ້ນ' : 'Strict Allowlist Only' },
+                { value: 'USB_OFFLINE_ONLY', label: isLo ? 'ອະນຸຍາດສະເພາະ USB ອອບໄລນ໌' : 'USB Offline Import Only' }
+              ]}
+            />
+          </div>
+
+          {isSuper && (
+            <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
+              <Button type="submit" disabled={savingPolicies}>
+                <Save className="w-4 h-4" />
+                {savingPolicies
+                  ? isLo
+                    ? 'ກຳລັງບັນທຶກ...'
+                    : 'Saving...'
+                  : isLo
+                  ? 'ບັນທຶກນະໂຍບາຍຄວາມປອດໄພ'
+                  : 'Save Security Policies'}
+              </Button>
+            </div>
+          )}
+        </form>
+      )}
+
+      <ConfirmationDialog
+        open={Boolean(pendingAction)}
+        title={
+          pendingAction?.type === 'TOKEN_BUMP'
+            ? isLo
+              ? 'ຢືນຢັນການຣີເຊັດ Token ຜູ້ໃຊ້'
+              : 'Confirm Token Rotation'
+            : isLo
+            ? 'ຢືນຢັນການປ່ຽນສະຖານະບັນຊີ'
+            : 'Confirm Account Status Change'
+        }
+        message={
+          pendingAction
+            ? pendingAction.type === 'TOKEN_BUMP'
+              ? isLo
+                ? `ຕ້ອງການເພີ່ມ Token Version ຂອງ ${pendingAction.user.email} ເພື່ອບັງຄັບໃຫ້ຢືນຢັນຕົວຕົນໃໝ່ແທ້ບໍ່?`
+                : `Increment tokenVersion for ${pendingAction.user.email} to require fresh credential validation?`
+              : isLo
+              ? `ຕ້ອງການປ່ຽນສະຖານະບັນຊີ ${pendingAction.user.email} ເປັນ ${translateStatus(pendingAction.nextStatus || '', lang)} ແທ້ບໍ່?`
+              : `Change account status of ${pendingAction.user.email} to ${pendingAction.nextStatus}?`
+            : ''
+        }
+        variant={pendingAction?.nextStatus === 'SUSPENDED' ? 'danger' : 'primary'}
+        onConfirm={() => void handleConfirmAccountAction()}
+        onCancel={() => setPendingAction(null)}
+      />
+    </div>
+  );
+};

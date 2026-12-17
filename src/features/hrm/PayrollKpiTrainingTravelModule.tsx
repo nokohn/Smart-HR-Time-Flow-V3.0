@@ -52,7 +52,6 @@ import type {
   KpiWeightConfigRecord,
   LanguageCode,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PayrollPolicyRecord,
   PayrollRecordItem,
   TrainingEnrollmentRecord,
@@ -67,7 +66,6 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   selectedDepartment?: string;
   employees: EmployeeRecord[];
   employmentContracts: EmploymentContract[];
-  overtimeRequests: OvertimeRequestRecord[];
   payrollPolicies: PayrollPolicyRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
@@ -83,7 +81,6 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   selectedDepartment = 'ALL',
   employees,
   employmentContracts,
-  overtimeRequests,
   payrollPolicies,
   payrollRecords,
   kpiEvaluations,
@@ -105,7 +102,6 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   const [pNameLo, setPNameLo] = React.useState('ນະໂຍບາຍເງິນເດືອນ LHSE 2026');
   const [pTax, setPTax] = React.useState('5');
   const [pSso, setPSso] = React.useState('5.5');
-  const [pOtMult, setPOtMult] = React.useState('1.5');
   const [runPeriod, setRunPeriod] = React.useState(new Date().toISOString().slice(0, 7));
   const [selectedPayslip, setSelectedPayslip] = React.useState<PayrollRecordItem | null>(null);
 
@@ -271,7 +267,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       nameEn: pNameLo.trim(),
       taxRatePercent: Number(pTax) || 0,
       socialSecurityRatePercent: Number(pSso) || 0,
-      overtimeMultiplier: Number(pOtMult) || 1.5,
+      overtimeMultiplier: 0,
       effectiveDate: new Date().toISOString().slice(0, 10),
       approvalStatus: 'NEEDS_APPROVAL',
       createdAt: new Date().toISOString(),
@@ -313,12 +309,8 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
     for (const emp of activeEmps) {
       const contract = employmentContracts.find((c) => c.employeeId === emp.id && c.status === 'ACTIVE');
       const baseSalaryLak = contract?.baseSalaryLak || 0;
-      const otHours = overtimeRequests
-        .filter((o) => o.employeeId === emp.id && o.status === 'APPROVED')
-        .reduce((acc, o) => acc + (o.approvedPayableHours ?? 0), 0);
-      const hourlyRate = Math.round(baseSalaryLak / 176);
-      const approvedOtLak = Math.round(otHours * hourlyRate * approvedPolicy.overtimeMultiplier);
 
+      // LHSE No-Overtime Policy: overtime pay is permanently excluded (0 LAK)
       const calc = await apiFetch<{
         grossEarningsLak: number;
         taxLak: number;
@@ -327,9 +319,11 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       }>('/api/v1/payroll/calculate', profile, {
         method: 'POST',
         body: JSON.stringify({
+          departmentId: emp.departmentId,
+          policyApproved: approvedPolicy.approvalStatus === 'APPROVED',
           baseSalaryLak,
           allowancesLak: 0,
-          approvedOtLak,
+          approvedOtLak: 0,
           bonusesLak: 0,
           deductionsLak: 0,
           taxRatePercent: approvedPolicy.taxRatePercent,
@@ -348,7 +342,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
         policyId: approvedPolicy.id,
         baseSalaryLak,
         allowancesLak: 0,
-        approvedOtLak,
+        approvedOtLak: 0,
         bonusesLak: 0,
         grossEarningsLak: calc.grossEarningsLak,
         deductionsLak: 0,
@@ -627,7 +621,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                 keyExtractor={(r) => r.id}
                 columns={[
                   { key: 'name', header: isLo ? 'ນະໂຍບາຍ' : 'Policy', render: (r) => r.nameLo },
-                  { key: 'rates', header: isLo ? 'ອາກອນ / ປະກັນສັງຄົມ / ຕົວຄູນລ່ວງເວລາ' : 'Tax / SSO / OT', render: (r) => `${r.taxRatePercent}% / ${r.socialSecurityRatePercent}% / ${r.overtimeMultiplier}x` },
+                  { key: 'rates', header: isLo ? 'ອາກອນ / ປະກັນສັງຄົມ' : 'Tax / SSO', render: (r) => `${r.taxRatePercent}% / ${r.socialSecurityRatePercent}%` },
                   { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.approvalStatus} /> },
                   {
                     key: 'act',
@@ -1189,7 +1183,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
             </div>
             <div className="space-y-1.5">
               <div className="flex justify-between"><span>{isLo ? 'ເງິນເດືອນພື້ນຖານ' : 'Base Salary'}</span><span className="font-mono-tabular">{formatCurrencyLak(selectedPayslip.baseSalaryLak, lang)}</span></div>
-              <div className="flex justify-between"><span>{isLo ? 'ຄ່າລ່ວງເວລາທີ່ອະນຸມັດ' : 'Approved Overtime'}</span><span className="font-mono-tabular">{formatCurrencyLak(selectedPayslip.approvedOtLak, lang)}</span></div>
+              <div className="flex justify-between"><span>{isLo ? 'ເງິນອຸດໜູນ ແລະ ໂບນັດ' : 'Allowances & Bonuses'}</span><span className="font-mono-tabular">{formatCurrencyLak((selectedPayslip.allowancesLak || 0) + (selectedPayslip.bonusesLak || 0), lang)}</span></div>
               <div className="flex justify-between font-semibold border-t pt-1"><span>{isLo ? 'ລາຍຮັບລວມ' : 'Gross Earnings'}</span><span className="font-mono-tabular">{formatCurrencyLak(selectedPayslip.grossEarningsLak, lang)}</span></div>
               <div className="flex justify-between text-[#D64545]"><span>{isLo ? 'ອາກອນລາຍໄດ້' : 'Income Tax'}</span><span className="font-mono-tabular">-{formatCurrencyLak(selectedPayslip.taxLak, lang)}</span></div>
               <div className="flex justify-between text-[#D64545]"><span>{isLo ? 'ປະກັນສັງຄົມ' : 'Social Security'}</span><span className="font-mono-tabular">-{formatCurrencyLak(selectedPayslip.socialSecurityLak, lang)}</span></div>
@@ -1205,11 +1199,15 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       <Modal open={policyOpen} onClose={() => setPolicyOpen(false)} title={isLo ? 'ຕັ້ງຄ່ານະໂຍບາຍເງິນເດືອນ' : 'Configure LHSE Payroll Policy'}>
         <form onSubmit={handleCreatePolicy} className="space-y-3">
           <Input label={isLo ? 'ຊື່ນະໂຍບາຍ (ພາສາລາວ)' : 'Policy Name (Lao)'} value={pNameLo} onChange={(e) => setPNameLo(e.target.value)} required />
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <Input label={isLo ? 'ອາກອນ (%)' : 'Tax %'} type="number" step="0.1" value={pTax} onChange={(e) => setPTax(e.target.value)} />
             <Input label={isLo ? 'ປະກັນສັງຄົມ (%)' : 'SSO %'} type="number" step="0.1" value={pSso} onChange={(e) => setPSso(e.target.value)} />
-            <Input label={isLo ? 'ຕົວຄູນລ່ວງເວລາ' : 'OT Mult'} type="number" step="0.1" value={pOtMult} onChange={(e) => setPOtMult(e.target.value)} />
           </div>
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">
+            {isLo
+              ? 'ນະໂຍບາຍ LHSE: ບໍ່ມີການຄິດໄລ່ຄ່າລ່ວງເວລາ (OT = 0%).'
+              : 'LHSE Policy: Overtime compensation is permanently disabled (0%).'}
+          </p>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setPolicyOpen(false)}>{t('common.cancel')}</Button>
             <Button type="submit">{isLo ? 'ບັນທຶກເພື່ອຂໍອະນຸມັດ' : 'Save for Approval'}</Button>

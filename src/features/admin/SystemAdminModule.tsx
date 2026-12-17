@@ -30,7 +30,7 @@ const PRODUCTION_ACCEPTANCE_ITEMS: Array<{ key: string; labelLo: string; labelEn
   { key: 'chk_auth', labelLo: 'ລະບົບຢືນຢັນຕົວຕົນ ແລະ ສິດຜູ້ດູແລ/ຜູ້ໃຊ້ໃຊ້ງານໄດ້', labelEn: 'Authentication and Admin/User roles operational' },
   { key: 'chk_isolation', labelLo: 'ການແຍກຂໍ້ມູນຕາມພະແນກຜ່ານການທົດສອບຄວາມປອດໄພ', labelEn: 'Department data isolation passed security test' },
   { key: 'chk_zkteco', labelLo: 'ເຄື່ອງສະແກນ ZKTeco K50 ທົດສອບກັບເຄື່ອງຈິງ', labelEn: 'ZKTeco K50 tested with physical device' },
-  { key: 'chk_leave_ot', labelLo: 'ລະບຽບການລາພັກ ແລະ ລ່ວງເວລາຖືກອະນຸມັດ', labelEn: 'Leave and overtime policies approved' },
+  { key: 'chk_leave_ot', labelLo: 'ລະບຽບການລາພັກ ແລະ ນະໂຍບາຍບໍ່ມີ OT ຖືກອະນຸມັດ', labelEn: 'Leave policy approved & LHSE No-Overtime policy enforced' },
   { key: 'chk_payroll', labelLo: 'ສູດຄິດໄລ່ເງິນເດືອນຖືກອະນຸມັດ', labelEn: 'Payroll calculation formulas approved' },
   { key: 'chk_kpi', labelLo: 'KPI ແລະ ເກນປະເມີນຖືກອະນຸມັດ', labelEn: 'KPI framework and evaluation criteria approved' },
   { key: 'chk_docs', labelLo: 'ລະບົບຈັດການເອກະສານໃຊ້ງານໄດ້', labelEn: 'Document management operational' },

@@ -28,7 +28,6 @@ import type {
   LanguageCode,
   LeaveRequestRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PayrollRecordItem,
   PurchaseRequestRecord,
   TrainingEnrollmentRecord,
@@ -55,7 +54,6 @@ export const ReportsModule: React.FC<{
   employees: EmployeeRecord[];
   attendanceEvents: AttendanceEventRecord[];
   leaveRequests: LeaveRequestRecord[];
-  overtimeRequests: OvertimeRequestRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
   documents: DocumentRecord[];
@@ -75,7 +73,6 @@ export const ReportsModule: React.FC<{
   employees,
   attendanceEvents,
   leaveRequests,
-  overtimeRequests,
   payrollRecords,
   kpiEvaluations,
   documents,
@@ -119,7 +116,6 @@ export const ReportsModule: React.FC<{
   const scopedEmps = scope(employees);
   const scopedAtt = scope(attendanceEvents);
   const scopedLeave = scope(leaveRequests);
-  const scopedOt = scope(overtimeRequests);
   const scopedPayroll = scope(payrollRecords);
   const scopedKpi = scope(kpiEvaluations);
   const scopedDocs = scope(documents);
@@ -168,16 +164,13 @@ export const ReportsModule: React.FC<{
         )
     },
     {
-      title: isLo ? 'ລາຍງານການລາພັກ ແລະ ເຮັດວຽກລ່ວງເວລາ' : 'Leave & Overtime Report',
-      count: scopedLeave.length + scopedOt.length,
+      title: isLo ? 'ລາຍງານການລາພັກພະນັກງານ' : 'Employee Leave Report',
+      count: scopedLeave.length,
       action: () =>
         exportWithAudit(
-          'lhse-report-leave-ot.csv',
-          ['Kind', 'Department', 'EmployeeId', 'DaysOrHours', 'Status'],
-          [
-            ...scopedLeave.map((l) => ['LEAVE', formatDepartmentCode(l.departmentId), l.employeeId, l.daysRequested, l.status]),
-            ...scopedOt.map((o) => ['OVERTIME', formatDepartmentCode(o.departmentId), o.employeeId, o.approvedPayableHours ?? o.requestedHours, o.status])
-          ]
+          'lhse-report-leave.csv',
+          ['Department', 'EmployeeId', 'StartDate', 'EndDate', 'DaysRequested', 'Status'],
+          scopedLeave.map((l) => [formatDepartmentCode(l.departmentId), l.employeeId, l.startDate, l.endDate, l.daysRequested, l.status])
         )
     },
     {
@@ -383,7 +376,7 @@ export const ReportsModule: React.FC<{
           data={[
             { name: isLo ? 'ບຸກຄະລາກອນ' : 'HR', value: scopedEmps.length },
             { name: isLo ? 'ເຂົ້າ-ອອກວຽກ' : 'Att', value: scopedAtt.length },
-            { name: isLo ? 'ລາພັກ/ລ່ວງເວລາ' : 'Leave/OT', value: scopedLeave.length + scopedOt.length },
+            { name: isLo ? 'ລາພັກ' : 'Leave', value: scopedLeave.length },
             { name: isLo ? 'ປະເມີນ KPI' : 'KPI', value: scopedKpi.length },
             { name: isLo ? 'ເອກະສານ' : 'Docs', value: scopedDocs.length },
             { name: isLo ? 'ຈັດຊື້/ສັນຍາ' : 'PR/Ctr', value: scopedPrs.length + scopedCtrs.length },
@@ -428,7 +421,6 @@ export const ReportsModule: React.FC<{
         employees={employees}
         attendanceEvents={attendanceEvents}
         leaveRequests={leaveRequests}
-        overtimeRequests={overtimeRequests}
         payrollRecords={payrollRecords}
         kpiEvaluations={kpiEvaluations}
         documents={documents}

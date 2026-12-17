@@ -192,13 +192,13 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
   });
 
   it('computes accurate Haversine geofence distances and parses DMS coordinates', () => {
-    const parsed = parseDmsPair(`17°58'02.29"N 102°36'56.93"E`);
+    const parsed = parseDmsPair(`17°58'02.04"N 102°36'56.64"E`);
     expect(parsed).toEqual({
       latitude: LHSE_HQ_GEOFENCE_DEFAULT.latitude,
       longitude: LHSE_HQ_GEOFENCE_DEFAULT.longitude
     });
     expect(formatDecimalToDms(LHSE_HQ_GEOFENCE_DEFAULT.latitude, LHSE_HQ_GEOFENCE_DEFAULT.longitude)).toBe(
-      `17°58'02.29"N 102°36'56.93"E`
+      `17°58'02.04"N 102°36'56.64"E`
     );
 
     const samePoint = calculateHaversineMeters(
@@ -238,7 +238,7 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
     expect(res.missingEvents).toHaveLength(0);
   });
 
-  it('computes decimal-safe integer LAK payroll values', () => {
+  it('computes decimal-safe integer LAK payroll values and enforces LHSE No-Overtime Policy (approvedOtLak = 0)', () => {
     const out = calculateDecimalSafePayroll({
       baseSalaryLak: 10000000,
       allowancesLak: 500000,
@@ -248,10 +248,11 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
       taxRatePercent: 5,
       socialSecurityRatePercent: 5.5
     });
-    expect(out.grossEarningsLak).toBe(11000000);
-    expect(out.taxLak).toBe(550000);
-    expect(out.socialSecurityLak).toBe(605000);
-    expect(out.netSalaryLak).toBe(9745000);
+    expect(out.approvedOtLak).toBe(0);
+    expect(out.grossEarningsLak).toBe(10500000);
+    expect(out.taxLak).toBe(525000);
+    expect(out.socialSecurityLak).toBe(577500);
+    expect(out.netSalaryLak).toBe(9297500);
   });
 
   it('validates KPI weight sum must equal 100%', () => {
@@ -2045,7 +2046,6 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
       employees,
       attendanceEvents: [],
       leaveRequests: [],
-      overtimeRequests: [],
       payrollRecords,
       kpiEvaluations: [],
       documents: [],
@@ -2902,7 +2902,6 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
           version: 1
         }
       ],
-      overtimeRequests: [],
       payrollRecords: [
         {
           id: 'pay-1',
@@ -2962,7 +2961,7 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
 
     const hrmMod = catalog.find((m) => m.id === 'hrm');
     expect(hrmMod?.totalCount).toBe(2);
-    expect(hrmMod?.submenus.length).toBe(20);
+    expect(hrmMod?.submenus.length).toBe(19);
 
     const approvalsMod = catalog.find((m) => m.id === 'approvals');
     expect(approvalsMod?.pendingCount).toBe(2); // 1 submitted leave + 1 in-review doc
@@ -2993,7 +2992,6 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
         todayAttendanceEvents: 15,
         todayIso: '2026-12-16',
         pendingLeaves: 2,
-        approvedOtHours: 14.5,
         totalNetPayrollLak: 125000000,
         payrollRecordCount: 18,
         scopedDocuments: 32,
@@ -4171,15 +4169,25 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
     expect(inHongsa!.withinFence).toBe(true);
     expect(inHongsa!.distanceMeters).toBeLessThanOrEqual(50);
 
-    // Nearest-office auto-matching inside Vientiane HQ perimeter
+    // Nearest-office auto-matching inside Vientiane HQ 10m strict geofence (~4.4m north)
     const inVientiane = findNearestOfficeGeofence(
-      LHSE_HQ_GEOFENCE_DEFAULT.latitude + 0.0005,
+      LHSE_HQ_GEOFENCE_DEFAULT.latitude + 0.00004,
       LHSE_HQ_GEOFENCE_DEFAULT.longitude,
       resolvedWithOverrides
     );
     expect(inVientiane).not.toBeNull();
     expect(inVientiane!.geofence.id).toBe('geo-lhse-hq');
     expect(inVientiane!.withinFence).toBe(true);
+
+    // ~55m north exceeds Vientiane HQ 10m geofence policy
+    const outsideVientianeStrict = findNearestOfficeGeofence(
+      LHSE_HQ_GEOFENCE_DEFAULT.latitude + 0.0005,
+      LHSE_HQ_GEOFENCE_DEFAULT.longitude,
+      resolvedWithOverrides
+    );
+    expect(outsideVientianeStrict).not.toBeNull();
+    expect(outsideVientianeStrict!.geofence.id).toBe('geo-lhse-hq');
+    expect(outsideVientianeStrict!.withinFence).toBe(false);
 
     // Far away outside both fences still returns nearest office with withinFence=false
     const outsideBoth = findNearestOfficeGeofence(19.9, 101.5, resolvedWithOverrides);
@@ -5180,7 +5188,6 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
       employees,
       attendanceEvents,
       leaveRequests,
-      overtimeRequests: [],
       documents: [],
       purchaseRequests: [],
       contracts: [],
@@ -5209,7 +5216,6 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
       employees,
       attendanceEvents,
       leaveRequests,
-      overtimeRequests: [],
       documents: [],
       purchaseRequests: [],
       contracts: [],
@@ -5227,7 +5233,6 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
       employees,
       attendanceEvents,
       leaveRequests,
-      overtimeRequests: [],
       documents: [],
       purchaseRequests: [],
       contracts: [],

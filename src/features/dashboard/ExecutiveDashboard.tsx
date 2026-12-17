@@ -38,7 +38,7 @@ import { DepartmentKpiLeaderboardCard } from '../../components/charts/Department
 import { RemoteColleagueActivityCard } from '../../components/charts/RemoteColleagueActivityCard';
 import { LHSE_CHART_COLORS } from '../../components/charts/ModuleAnalyticsSection';
 import { matchesDepartmentScope } from '../../utils/departmentScope';
-import { formatCurrencyLak, formatHours, translateRole } from '../../utils/laoLabels';
+import { formatCurrencyLak, translateRole } from '../../utils/laoLabels';
 import { formatDepartmentCode } from '../../services/firestoreService';
 import {
   categorizeEducationLevel,
@@ -75,7 +75,6 @@ import type {
   LeaveTypeRecord,
   OfficeRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PayrollRecordItem,
   PurchaseRequestRecord,
   TrainingEnrollmentRecord,
@@ -97,7 +96,6 @@ export const ExecutiveDashboard: React.FC<{
   leaveTypes?: LeaveTypeRecord[];
   leaveRequests: LeaveRequestRecord[];
   leaveBalances?: LeaveBalanceRecord[];
-  overtimeRequests: OvertimeRequestRecord[];
   payrollRecords: PayrollRecordItem[];
   documents: DocumentRecord[];
   purchaseRequests: PurchaseRequestRecord[];
@@ -125,7 +123,6 @@ export const ExecutiveDashboard: React.FC<{
   leaveTypes = [],
   leaveRequests,
   leaveBalances = [],
-  overtimeRequests,
   payrollRecords,
   documents,
   purchaseRequests,
@@ -155,9 +152,7 @@ export const ExecutiveDashboard: React.FC<{
   const pendingLeaves = filterByDept(leaveRequests).filter((l) =>
     ['SUBMITTED', 'DEPARTMENT_REVIEW', 'HR_REVIEW'].includes(l.status)
   );
-  const approvedOtHours = filterByDept(overtimeRequests)
-    .filter((o) => o.status === 'APPROVED')
-    .reduce((acc, o) => acc + (o.approvedPayableHours ?? o.actualConfirmedHours ?? 0), 0);
+  const approvedLeaveCount = filterByDept(leaveRequests).filter((l) => l.status === 'APPROVED').length;
 
   const scopedPayroll = filterByDept(payrollRecords);
   const totalNetPayroll = profile.canViewSensitive
@@ -347,7 +342,7 @@ export const ExecutiveDashboard: React.FC<{
         todayAttendanceEvents: todayEvents.length,
         todayIso,
         pendingLeaves: pendingLeaves.length,
-        approvedOtHours,
+        approvedOtHours: 0,
         totalNetPayrollLak: totalNetPayroll,
         payrollRecordCount: scopedPayroll.length,
         scopedDocuments: scopedDocs.length,
@@ -390,7 +385,6 @@ export const ExecutiveDashboard: React.FC<{
     todayEvents.length,
     todayIso,
     pendingLeaves.length,
-    approvedOtHours,
     totalNetPayroll,
     scopedPayroll.length,
     scopedDocs,
@@ -454,7 +448,7 @@ export const ExecutiveDashboard: React.FC<{
           icon={<CalendarClock className="w-4 h-4" />}
           title={lang === 'lo' ? 'ຄຳຮ້ອງລາພັກລໍຖ້າອະນຸມັດ' : 'Pending Leave Approvals'}
           value={pendingLeaves.length}
-          subtitle={`${formatHours(approvedOtHours, lang)} ${lang === 'lo' ? 'ລ່ວງເວລາທີ່ອະນຸມັດແລ້ວ' : 'approved OT'}`}
+          subtitle={`${approvedLeaveCount} ${lang === 'lo' ? 'ລາພັກທີ່ອະນຸມັດແລ້ວ' : 'approved leaves'}`}
           sparkline={{
             ...kpiSparklines.pendingLeaves,
             invertTrendColor: true
@@ -524,7 +518,6 @@ export const ExecutiveDashboard: React.FC<{
         employees={employees}
         attendanceEvents={attendanceEvents}
         leaveRequests={leaveRequests}
-        overtimeRequests={overtimeRequests}
         documents={documents}
         purchaseRequests={purchaseRequests}
         contracts={contracts}
@@ -790,7 +783,6 @@ export const ExecutiveDashboard: React.FC<{
         employees={employees}
         attendanceEvents={attendanceEvents}
         leaveRequests={leaveRequests}
-        overtimeRequests={overtimeRequests}
         payrollRecords={payrollRecords}
         kpiEvaluations={kpiEvaluations}
         documents={documents}

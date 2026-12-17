@@ -1,5 +1,5 @@
 import { formatDepartmentCode } from '../services/firestoreService';
-import { formatCurrencyLak, formatDays, formatHours, translateDomainEnum, translateStatus } from './laoLabels';
+import { formatCurrencyLak, formatDays, translateDomainEnum, translateStatus } from './laoLabels';
 import type {
   AssetRecord,
   AttendanceDeviceRecord,
@@ -23,13 +23,13 @@ import type {
   MainModuleId,
   OfficeRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PayrollRecordItem,
   PurchaseRequestRecord,
   ShiftTemplateRecord,
   SupplierRecord,
   SystemSettingRecord,
   TrainingEnrollmentRecord,
+  UserAccessLogRecord,
   UserProfile,
   VehicleBookingRecord,
   VehicleRecord
@@ -103,7 +103,6 @@ export interface ModuleHubInput {
   shifts: ShiftTemplateRecord[];
   holidays: HolidayRecord[];
   leaveRequests: LeaveRequestRecord[];
-  overtimeRequests: OvertimeRequestRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
   trainingEnrollments: TrainingEnrollmentRecord[];
@@ -120,6 +119,7 @@ export interface ModuleHubInput {
   users: UserProfile[];
   auditLogs: AuditLogRecord[];
   systemSettings: SystemSettingRecord[];
+  userAccessLogs?: UserAccessLogRecord[];
 }
 
 export const SELECTABLE_MODULE_ORDER: SelectableModuleId[] = [
@@ -134,6 +134,9 @@ export const SELECTABLE_MODULE_ORDER: SelectableModuleId[] = [
   'reports',
   'imports',
   'portal',
+  'user-access',
+  'security-system',
+  'system-settings',
   'audit',
   'admin'
 ];
@@ -188,7 +191,6 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
   const scopedAppointments = byDept(input.appointments);
   const scopedAttendance = byDept(input.attendanceEvents);
   const scopedLeaves = byDept(input.leaveRequests);
-  const scopedOt = byDept(input.overtimeRequests);
   const scopedPayroll = byDept(input.payrollRecords);
   const scopedKpi = byDept(input.kpiEvaluations);
   const scopedTraining = byDept(input.trainingEnrollments);
@@ -203,7 +205,6 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
   const scopedAudit = byDept(input.auditLogs);
 
   const pendingLeaves = scopedLeaves.filter((l) => isPendingStatus(l.status));
-  const pendingOt = scopedOt.filter((o) => isPendingStatus(o.status));
   const pendingTransfers = scopedTransfers.filter((t) => isPendingStatus(t.status));
   const pendingDocs = scopedDocs.filter((d) => isPendingStatus(d.status));
   const pendingPrs = scopedPrs.filter((p) => isPendingStatus(p.status));
@@ -384,19 +385,6 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
       groupEn: 'Time, Attendance & Leave'
     },
     {
-      id: 'overtime',
-      labelLo: 'ການເຮັດວຽກລ່ວງເວລາ',
-      labelEn: 'Overtime Management',
-      descriptionLo: 'ຄຳຮ້ອງເຮັດວຽກລ່ວງເວລາ (OT) ແລະ ການຢືນຢັນຊົ່ວໂມງຕົວຈິງ',
-      descriptionEn: 'OT requests, actual hour verification, and approvals',
-      count: scopedOt.length,
-      pendingCount: pendingOt.length,
-      targetModule: 'hrm',
-      targetHrmSub: 'overtime',
-      groupLo: 'ເວລາເຮັດວຽກ & ການລາພັກ',
-      groupEn: 'Time, Attendance & Leave'
-    },
-    {
       id: 'payroll',
       labelLo: 'ລະບົບຄິດໄລ່ເງິນເດືອນ',
       labelEn: 'Payroll Engine',
@@ -499,16 +487,6 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
       status: l.status,
       statusLabel: translateStatus(l.status, lang),
       metaRight: l.startDate,
-      targetModule: 'approvals' as const
-    })),
-    ...pendingOt.map((o) => ({
-      id: `ot-${o.id}`,
-      primary: `${empName(o.employeeId)} · ${formatHours(o.requestedHours, lang)}`,
-      secondary: o.reason || (isLo ? 'ຄຳຮ້ອງເຮັດວຽກລ່ວງເວລາ' : 'Overtime Request'),
-      departmentCode: formatDepartmentCode(o.departmentId),
-      status: o.status,
-      statusLabel: translateStatus(o.status, lang),
-      metaRight: o.otDate,
       targetModule: 'approvals' as const
     })),
     ...pendingPrs.map((p) => ({
@@ -625,18 +603,18 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
     hrm: {
       id: 'hrm',
       category: 'CORE_HRM',
-      descriptionLo: 'ຄົບວົງຈອນ 20 ເມນູຍ່ອຍ: ທະບຽນພະນັກງານ, ໂຄງສ້າງອົງກອນ, ການລົງເວລາ, ລາພັກ, OT, ເງິນເດືອນ, KPI, ຝຶກອົບຮົມ ແລະ ສະຫວັດດີການ',
-      descriptionEn: 'Complete 20-submodule suite: directory, org chart, attendance, leave, overtime, payroll, KPI, training, and welfare',
+      descriptionLo: 'ຄົບວົງຈອນ 19 ເມນູຍ່ອຍ: ທະບຽນພະນັກງານ, ໂຄງສ້າງອົງກອນ, ການລົງເວລາ, ລາພັກ, ເງິນເດືອນ, KPI, ຝຶກອົບຮົມ ແລະ ສະຫວັດດີການ',
+      descriptionEn: 'Complete 19-submodule suite: directory, org chart, attendance, leave, payroll, KPI, training, and welfare',
       totalCount: scopedEmployees.length,
-      pendingCount: pendingLeaves.length + pendingOt.length + pendingTransfers.length + pendingKpi.length + pendingWelfare.length + pendingTrips.length,
+      pendingCount: pendingLeaves.length + pendingTransfers.length + pendingKpi.length + pendingWelfare.length + pendingTrips.length,
       primaryMetricLabelLo: 'ພະນັກງານໃນຂອບເຂດ',
       primaryMetricLabelEn: 'Scoped Employees',
-      secondaryNoteLo: `20 ເມນູຍ່ອຍ · ເຄື່ອງສະແກນອອນລາຍ ${onlineDevices}/${input.devices.length}`,
-      secondaryNoteEn: `20 sub-menus · ${onlineDevices}/${input.devices.length} devices online`,
+      secondaryNoteLo: `19 ເມນູຍ່ອຍ · ເຄື່ອງສະແກນອອນລາຍ ${onlineDevices}/${input.devices.length}`,
+      secondaryNoteEn: `19 sub-menus · ${onlineDevices}/${input.devices.length} devices online`,
       stats: [
         { label: isLo ? 'ພະນັກງານທັງໝົດ' : 'Employees', value: scopedEmployees.length, detail: `${activeEmployees.length} ${isLo ? 'ປະຈຳການ' : 'active'}` },
         { label: isLo ? 'ບັນທຶກລົງເວລາ' : 'Attendance Logs', value: scopedAttendance.length, detail: `${todayAtt.length} ${isLo ? 'ມື້ນີ້' : 'today'}` },
-        { label: isLo ? 'ລາພັກ & OT ລໍຖ້າ' : 'Pending Leave & OT', value: pendingLeaves.length + pendingOt.length, detail: `${scopedLeaves.length} / ${scopedOt.length}` },
+        { label: isLo ? 'ລາພັກລໍຖ້າ' : 'Pending Leaves', value: pendingLeaves.length, detail: `${scopedLeaves.length} ${isLo ? 'ທັງໝົດ' : 'total'}` },
         { label: isLo ? 'ການປະເມີນ KPI' : 'KPI Reviews', value: scopedKpi.length, detail: `${pendingKpi.length} ${isLo ? 'ລໍຖ້າ' : 'pending'}` }
       ],
       submenus: hrmSubmenus,
@@ -883,17 +861,17 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
     approvals: {
       id: 'approvals',
       category: 'CORE_HRM',
-      descriptionLo: 'ສູນລວມຄຳຮ້ອງທີ່ລໍຖ້າອະນຸມັດທຸກປະເພດ: ລາພັກ, ລ່ວງເວລາ, ຍົກຍ້າຍ, ເອກະສານ, ຈັດຊື້ ແລະ ຈອງລົດ',
-      descriptionEn: 'Unified inbox for pending leave, overtime, transfer, document, procurement, and fleet approvals',
+      descriptionLo: 'ສູນລວມຄຳຮ້ອງທີ່ລໍຖ້າອະນຸມັດທຸກປະເພດ: ລາພັກ, ຍົກຍ້າຍ, ເອກະສານ, ຈັດຊື້ ແລະ ຈອງລົດ',
+      descriptionEn: 'Unified inbox for pending leave, transfer, document, procurement, and fleet approvals',
       totalCount: approvalPreview.length,
       pendingCount: approvalPreview.length,
       primaryMetricLabelLo: 'ລໍຖ້າການອະນຸມັດ',
       primaryMetricLabelEn: 'Pending Approvals',
-      secondaryNoteLo: `ລາພັກ ${pendingLeaves.length} · OT ${pendingOt.length} · ຈັດຊື້ ${pendingPrs.length} · ເອກະສານ ${pendingDocs.length}`,
-      secondaryNoteEn: `Leave ${pendingLeaves.length} · OT ${pendingOt.length} · PR ${pendingPrs.length} · Docs ${pendingDocs.length}`,
+      secondaryNoteLo: `ລາພັກ ${pendingLeaves.length} · ຈັດຊື້ ${pendingPrs.length} · ເອກະສານ ${pendingDocs.length}`,
+      secondaryNoteEn: `Leave ${pendingLeaves.length} · PR ${pendingPrs.length} · Docs ${pendingDocs.length}`,
       stats: [
         { label: isLo ? 'ລໍຖ້າທັງໝົດ' : 'Total Pending', value: approvalPreview.length },
-        { label: isLo ? 'ລາພັກ & OT' : 'Leave & OT', value: pendingLeaves.length + pendingOt.length },
+        { label: isLo ? 'ລາພັກ' : 'Leaves', value: pendingLeaves.length },
         { label: isLo ? 'ເອກະສານ & ຈັດຊື້' : 'Docs & Procurement', value: pendingDocs.length + pendingPrs.length },
         { label: isLo ? 'ຍົກຍ້າຍ & ຈອງລົດ' : 'Transfers & Fleet', value: pendingTransfers.length + pendingBookings.length }
       ],
@@ -964,8 +942,8 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
         },
         {
           id: 'rep-att',
-          primary: isLo ? 'ລາຍງານການເຂົ້າ-ອອກວຽກ ແລະ ການລາພັກ' : 'Attendance, Leave & Overtime Report',
-          secondary: `${scopedAttendance.length + scopedLeaves.length + scopedOt.length} ${isLo ? 'ລາຍການ' : 'records'}`,
+          primary: isLo ? 'ລາຍງານການເຂົ້າ-ອອກວຽກ ແລະ ການລາພັກ' : 'Attendance & Leave Report',
+          secondary: `${scopedAttendance.length + scopedLeaves.length} ${isLo ? 'ລາຍການ' : 'records'}`,
           departmentCode: selectedDepartment === 'ALL' ? 'ALL' : formatDepartmentCode(selectedDepartment),
           status: 'ACTIVE',
           statusLabel: isLo ? 'ພ້ອມສົ່ງອອກ' : 'Ready',
@@ -1161,6 +1139,129 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
         metaRight: u.category,
         targetModule: 'admin'
       }))
+    },
+
+    'user-access': {
+      id: 'user-access',
+      category: 'GOVERNANCE',
+      descriptionLo: 'ຕິດຕາມຜູ້ເຂົ້າໃຊ້ລະບົບແບບ Real-Time, ປະຫວັດການເຂົ້າ-ອອກລະບົບ, ອຸປະກອນ/ບຣາວເຊີ ແລະ ການຍົກເລີກເຊສຊັນ',
+      descriptionEn: 'Real-time user access tracking, sign-in/sign-out session history, browser/device telemetry, and session revocation',
+      totalCount: (input.userAccessLogs || []).length,
+      pendingCount: (input.userAccessLogs || []).filter((s) => s.status === 'ACTIVE').length,
+      primaryMetricLabelLo: 'ປະຫວັດເຊສຊັນເຂົ້າໃຊ້',
+      primaryMetricLabelEn: 'Access Sessions',
+      secondaryNoteLo: `ອອນລາຍ ${(input.userAccessLogs || []).filter((s) => s.status === 'ACTIVE').length} · ຜູ້ໃຊ້ ${input.users.length}`,
+      secondaryNoteEn: `${(input.userAccessLogs || []).filter((s) => s.status === 'ACTIVE').length} active · ${input.users.length} users`,
+      stats: [
+        { label: isLo ? 'ເຊສຊັນທັງໝົດ' : 'Total Sessions', value: (input.userAccessLogs || []).length },
+        { label: isLo ? 'ກຳລັງໃຊ້ງານ' : 'Active Sessions', value: (input.userAccessLogs || []).filter((s) => s.status === 'ACTIVE').length },
+        { label: isLo ? 'ຜູ້ໃຊ້ໃນລະບົບ' : 'Registered Users', value: input.users.length },
+        { label: isLo ? 'ຍົກເລີກເຊສຊັນ' : 'Revoked', value: (input.userAccessLogs || []).filter((s) => s.status === 'REVOKED').length }
+      ],
+      submenus: [
+        {
+          id: 'user-access-sessions',
+          labelLo: 'ຕິດຕາມຜູ້ເຂົ້າໃຊ້ & ເຊສຊັນ',
+          labelEn: 'Live & Recent Sessions',
+          descriptionLo: 'ເບິ່ງປະຫວັດການເຂົ້າ-ອອກລະບົບ, ອຸປະກອນ ແລະ ສົ່ງອອກ CSV',
+          descriptionEn: 'Monitor sign-in/sign-out records, devices, and export CSV',
+          count: (input.userAccessLogs || []).length,
+          pendingCount: (input.userAccessLogs || []).filter((s) => s.status === 'ACTIVE').length,
+          targetModule: 'user-access'
+        }
+      ],
+      previewRecords: sortRecent(input.userAccessLogs || []).slice(0, 8).map((s) => ({
+        id: s.id,
+        primary: `${s.displayName} · ${s.actorEmail}`,
+        secondary: `${s.browser} · ${s.platform} · ${translateDomainEnum(s.roleTemplate, lang)}`,
+        departmentCode: formatDepartmentCode(s.departmentId),
+        status: s.status,
+        statusLabel: translateStatus(s.status, lang),
+        metaRight: (s.loginAt || s.createdAt || '').slice(0, 10),
+        targetModule: 'user-access'
+      }))
+    },
+
+    'security-system': {
+      id: 'security-system',
+      category: 'GOVERNANCE',
+      descriptionLo: 'ສູນຄວາມປອດໄພອົງກອນ: ມາດຕະການປ້ອງກັນ V3.1, ຕິດຕາມເຫດການຄວາມປອດໄພ, ຄວບຄຸມບັນຊີ MFA ແລະ ນະໂຍບາຍຄວາມປອດໄພ',
+      descriptionEn: 'Enterprise security center: V3.1 active guards, live security event feed, MFA/account controls, and policy enforcement',
+      totalCount: scopedAudit.filter((a) => a.outcome !== 'SUCCESS').length,
+      pendingCount: input.users.filter((u) => u.status === 'SUSPENDED' || u.status === 'DISABLED').length,
+      primaryMetricLabelLo: 'ແຈ້ງເຕືອນຄວາມປອດໄພ',
+      primaryMetricLabelEn: 'Security Alerts',
+      secondaryNoteLo: `ມາດຕະການ V3.1 7/7 · MFA ${input.users.filter((u) => u.mfaEnforced).length}/${input.users.length}`,
+      secondaryNoteEn: `7/7 V3.1 guards · MFA ${input.users.filter((u) => u.mfaEnforced).length}/${input.users.length}`,
+      stats: [
+        { label: isLo ? 'ມາດຕະການ V3.1' : 'V3.1 Controls', value: '7 / 7' },
+        { label: isLo ? 'ເຫດການປະຕິເສດ' : 'Denied / Failed', value: scopedAudit.filter((a) => a.outcome !== 'SUCCESS').length },
+        { label: isLo ? 'ບັນຊີເປີດ MFA' : 'MFA Enforced', value: input.users.filter((u) => u.mfaEnforced).length },
+        { label: isLo ? 'ບັນຊີຖືກລະງັບ/ພັກ' : 'Locked Accounts', value: input.users.filter((u) => u.status === 'SUSPENDED' || u.status === 'DISABLED').length }
+      ],
+      submenus: [
+        {
+          id: 'security-center-main',
+          labelLo: 'ເປີດສູນຄວາມປອດໄພ (Security System)',
+          labelEn: 'Open Security System Center',
+          descriptionLo: 'ກວດສອບເຫດການຄວາມປອດໄພ, ຄວບຄຸມບັນຊີ ແລະ ນະໂຍບາຍຄວາມປອດໄພ',
+          descriptionEn: 'Inspect live security events, manage account locks, and configure security policy',
+          count: scopedAudit.filter((a) => a.outcome !== 'SUCCESS').length,
+          pendingCount: input.users.filter((u) => u.status === 'SUSPENDED' || u.status === 'DISABLED').length,
+          targetModule: 'security-system'
+        }
+      ],
+      previewRecords: sortRecent(scopedAudit.filter((a) => a.outcome !== 'SUCCESS')).slice(0, 8).map((a) => ({
+        id: a.id,
+        primary: `${a.action} · ${a.resourceType}`,
+        secondary: a.summary || a.actorEmail || a.actorUid,
+        departmentCode: a.departmentId ? formatDepartmentCode(a.departmentId) : 'LHSE',
+        status: a.outcome,
+        statusLabel: translateStatus(a.outcome, lang),
+        metaRight: (a.createdAt || '').slice(0, 10),
+        targetModule: 'security-system'
+      }))
+    },
+
+    'system-settings': {
+      id: 'system-settings',
+      category: 'GOVERNANCE',
+      descriptionLo: 'ຕັ້ງຄ່າຂໍ້ມູນອົງກອນ LHSE, ໂມງເຮັດວຽກ, ຂອບເຂດ GPS, ສຽງແຈ້ງເຕືອນ Smart Notice ແລະ ລາຍການກວດຮັບລະບົບ',
+      descriptionEn: 'Configure LHSE organization profile, work hours, GPS policies, Smart Notice preferences, and launch checklist',
+      totalCount: input.systemSettings.length,
+      pendingCount: input.systemSettings.filter((s) => s.status === 'NEEDS_APPROVAL' || s.status === 'NOT_CONFIGURED').length,
+      primaryMetricLabelLo: 'ຄ່າຕັ້ງຄ່າທີ່ບັນທຶກ',
+      primaryMetricLabelEn: 'Saved Settings',
+      secondaryNoteLo: `Asia/Vientiane · LAK · ນະໂຍບາຍບໍ່ມີ OT`,
+      secondaryNoteEn: `Asia/Vientiane · LAK · No-OT Enforced`,
+      stats: [
+        { label: isLo ? 'ການຕັ້ງຄ່າທັງໝົດ' : 'Stored Settings', value: input.systemSettings.length },
+        { label: isLo ? 'ກຳລັງໃຊ້ງານ' : 'Active Configs', value: input.systemSettings.filter((s) => s.status === 'ACTIVE').length },
+        { label: isLo ? 'ກວດຮັບຜ່ານແລ້ວ' : 'Checklist Passed', value: input.systemSettings.filter((s) => s.value === 'PASSED').length },
+        { label: isLo ? 'ເວີຊັນລະບົບ' : 'System Version', value: 'V3.1' }
+      ],
+      submenus: [
+        {
+          id: 'sys-settings-main',
+          labelLo: 'ເປີດໜ້າຕັ້ງຄ່າລະບົບ',
+          labelEn: 'Open System Settings',
+          descriptionLo: 'ປັບແຕ່ງຂໍ້ມູນອົງກອນ, ໂມງເຮັດວຽກ, Smart Notice ແລະ ຄວາມພ້ອມລະບົບ',
+          descriptionEn: 'Configure organization settings, work schedules, Smart Notice, and checklist',
+          count: input.systemSettings.length,
+          pendingCount: input.systemSettings.filter((s) => s.status !== 'ACTIVE').length,
+          targetModule: 'system-settings'
+        }
+      ],
+      previewRecords: input.systemSettings.slice(0, 8).map((s) => ({
+        id: s.id,
+        primary: s.key,
+        secondary: s.value,
+        departmentCode: 'LHSE',
+        status: s.status,
+        statusLabel: translateStatus(s.status, lang),
+        metaRight: (s.updatedAt || '').slice(0, 10),
+        targetModule: 'system-settings'
+      }))
     }
   };
 
@@ -1338,19 +1439,6 @@ export function buildHrmSubmenuPreviewRecords(
         metaRight: l.startDate,
         targetModule: 'hrm',
         targetHrmSub: 'leave'
-      }));
-
-    case 'overtime':
-      return sortRecent(byDept(input.overtimeRequests)).slice(0, 8).map((o) => ({
-        id: o.id,
-        primary: `${empName(o.employeeId)} · ${formatHours(o.approvedPayableHours ?? o.requestedHours, lang)}`,
-        secondary: o.reason || o.otDate,
-        departmentCode: formatDepartmentCode(o.departmentId),
-        status: o.status,
-        statusLabel: translateStatus(o.status, lang),
-        metaRight: o.otDate,
-        targetModule: 'hrm',
-        targetHrmSub: 'overtime'
       }));
 
     case 'payroll':

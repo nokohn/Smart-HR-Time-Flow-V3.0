@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Building2, CalendarCheck, CalendarDays, CheckCircle2, Clock, Cpu, FileCheck, Flame, MapPin, Moon, Plus, QrCode, ScanLine, Timer, Upload } from 'lucide-react';
+import { Building2, CalendarCheck, CalendarDays, CheckCircle2, Clock, Cpu, FileCheck, MapPin, Moon, Plus, QrCode, ScanLine, Timer, Upload } from 'lucide-react';
 import {
   Button,
   DataTable,
@@ -52,7 +52,6 @@ import {
 } from '../../utils/geofence';
 import {
   formatDays,
-  formatHours,
   translateDomainEnum,
   translateStatus
 } from '../../utils/laoLabels';
@@ -69,14 +68,13 @@ import type {
   LeaveRequestRecord,
   LeaveTypeRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   QrSessionRecord,
   ShiftTemplateRecord,
   UserProfile
 } from '../../types/enterprise';
 
 export const AttendanceTimeModule: React.FC<{
-  subTab: 'attendance' | 'work-shifts' | 'holidays' | 'leave' | 'overtime';
+  subTab: 'attendance' | 'work-shifts' | 'holidays' | 'leave';
   profile: UserProfile;
   lang: LanguageCode;
   units?: OrganizationalUnit[];
@@ -92,7 +90,6 @@ export const AttendanceTimeModule: React.FC<{
   leaveTypes: LeaveTypeRecord[];
   leaveRequests: LeaveRequestRecord[];
   leaveBalances: LeaveBalanceRecord[];
-  overtimeRequests: OvertimeRequestRecord[];
 }> = ({
   subTab,
   profile,
@@ -109,8 +106,7 @@ export const AttendanceTimeModule: React.FC<{
   holidays,
   leaveTypes,
   leaveRequests,
-  leaveBalances,
-  overtimeRequests
+  leaveBalances
 }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
@@ -219,12 +215,6 @@ export const AttendanceTimeModule: React.FC<{
       setLHalfDay(false);
     }
   };
-
-  // Overtime form
-  const [otOpen, setOtOpen] = React.useState(false);
-  const [otDate, setOtDate] = React.useState(new Date().toISOString().slice(0, 10));
-  const [otHours, setOtHours] = React.useState('2');
-  const [otReason, setOtReason] = React.useState('');
 
   const selfEmp = employees.find((e) => e.linkedUserId === profile.uid || e.email === profile.email) || employees[0];
   const recordedAttendanceIdsRef = React.useRef<Set<string>>(new Set());
@@ -461,28 +451,30 @@ export const AttendanceTimeModule: React.FC<{
       }
     }
 
+    // Server-authoritative GPS geofence check (LHSE HQ 17.967233, 102.615733 @ 10m max policy)
     const result = await apiFetch<{
       distanceMeters: number;
       geofenceVerified: boolean;
       flaggedSuspicious: boolean;
+      policyMaxRadiusMeters?: number;
+      officeCode?: string;
     }>('/api/v1/attendance/gps-verify', profile, {
       method: 'POST',
       body: JSON.stringify({
         userLat,
         userLon,
         accuracyMeters,
-        geofenceLat: targetGeo.latitude,
-        geofenceLon: targetGeo.longitude,
-        radiusMeters: targetGeo.radiusMeters
+        officeId: targetGeo.officeCode || targetGeo.id
       })
     });
     const withinFence = !manualProvisional && Boolean(result.geofenceVerified);
     const geoDisplayName = isLo ? targetGeo.nameLo : targetGeo.nameEn;
+    const resolvedOfficeCode = result.officeCode || targetGeo.officeCode;
     setGpsBlocked(false);
     setGpsStatus(
       isLo
-        ? `${targetGeo.officeCode} · ໄລຍະຫ່າງ: ${result.distanceMeters} ແມັດ ຈາກ ${geoDisplayName} (${withinFence ? 'ຢູ່ໃນຂອບເຂດ' : 'ຊົ່ວຄາວ'})`
-        : `${targetGeo.officeCode} · Distance: ${result.distanceMeters}m from ${geoDisplayName} (${withinFence ? 'INSIDE' : 'PROVISIONAL'})`
+        ? `${resolvedOfficeCode} · ໄລຍະຫ່າງ: ${result.distanceMeters} ແມັດ ຈາກ ${geoDisplayName} (${withinFence ? 'ຢູ່ໃນຂອບເຂດ' : 'ຊົ່ວຄາວ'})`
+        : `${resolvedOfficeCode} · Distance: ${result.distanceMeters}m from ${geoDisplayName} (${withinFence ? 'INSIDE' : 'PROVISIONAL'})`
     );
     const workDate = new Date().toISOString().slice(0, 10);
     const empId = selfEmp?.id || profile.uid;
@@ -948,38 +940,6 @@ export const AttendanceTimeModule: React.FC<{
     });
     await writeAuditLog(profile, `LEAVE_${decision}`, 'LEAVE_REQUEST', req.id, 'SUCCESS', `${req.daysRequested}d`, req.departmentId);
     pushToast('success', isLo ? `ອັບເດດຄຳຮ້ອງລາພັກເປັນ: ${translateStatus(decision, lang)}` : `Leave request ${decision}`);
-  };
-
-  const handleSubmitOt = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const id = `ot-${Date.now()}`;
-    await saveScopedDoc('overtime_requests', id, {
-      id,
-      organizationId: 'LHSE',
-      departmentId: selfEmp?.departmentId || profile.departmentId,
-      employeeId: selfEmp?.id || profile.uid,
-      otDate,
-      requestedHours: Number(otHours) || 1,
-      reason: otReason.trim() || 'Operational OT',
-      status: 'SUBMITTED',
-      createdAt: new Date().toISOString(),
-      createdBy: profile.uid,
-      version: 1
-    });
-    pushToast('success', isLo ? 'ສົ່ງຄຳຮ້ອງເຮັດວຽກລ່ວງເວລາສຳເລັດແລ້ວ' : 'OT request submitted');
-    setOtOpen(false);
-  };
-
-  const handleAdvanceOt = async (ot: OvertimeRequestRecord, nextStatus: OvertimeRequestRecord['status']) => {
-    await updateScopedDoc('overtime_requests', ot.id, {
-      status: nextStatus,
-      actualConfirmedHours: nextStatus === 'ACTUAL_CONFIRMED' || nextStatus === 'APPROVED' ? ot.requestedHours : ot.actualConfirmedHours ?? 0,
-      approvedPayableHours: nextStatus === 'APPROVED' ? ot.actualConfirmedHours ?? ot.requestedHours : ot.approvedPayableHours ?? 0,
-      approvedBy: nextStatus === 'APPROVED' ? profile.uid : ot.approvedBy || '',
-      updatedAt: new Date().toISOString(),
-      version: (ot.version || 1) + 1
-    });
-    pushToast('success', isLo ? `ອັບເດດຄຳຮ້ອງລ່ວງເວລາເປັນ: ${translateStatus(nextStatus, lang)}` : `OT request updated to ${nextStatus}`);
   };
 
   const attCols: Array<ColumnDef<AttendanceEventRecord>> = [
@@ -1540,83 +1500,6 @@ export const AttendanceTimeModule: React.FC<{
         </>
       )}
 
-      {subTab === 'overtime' && (
-        <>
-          <ModuleBanner
-            tone="amber"
-            icon={<Flame className="w-5 h-5" />}
-            title={t('hrmSub.overtime')}
-            subtitle={isLo ? 'ການຂໍເຮັດວຽກລ່ວງເວລາ, ການຢືນຢັນຊົ່ວໂມງຕົວຈິງ ແລະ ຊົ່ວໂມງທີ່ອະນຸມັດຈ່າຍ' : 'Overtime Requests, Actual Confirmation & Payable Approval'}
-            rightContent={
-              <Button size="sm" onClick={() => setOtOpen(true)}>
-                <Plus className="w-4 h-4" /> {isLo ? 'ຍື່ນຂໍລ່ວງເວລາ' : 'Request Overtime'}
-              </Button>
-            }
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard title={isLo ? 'ຄຳຮ້ອງລ່ວງເວລາທັງໝົດ' : 'Total OT Requests'} value={overtimeRequests.length} tone="primary" icon={<Flame className="w-4 h-4" />} />
-            <KpiCard title={isLo ? 'ລໍຖ້າກວດສອບ/ອະນຸມັດ' : 'Pending Review'} value={overtimeRequests.filter((o) => !['APPROVED', 'REJECTED'].includes(o.status)).length} tone="warning" icon={<Clock className="w-4 h-4" />} />
-            <KpiCard title={isLo ? 'ຊົ່ວໂມງທີ່ຂໍລ່ວງເວລາ' : 'Requested Hours'} value={formatHours(overtimeRequests.reduce((s, o) => s + (o.requestedHours || 0), 0), lang)} tone="info" icon={<Timer className="w-4 h-4" />} />
-            <KpiCard
-              title={isLo ? 'ຊົ່ວໂມງທີ່ອະນຸມັດຈ່າຍ' : 'Approved Payable Hours'}
-              value={formatHours(overtimeRequests.filter((o) => o.status === 'APPROVED').reduce((s, o) => s + (o.approvedPayableHours ?? 0), 0), lang)}
-              tone="success"
-              icon={<CheckCircle2 className="w-4 h-4" />}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <ModulePieChartCard
-              title={isLo ? 'ຄຳຮ້ອງລ່ວງເວລາຕາມສະຖານະ' : 'Overtime Requests by Status'}
-              data={aggregateCounts(overtimeRequests, (o) => o.status)}
-              accent="amber"
-            />
-            <ModuleBarChartCard
-              title={isLo ? 'ຊົ່ວໂມງລ່ວງເວລາຕາມພະແນກ' : 'Requested OT Hours by Department'}
-              data={aggregateSums(overtimeRequests, (o) => formatDepartmentCode(o.departmentId), (o) => o.requestedHours || 0)}
-              color="#E6A126"
-              allowDecimals
-              accent="emerald"
-            />
-          </div>
-
-          <DataTable
-            data={overtimeRequests}
-            keyExtractor={(r) => r.id}
-            columns={[
-              { key: 'emp', header: isLo ? 'ພະນັກງານ' : 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
-              { key: 'date', header: isLo ? 'ວັນທີລ່ວງເວລາ' : 'OT Date', render: (r) => formatVientianeDate(r.otDate) },
-              { key: 'hrs', header: isLo ? 'ຂໍ / ຈິງ / ຈ່າຍ (ຊມ.)' : 'Req / Actual / Paid (h)', render: (r) => `${r.requestedHours} / ${r.actualConfirmedHours ?? 0} / ${r.approvedPayableHours ?? 0}` },
-              { key: 'reason', header: isLo ? 'ເຫດຜົນ' : 'Reason', render: (r) => r.reason },
-              { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
-              {
-                key: 'actions',
-                header: t('common.actions'),
-                render: (r) =>
-                  canManageHr && !['APPROVED', 'REJECTED'].includes(r.status) ? (
-                    <div className="flex gap-1">
-                      {r.status === 'SUBMITTED' && (
-                        <Button size="sm" variant="outline" onClick={() => handleAdvanceOt(r, 'ACTUAL_CONFIRMED')}>
-                          {isLo ? 'ຢືນຢັນຊົ່ວໂມງຈິງ' : 'Confirm Actual'}
-                        </Button>
-                      )}
-                      {r.status === 'ACTUAL_CONFIRMED' && (
-                        <Button size="sm" onClick={() => handleAdvanceOt(r, 'APPROVED')}>
-                          {isLo ? 'ອະນຸມັດຂັ້ນສຸດທ້າຍ' : 'Final Approve'}
-                        </Button>
-                      )}
-                      <Button size="sm" variant="ghost" onClick={() => handleAdvanceOt(r, 'REJECTED')}>{t('common.reject')}</Button>
-                    </div>
-                  ) : (
-                    '—'
-                  )
-              }
-            ]}
-          />
-        </>
-      )}
-
       {/* Modals */}
       <Modal open={corrOpen} onClose={() => setCorrOpen(false)} title={isLo ? 'ສົ່ງຄຳຮ້ອງແກ້ໄຂເວລາເຮັດວຽກ' : 'Submit Attendance Correction'}>
         <form onSubmit={handleSubmitCorrection} className="space-y-3">
@@ -1814,18 +1697,6 @@ export const AttendanceTimeModule: React.FC<{
         </form>
       </Modal>
 
-      <Modal open={otOpen} onClose={() => setOtOpen(false)} title={isLo ? 'ຍື່ນຄຳຮ້ອງເຮັດວຽກລ່ວງເວລາ' : 'Request Overtime'}>
-        <form onSubmit={handleSubmitOt} className="space-y-3">
-          <DatePicker label={isLo ? 'ວັນທີລ່ວງເວລາ' : 'OT Date'} value={otDate} onChange={(e) => setOtDate(e.target.value)} required />
-          <Input label={isLo ? 'ຈຳນວນຊົ່ວໂມງທີ່ຂໍ' : 'Requested Hours'} type="number" step="0.5" min="0.5" value={otHours} onChange={(e) => setOtHours(e.target.value)} required />
-          <Input label={isLo ? 'ເຫດຜົນ' : 'Reason'} value={otReason} onChange={(e) => setOtReason(e.target.value)} required />
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setOtOpen(false)}>{t('common.cancel')}</Button>
-            <Button type="submit">{t('common.submit')}</Button>
-          </div>
-        </form>
-      </Modal>
-
       <Modal open={geoModalOpen} onClose={() => setGeoModalOpen(false)} title={isLo ? 'ຕັ້ງຄ່າພິກັດ GPS ສຳນັກງານ' : 'Configure GPS Geofence Location'}>
         <form onSubmit={handleSaveGeofence} className="space-y-3">
           <Input label={isLo ? 'ຊື່ສະຖານທີ່ (ພາສາລາວ)' : 'Location Name (Lao)'} value={geoNameLo} onChange={(e) => setGeoNameLo(e.target.value)} required />
@@ -1833,7 +1704,7 @@ export const AttendanceTimeModule: React.FC<{
             label={isLo ? 'ພິກັດ (DMS ຫຼື ທົດສະນິຍົມ Lat, Lon)' : 'Coordinates (DMS or Decimal Lat, Lon)'}
             value={geoCoordInput}
             onChange={(e) => setGeoCoordInput(e.target.value)}
-            placeholder={`17°58'02.29"N 102°36'56.93"E`}
+            placeholder={`17°58'02.04"N 102°36'56.64"E`}
             required
           />
           <Input label={isLo ? 'ລັດສະໝີ (ແມັດ, 10–5000)' : 'Radius (meters, 10–5000)'} type="number" min="10" max="5000" value={geoRadius} onChange={(e) => setGeoRadius(e.target.value)} required />
@@ -1855,7 +1726,7 @@ export const AttendanceTimeModule: React.FC<{
             label={isLo ? 'ພິກັດປັດຈຸບັນຂອງທ່ານ (DMS ຫຼື Lat, Lon)' : 'Your Current Coordinates (DMS or Decimal Lat, Lon)'}
             value={manualCoordInput}
             onChange={(e) => setManualCoordInput(e.target.value)}
-            placeholder={`17°58'02.29"N 102°36'56.93"E`}
+            placeholder={`17°58'02.04"N 102°36'56.64"E`}
             required
           />
           <div className="flex justify-end gap-2">

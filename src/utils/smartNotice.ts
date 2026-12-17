@@ -114,7 +114,8 @@ export const SILENT_INTERNAL_COLLECTIONS = new Set<string>([
   'audit_logs',
   'integration_events',
   'notifications',
-  'device_sync_logs'
+  'device_sync_logs',
+  'user_access_logs'
 ]);
 
 export function formatCollectionActivityMessage(

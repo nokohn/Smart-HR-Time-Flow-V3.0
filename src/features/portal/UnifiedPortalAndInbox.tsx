@@ -8,13 +8,13 @@ import {
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
 import { useToast } from '../../hooks/useToast';
-import { formatDepartmentCode, formatVientianeDate, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
+import { apiFetch, formatDepartmentCode, formatVientianeDate, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
 import {
   computeAgeYears,
   formatEmployeeEducation,
   formatGenderLabel
 } from '../../utils/demographics';
-import { formatCurrencyLak, formatDays, formatHours, translateStatus } from '../../utils/laoLabels';
+import { formatCurrencyLak, formatDays, translateStatus } from '../../utils/laoLabels';
 import { filterRecordsByDepartment, matchesDepartmentScope } from '../../utils/departmentScope';
 import type {
   AssetRecord,
@@ -28,7 +28,6 @@ import type {
   LanguageCode,
   LeaveRequestRecord,
   MainModuleId,
-  OvertimeRequestRecord,
   PayrollRecordItem,
   PurchaseRequestRecord,
   UserProfile,
@@ -56,7 +55,6 @@ export const UnifiedPortalAndInbox: React.FC<{
   employees: EmployeeRecord[];
   transfers: EmployeeTransfer[];
   leaveRequests: LeaveRequestRecord[];
-  overtimeRequests: OvertimeRequestRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
   businessTrips: BusinessTripRecord[];
@@ -75,7 +73,6 @@ export const UnifiedPortalAndInbox: React.FC<{
   employees,
   transfers,
   leaveRequests,
-  overtimeRequests,
   payrollRecords,
   kpiEvaluations,
   businessTrips,
@@ -121,19 +118,6 @@ export const UnifiedPortalAndInbox: React.FC<{
         createdAt: lr.createdAt
       })
     );
-    overtimeRequests.forEach((ot) =>
-      items.push({
-        id: ot.id,
-        collection: 'overtime_requests',
-        moduleKey: 'OVERTIME',
-        moduleLabel: isLo ? 'ລ່ວງເວລາ (OT)' : 'Overtime',
-        title: `${ot.otDate} (${formatHours(ot.requestedHours, lang)})`,
-        departmentId: ot.departmentId,
-        status: ot.status,
-        createdBy: ot.createdBy,
-        createdAt: ot.createdAt
-      })
-    );
     documents.forEach((d) =>
       items.push({
         id: d.id,
@@ -176,23 +160,56 @@ export const UnifiedPortalAndInbox: React.FC<{
     return items
       .filter((item) => matchesDepartmentScope(item.departmentId, selectedDepartment))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [transfers, leaveRequests, overtimeRequests, documents, purchaseRequests, vehicleBookings, isLo, lang, selectedDepartment]);
+  }, [transfers, leaveRequests, documents, purchaseRequests, vehicleBookings, isLo, lang, selectedDepartment]);
 
   const pendingItems = unifiedItems.filter((i) =>
-    ['SUBMITTED', 'REGISTERED', 'IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW', 'ACTUAL_CONFIRMED', 'BUDGET_REVIEW', 'FLEET_REVIEW'].includes(i.status)
+    ['SUBMITTED', 'REGISTERED', 'IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW', 'BUDGET_REVIEW', 'FLEET_REVIEW'].includes(i.status)
   );
   const mySubmitted = unifiedItems.filter((i) => i.createdBy === profile.uid);
   const completedItems = unifiedItems.filter((i) => ['APPROVED', 'COMPLETED', 'RELEASED', 'CLOSED'].includes(i.status));
 
   const handleDecision = async (item: UnifiedApprovalItem, decision: 'APPROVED' | 'REJECTED' | 'RETURNED') => {
     if (!isApprover) return;
-    await updateScopedDoc(item.collection, item.id, {
-      status: decision,
-      approvedBy: profile.uid,
-      updatedAt: new Date().toISOString()
-    });
-    await writeAuditLog(profile, `INBOX_${decision}`, item.moduleKey, item.id, 'SUCCESS', item.title, item.departmentId);
-    pushToast('success', `${item.moduleLabel}: ${translateStatus(decision, lang)}`);
+    const action = decision === 'APPROVED' ? 'APPROVE' : decision === 'REJECTED' ? 'REJECT' : 'RETURN';
+    try {
+      const validation = await apiFetch<{ allowed: boolean; nextStatus?: string; reason?: string }>(
+        '/api/v1/workflows/transition',
+        profile,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            entityType: item.moduleKey,
+            entityId: item.id,
+            departmentId: item.departmentId,
+            currentStatus: item.status,
+            createdBy: item.createdBy,
+            action,
+            mode: 'SEQUENTIAL'
+          })
+        }
+      );
+      if (!validation.allowed) {
+        pushToast('error', validation.reason || (isLo ? 'ບໍ່ສາມາດອະນຸມັດລາຍການນີ້ໄດ້' : 'Workflow transition denied'));
+        return;
+      }
+      const nextStatus = validation.nextStatus || decision;
+      await updateScopedDoc(item.collection, item.id, {
+        status: nextStatus,
+        approvedBy: profile.uid,
+        updatedAt: new Date().toISOString()
+      });
+      await writeAuditLog(profile, `INBOX_${nextStatus}`, item.moduleKey, item.id, 'SUCCESS', item.title, item.departmentId);
+      pushToast('success', `${item.moduleLabel}: ${translateStatus(nextStatus, lang)}`);
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error
+          ? err.message
+          : isLo
+          ? 'ການກວດສອບຂັ້ນຕອນອະນຸມັດບໍ່ຜ່ານ'
+          : 'Workflow transition validation failed'
+      );
+    }
   };
 
   if (mode === 'approvals') {

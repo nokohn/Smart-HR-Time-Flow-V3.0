@@ -29,7 +29,7 @@ export const executiveDashboardExportSchema = z.object({
     totalEmployees: z.number().int().min(0),
     todayAttendanceEvents: z.number().int().min(0),
     pendingLeaves: z.number().int().min(0),
-    approvedOtHours: z.number().min(0),
+    approvedOtHours: z.number().min(0).optional().default(0),
     totalNetPayrollLak: z.number().nullable(),
     payrollRecordCount: z.number().int().min(0),
     scopedDocuments: z.number().int().min(0),
@@ -338,7 +338,7 @@ export async function generateExecutiveDashboardExcelBuffer(
     [
       isLo ? 'ຄຳຮ້ອງລາພັກລໍຖ້າອະນຸມັດ' : 'Pending Leave Approvals',
       s.pendingLeaves,
-      `${s.approvedOtHours} ${isLo ? 'ຊົ່ວໂມງລ່ວງເວລາທີ່ອະນຸມັດແລ້ວ' : 'hrs approved OT'}`,
+      isLo ? 'ນະໂຍບາຍ LHSE: ບໍ່ມີ OT' : 'LHSE No-Overtime Policy active',
       isLo ? 'ລາຍການ' : 'Requests',
       '#,##0'
     ],

@@ -1,5 +1,5 @@
 import { formatVientianeDateTime } from '../services/firestoreService';
-import { formatCurrencyLak, formatHours, translateRole } from './laoLabels';
+import { formatCurrencyLak, translateRole } from './laoLabels';
 import type { ExecutiveExportDataset } from '../features/dashboard/ExecutiveExportGenerator';
 import type { LanguageCode, UserProfile } from '../types/enterprise';
 
@@ -82,7 +82,7 @@ export function buildExecutiveSummaryCsvExport(
     kpiSection,
     isLo ? 'ຄຳຮ້ອງລາພັກລໍຖ້າອະນຸມັດ' : 'Pending Leave Approvals',
     summary.pendingLeaves,
-    `${formatHours(summary.approvedOtHours, lang)} ${isLo ? 'ລ່ວງເວລາທີ່ອະນຸມັດ' : 'approved OT'}`,
+    isLo ? 'ນະໂຍບາຍ LHSE: ບໍ່ມີ OT' : 'LHSE No-Overtime Policy',
     summary.pendingLeaves > 0 ? (isLo ? 'ລໍຖ້າອະນຸມັດ' : 'Pending Review') : (isLo ? 'ປົກກະຕິ' : 'Clear')
   ]);
   rows.push([

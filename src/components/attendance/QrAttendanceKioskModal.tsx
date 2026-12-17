@@ -500,6 +500,9 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
             return;
           }
           await recordKioskAttendance(selfEmployee, parsed.id, parsed.officeCode || activeGeofence.officeCode);
+          if (canManageHr) {
+            void issueOfficeQrSession();
+          }
           return;
         }
 
@@ -578,6 +581,7 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
       employees,
       canManageHr,
       activeQr,
+      issueOfficeQrSession,
       recordKioskAttendance,
       showFeedback
     ]

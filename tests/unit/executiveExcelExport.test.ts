@@ -19,7 +19,6 @@ function createSamplePayload(overrides: Record<string, unknown> = {}) {
       totalEmployees: 45,
       todayAttendanceEvents: 38,
       pendingLeaves: 3,
-      approvedOtHours: 16.5,
       totalNetPayrollLak: 250000000,
       payrollRecordCount: 42,
       scopedDocuments: 19,

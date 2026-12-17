@@ -16,10 +16,13 @@ import type {
   AttendanceEventRecord,
   AuditLogRecord,
   IntegrationEventRecord,
+  LanguageCode,
+  MainModuleId,
   NotificationRecord,
   OfficeRecord,
   OrganizationalUnit,
   RoleTemplate,
+  UserAccessLogRecord,
   UserProfile
 } from '../types/enterprise';
 import { ROLE_MODULE_MATRIX } from '../types/rbac';
@@ -185,7 +188,7 @@ export function exportRowsToCsv(filename: string, headers: string[], rows: Array
 
 export async function apiFetch<T = unknown>(
   endpoint: string,
-  profile: UserProfile | null,
+  _profile: UserProfile | null,
   init: RequestInit = {}
 ): Promise<T> {
   const user = auth.currentUser;
@@ -195,11 +198,6 @@ export async function apiFetch<T = unknown>(
   headers.set('Authorization', `Bearer ${token}`);
   if (!headers.has('Content-Type') && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
-  }
-  if (profile) {
-    headers.set('X-LHSE-Role', profile.roleTemplate);
-    headers.set('X-LHSE-Dept', profile.departmentId);
-    headers.set('X-LHSE-Status', profile.status);
   }
   const resp = await fetch(endpoint, { ...init, headers });
   if (!resp.ok) {
@@ -261,10 +259,19 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
   } else {
     profile = snap.data() as UserProfile;
     const roleDefaults = ROLE_MODULE_MATRIX[profile.roleTemplate] || [];
-    if (roleDefaults.includes('audit') && !profile.allowedModules.includes('audit')) {
+    const autoSyncModules: MainModuleId[] = [
+      'audit',
+      'user-access',
+      'security-system',
+      'system-settings'
+    ];
+    const missingDefaults = autoSyncModules.filter(
+      (m) => roleDefaults.includes(m) && !profile.allowedModules.includes(m)
+    );
+    if (missingDefaults.length > 0) {
       profile = {
         ...profile,
-        allowedModules: [...profile.allowedModules, 'audit']
+        allowedModules: [...profile.allowedModules, ...missingDefaults]
       };
     }
   }
@@ -641,6 +648,88 @@ export async function createNotification(
     createdBy: profile.uid
   };
   await saveScopedDoc('notifications', safeId, note as unknown as Record<string, unknown>);
+}
+
+export function parseClientDeviceMeta(uaInput?: string): {
+  browser: string;
+  platform: string;
+  deviceType: 'DESKTOP' | 'MOBILE' | 'TABLET';
+} {
+  const ua = (uaInput ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')).trim();
+  const lower = ua.toLowerCase();
+
+  let browser = 'Unknown Browser';
+  if (lower.includes('edg/') || lower.includes('edge/')) browser = 'Microsoft Edge';
+  else if (lower.includes('opr/') || lower.includes('opera')) browser = 'Opera';
+  else if (lower.includes('chrome/') && !lower.includes('chromium')) browser = 'Google Chrome';
+  else if (lower.includes('firefox/')) browser = 'Mozilla Firefox';
+  else if (lower.includes('safari/') && !lower.includes('chrome')) browser = 'Apple Safari';
+  else if (ua) browser = 'Web Browser';
+
+  let platform = 'Unknown OS';
+  if (lower.includes('iphone') || lower.includes('ipad') || lower.includes('ipod')) platform = 'iOS';
+  else if (lower.includes('android')) platform = 'Android';
+  else if (lower.includes('windows')) platform = 'Windows';
+  else if (lower.includes('mac os') || lower.includes('macintosh')) platform = 'macOS';
+  else if (lower.includes('cros')) platform = 'ChromeOS';
+  else if (lower.includes('linux')) platform = 'Linux';
+
+  let deviceType: 'DESKTOP' | 'MOBILE' | 'TABLET' = 'DESKTOP';
+  if (lower.includes('ipad') || lower.includes('tablet')) deviceType = 'TABLET';
+  else if (lower.includes('mobile') || lower.includes('iphone') || (lower.includes('android') && !lower.includes('tablet'))) {
+    deviceType = 'MOBILE';
+  }
+
+  return {
+    browser: browser.slice(0, 64),
+    platform: platform.slice(0, 64),
+    deviceType
+  };
+}
+
+export async function recordUserAccessLogin(
+  profile: UserProfile,
+  lang: LanguageCode
+): Promise<string> {
+  const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const now = new Date().toISOString();
+  const meta = parseClientDeviceMeta();
+  const safeDept = /^[a-zA-Z0-9_\-]{2,64}$/.test(profile.departmentId || '')
+    ? profile.departmentId
+    : 'ADM-FIN';
+
+  const record: UserAccessLogRecord = {
+    id,
+    organizationId: 'LHSE',
+    departmentId: safeDept,
+    actorUid: profile.uid,
+    actorEmail: (profile.email || '').slice(0, 200),
+    displayName: (profile.displayName || profile.email || 'LHSE User').slice(0, 200),
+    roleTemplate: profile.roleTemplate,
+    eventType: 'LOGIN',
+    status: 'ACTIVE',
+    browser: meta.browser,
+    platform: meta.platform,
+    deviceType: meta.deviceType,
+    language: lang === 'en' ? 'en' : 'lo',
+    loginAt: now,
+    createdAt: now,
+    createdBy: profile.uid
+  };
+
+  await saveScopedDoc('user_access_logs', id, record as unknown as Record<string, unknown>);
+  return id;
+}
+
+export async function endUserAccessSession(sessionId: string): Promise<void> {
+  if (!sessionId) return;
+  const now = new Date().toISOString();
+  await updateScopedDoc('user_access_logs', sessionId, {
+    eventType: 'LOGOUT',
+    status: 'ENDED',
+    logoutAt: now,
+    updatedAt: now
+  });
 }
 
 export function buildDeptConstraints(profile: UserProfile, selectedDept?: string): QueryConstraint[] {

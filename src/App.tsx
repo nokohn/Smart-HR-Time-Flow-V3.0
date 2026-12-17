@@ -1,12 +1,14 @@
 import React, { Suspense } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { where } from 'firebase/firestore';
+import { limit, where } from 'firebase/firestore';
 import { useTranslation } from 'react-i18next';
 import { auth, testFirestoreConnection } from './firebase';
 import {
   buildDeptConstraints,
+  endUserAccessSession,
   ensureUserProfileAndSeedOrg,
   formatDepartmentCode,
+  recordUserAccessLogin,
   subscribeScopedCollection,
   updateScopedDoc,
   writeAuditLog
@@ -53,7 +55,6 @@ import type {
   NotificationRecord,
   OfficeRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PayrollPolicyRecord,
   PayrollRecordItem,
   PurchaseRequestRecord,
@@ -63,6 +64,7 @@ import type {
   SystemSettingRecord,
   ThemeMode,
   TrainingEnrollmentRecord,
+  UserAccessLogRecord,
   UserProfile,
   VehicleBookingRecord,
   VehicleRecord
@@ -91,6 +93,21 @@ const AuditLogModule = React.lazy(() =>
 );
 const UnifiedPortalAndInbox = React.lazy(() =>
   import('./features/portal/UnifiedPortalAndInbox').then((m) => ({ default: m.UnifiedPortalAndInbox }))
+);
+const UserAccessTrackingModule = React.lazy(() =>
+  import('./features/governance/UserAccessTrackingModule').then((m) => ({
+    default: m.UserAccessTrackingModule
+  }))
+);
+const SecuritySystemModule = React.lazy(() =>
+  import('./features/governance/SecuritySystemModule').then((m) => ({
+    default: m.SecuritySystemModule
+  }))
+);
+const SystemSettingsModule = React.lazy(() =>
+  import('./features/governance/SystemSettingsModule').then((m) => ({
+    default: m.SystemSettingsModule
+  }))
 );
 
 export default function App() {
@@ -134,7 +151,6 @@ export default function App() {
   const [leaveTypes, setLeaveTypes] = React.useState<LeaveTypeRecord[]>([]);
   const [leaveRequests, setLeaveRequests] = React.useState<LeaveRequestRecord[]>([]);
   const [leaveBalances, setLeaveBalances] = React.useState<LeaveBalanceRecord[]>([]);
-  const [overtimeRequests, setOvertimeRequests] = React.useState<OvertimeRequestRecord[]>([]);
   const [payrollPolicies, setPayrollPolicies] = React.useState<PayrollPolicyRecord[]>([]);
   const [payrollRecords, setPayrollRecords] = React.useState<PayrollRecordItem[]>([]);
   const [kpiEvaluations, setKpiEvaluations] = React.useState<KpiEvaluationRecord[]>([]);
@@ -156,6 +172,9 @@ export default function App() {
   const [auditLogs, setAuditLogs] = React.useState<AuditLogRecord[]>([]);
   const [integrationEvents, setIntegrationEvents] = React.useState<IntegrationEventRecord[]>([]);
   const [systemSettings, setSystemSettings] = React.useState<SystemSettingRecord[]>([]);
+  const [userAccessLogs, setUserAccessLogs] = React.useState<UserAccessLogRecord[]>([]);
+  const [currentSessionId, setCurrentSessionId] = React.useState<string | null>(null);
+  const activeSessionRef = React.useRef<{ uid: string; sessionId: string } | null>(null);
   const [deptHeadcounts, setDeptHeadcounts] = React.useState<Record<string, number>>({});
 
   React.useEffect(() => {
@@ -240,15 +259,6 @@ export default function App() {
           : `New leave request (${r.daysRequested}d · ${r.startDate})`
     );
     inspectStream(
-      'ot',
-      overtimeRequests,
-      'OVERTIME',
-      (r) =>
-        isLo
-          ? `ມີຄຳຮ້ອງເຮັດວຽກລ່ວງເວລາໃໝ່ (${r.requestedHours} ຊມ · ${r.otDate})`
-          : `New overtime request (${r.requestedHours}h · ${r.otDate})`
-    );
-    inspectStream(
       'att',
       attendanceEvents,
       'ATTENDANCE',
@@ -298,7 +308,6 @@ export default function App() {
     lang,
     notifications,
     leaveRequests,
-    overtimeRequests,
     attendanceEvents,
     purchaseRequests,
     documents,
@@ -353,6 +362,32 @@ export default function App() {
     });
     return () => unsub();
   }, []);
+
+  // Record a single User Access session upon verified active sign-in (quota-efficient: 1 write per login)
+  React.useEffect(() => {
+    if (!profile || profile.status !== 'ACTIVE') {
+      activeSessionRef.current = null;
+      setCurrentSessionId(null);
+      return;
+    }
+    if (activeSessionRef.current?.uid === profile.uid) return;
+    let cancelled = false;
+    activeSessionRef.current = { uid: profile.uid, sessionId: '' };
+    void recordUserAccessLogin(profile, lang)
+      .then((sessionId) => {
+        if (cancelled) return;
+        activeSessionRef.current = { uid: profile.uid, sessionId };
+        setCurrentSessionId(sessionId);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          activeSessionRef.current = null;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.uid, profile?.status]);
 
   // Real-time permission-scoped Firestore subscriptions
   React.useEffect(() => {
@@ -410,7 +445,6 @@ export default function App() {
       subscribeScopedCollection<DeviceSyncLogRecord>('device_sync_logs', deptScope, setDeviceSyncLogs),
       subscribeScopedCollection<LeaveRequestRecord>('leave_requests', deptScope, setLeaveRequests),
       subscribeScopedCollection<LeaveBalanceRecord>('leave_balances', deptScope, setLeaveBalances),
-      subscribeScopedCollection<OvertimeRequestRecord>('overtime_requests', deptScope, setOvertimeRequests),
 
       subscribeScopedCollection<PayrollRecordItem>(
         'payroll_records',
@@ -488,6 +522,21 @@ export default function App() {
 
     if (isHr || profile.roleTemplate === 'AUDITOR') {
       unsubs.push(subscribeScopedCollection<AuditLogRecord>('audit_logs', orgScope, setAuditLogs));
+      unsubs.push(
+        subscribeScopedCollection<UserAccessLogRecord>(
+          'user_access_logs',
+          [where('organizationId', '==', 'LHSE'), limit(100)],
+          setUserAccessLogs
+        )
+      );
+    } else {
+      unsubs.push(
+        subscribeScopedCollection<UserAccessLogRecord>(
+          'user_access_logs',
+          [where('actorUid', '==', profile.uid), limit(50)],
+          setUserAccessLogs
+        )
+      );
     }
 
     if (isHr || profile.category === 'ADMIN') {
@@ -515,6 +564,12 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    const activeSessId = activeSessionRef.current?.sessionId;
+    if (activeSessId) {
+      await endUserAccessSession(activeSessId).catch(() => {});
+      activeSessionRef.current = null;
+      setCurrentSessionId(null);
+    }
     if (profile) {
       await writeAuditLog(profile, 'AUTH_SIGNOUT', 'SESSION', profile.uid, 'SUCCESS', profile.email).catch(() => {});
     }
@@ -533,12 +588,20 @@ export default function App() {
     return <LoginPage lang={lang} onToggleLang={toggleLanguage} theme={theme} onToggleTheme={toggleTheme} errorMsg={authError} />;
   }
 
-  if (profile.status === 'DISABLED') {
+  if (profile.status === 'DISABLED' || profile.status === 'SUSPENDED') {
     return (
       <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 flex items-center justify-center p-6">
         <div className="max-w-md w-full space-y-4">
           <ErrorState
-            title={lang === 'lo' ? 'ບັນຊີຖືກລະງັບການໃຊ້ງານ' : 'Account Disabled'}
+            title={
+              profile.status === 'SUSPENDED'
+                ? lang === 'lo'
+                  ? 'ບັນຊີຖືກພັກການໃຊ້ງານຊົ່ວຄາວ'
+                  : 'Account Suspended'
+                : lang === 'lo'
+                ? 'ບັນຊີຖືກລະງັບການໃຊ້ງານ'
+                : 'Account Disabled'
+            }
             message={t('auth.disabledNotice')}
           />
           <Button variant="outline" onClick={handleSignOut}>
@@ -613,7 +676,6 @@ export default function App() {
             shifts={shifts}
             holidays={holidays}
             leaveRequests={leaveRequests}
-            overtimeRequests={overtimeRequests}
             payrollRecords={payrollRecords}
             kpiEvaluations={kpiEvaluations}
             trainingEnrollments={trainingEnrollments}
@@ -630,6 +692,7 @@ export default function App() {
             users={users}
             auditLogs={auditLogs}
             systemSettings={systemSettings}
+            userAccessLogs={userAccessLogs}
           />
         )}
 
@@ -647,7 +710,6 @@ export default function App() {
             leaveTypes={leaveTypes}
             leaveRequests={leaveRequests}
             leaveBalances={leaveBalances}
-            overtimeRequests={overtimeRequests}
             payrollRecords={payrollRecords}
             documents={documents}
             purchaseRequests={purchaseRequests}
@@ -692,7 +754,6 @@ export default function App() {
             leaveTypes={leaveTypes}
             leaveRequests={leaveRequests}
             leaveBalances={leaveBalances}
-            overtimeRequests={overtimeRequests}
             payrollPolicies={payrollPolicies}
             payrollRecords={payrollRecords}
             kpiEvaluations={kpiEvaluations}
@@ -745,7 +806,6 @@ export default function App() {
             employees={employees}
             attendanceEvents={attendanceEvents}
             leaveRequests={leaveRequests}
-            overtimeRequests={overtimeRequests}
             payrollRecords={payrollRecords}
             kpiEvaluations={kpiEvaluations}
             documents={documents}
@@ -783,6 +843,39 @@ export default function App() {
           />
         )}
 
+        {activeModule === 'user-access' && (
+          <UserAccessTrackingModule
+            profile={profile}
+            lang={lang}
+            units={units}
+            users={users}
+            userAccessLogs={userAccessLogs}
+            auditLogs={auditLogs}
+            selectedDepartment={selectedDepartment}
+            currentSessionId={currentSessionId}
+          />
+        )}
+
+        {activeModule === 'security-system' && (
+          <SecuritySystemModule
+            profile={profile}
+            lang={lang}
+            users={users}
+            auditLogs={auditLogs}
+            systemSettings={systemSettings}
+          />
+        )}
+
+        {activeModule === 'system-settings' && (
+          <SystemSettingsModule
+            profile={profile}
+            lang={lang}
+            offices={offices}
+            geofences={geofences}
+            systemSettings={systemSettings}
+          />
+        )}
+
         {(activeModule === 'approvals' || activeModule === 'portal') && (
           <UnifiedPortalAndInbox
             mode={activeModule}
@@ -793,7 +886,6 @@ export default function App() {
             employees={employees}
             transfers={transfers}
             leaveRequests={leaveRequests}
-            overtimeRequests={overtimeRequests}
             payrollRecords={payrollRecords}
             kpiEvaluations={kpiEvaluations}
             businessTrips={businessTrips}

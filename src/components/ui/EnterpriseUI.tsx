@@ -180,16 +180,16 @@ export const StatusBadge: React.FC<{ status: string; label?: string }> = ({ stat
   let tone = 'text-slate-700 dark:text-slate-200';
   let Icon = Clock;
 
-  if (['ACTIVE', 'APPROVED', 'COMPLETED', 'PAID', 'VALID', 'IMPLEMENTED', 'PASS', 'ONLINE', 'PROCESSED', 'FINAL_APPROVED', 'RELEASED', 'CLOSED', 'SUCCESS', 'AVAILABLE', 'READY', 'ON_TRACK', 'VERIFIED', 'PRESENT', 'FULLY_RECEIVED'].includes(s)) {
+  if (['ACTIVE', 'APPROVED', 'COMPLETED', 'PAID', 'VALID', 'IMPLEMENTED', 'PASS', 'ONLINE', 'PROCESSED', 'FINAL_APPROVED', 'RELEASED', 'CLOSED', 'SUCCESS', 'AVAILABLE', 'READY', 'ON_TRACK', 'VERIFIED', 'PRESENT', 'FULLY_RECEIVED', 'ALLOWED', 'ENFORCED'].includes(s)) {
     tone = 'text-[#0D7A56] dark:text-emerald-300';
     Icon = CheckCircle2;
   } else if (['NEEDS_APPROVAL', 'IN_REVIEW', 'SUBMITTED', 'WARNING', 'ACCOUNT_PENDING', 'EXPIRING_SOON', 'PENDING_REVIEW', 'PROVISIONAL', 'DRAFT', 'DEPARTMENT_REVIEW', 'HR_REVIEW', 'FINANCE_REVIEW', 'SUPERVISOR_REVIEW', 'BUDGET_REVIEW', 'FLEET_REVIEW', 'TO_DEPT_REVIEW', 'FROM_DEPT_REVIEW', 'PENDING', 'PARTIAL', 'RETRYING', 'SYNCING', 'NEAR_LIMIT', 'LATE', 'NEEDS_TESTING'].includes(s)) {
     tone = 'text-[#9A5B06] dark:text-amber-300';
     Icon = AlertTriangle;
-  } else if (['REJECTED', 'FAILED', 'DISABLED', 'TERMINATED', 'INVALID', 'LOCKED', 'LOST', 'DAMAGED', 'FAIL', 'BLOCKED', 'EXPIRED', 'DENIED', 'ERROR', 'OVER_BUDGET', 'ABSENT'].includes(s)) {
+  } else if (['REJECTED', 'FAILED', 'DISABLED', 'SUSPENDED', 'TERMINATED', 'INVALID', 'LOCKED', 'LOST', 'DAMAGED', 'FAIL', 'BLOCKED', 'EXPIRED', 'DENIED', 'ERROR', 'OVER_BUDGET', 'ABSENT', 'REVOKED'].includes(s)) {
     tone = 'text-[#C52828] dark:text-rose-300';
     Icon = s === 'LOCKED' ? Lock : XCircle;
-  } else if (['NOT_STARTED', 'NOT_CONFIGURED', 'ARCHIVED', 'INACTIVE', 'DISCONNECTED', 'OFFLINE', 'NO_BUDGET', 'CANCELLED'].includes(s)) {
+  } else if (['NOT_STARTED', 'NOT_CONFIGURED', 'ARCHIVED', 'INACTIVE', 'DISCONNECTED', 'OFFLINE', 'NO_BUDGET', 'CANCELLED', 'ENDED'].includes(s)) {
     tone = 'text-slate-600 dark:text-slate-300';
     Icon = AlertCircle;
   }

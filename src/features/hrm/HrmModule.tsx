@@ -44,7 +44,6 @@ import type {
   LeaveTypeRecord,
   OfficeRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PayrollPolicyRecord,
   PayrollRecordItem,
   ReportingRelationship,
@@ -79,7 +78,6 @@ export const HrmModule: React.FC<{
   leaveTypes: LeaveTypeRecord[];
   leaveRequests: LeaveRequestRecord[];
   leaveBalances: LeaveBalanceRecord[];
-  overtimeRequests: OvertimeRequestRecord[];
   payrollPolicies: PayrollPolicyRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
@@ -156,7 +154,6 @@ export const HrmModule: React.FC<{
         statusHistory={props.statusHistory}
         attendanceEvents={attendanceEvents}
         leaveRequests={leaveRequests}
-        overtimeRequests={props.overtimeRequests}
         payrollRecords={payrollRecords}
         kpiEvaluations={kpiEvaluations}
         trainingEnrollments={props.trainingEnrollments}
@@ -167,7 +164,7 @@ export const HrmModule: React.FC<{
     );
   }
 
-  if (subRoute === 'attendance' || subRoute === 'work-shifts' || subRoute === 'holidays' || subRoute === 'leave' || subRoute === 'overtime') {
+  if (subRoute === 'attendance' || subRoute === 'work-shifts' || subRoute === 'holidays' || subRoute === 'leave') {
     return (
       <AttendanceTimeModule
         subTab={subRoute}
@@ -186,7 +183,6 @@ export const HrmModule: React.FC<{
         leaveTypes={props.leaveTypes}
         leaveRequests={leaveRequests}
         leaveBalances={props.leaveBalances}
-        overtimeRequests={props.overtimeRequests}
       />
     );
   }
@@ -201,7 +197,6 @@ export const HrmModule: React.FC<{
         selectedDepartment={props.selectedDepartment}
         employees={employees}
         employmentContracts={props.employmentContracts}
-        overtimeRequests={props.overtimeRequests}
         payrollPolicies={props.payrollPolicies}
         payrollRecords={payrollRecords}
         kpiEvaluations={kpiEvaluations}
@@ -367,7 +362,6 @@ export const HrmModule: React.FC<{
     { sub: 'work-shifts', count: props.shifts.length },
     { sub: 'holidays', count: props.holidays.length },
     { sub: 'leave', count: leaveRequests.length },
-    { sub: 'overtime', count: props.overtimeRequests.length },
     { sub: 'payroll', count: scopedPayrollRecords.length },
     { sub: 'kpi', count: scopedKpiEvaluations.length },
     { sub: 'training', count: props.trainingEnrollments.length },

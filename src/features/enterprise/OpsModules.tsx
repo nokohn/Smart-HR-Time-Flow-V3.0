@@ -396,6 +396,7 @@ export const OpsModules: React.FC<{
       const check = await apiFetch<{ valid: boolean; reason?: string }>('/api/v1/fleet/check-conflict', profile, {
         method: 'POST',
         body: JSON.stringify({
+          vehicleId: vehicle.id,
           vehicleStatus: vehicle.status,
           seatCapacity: vehicle.seatCapacity,
           passengerCount: Number(bkPax) || 1,

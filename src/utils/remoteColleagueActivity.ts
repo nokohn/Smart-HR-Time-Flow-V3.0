@@ -9,7 +9,6 @@ import type {
   LanguageCode,
   LeaveRequestRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PurchaseRequestRecord,
   TrainingEnrollmentRecord,
   VehicleBookingRecord
@@ -76,7 +75,6 @@ export interface BuildRemoteColleagueActivityInput {
   employees: ReadonlyArray<EmployeeRecord>;
   attendanceEvents: ReadonlyArray<AttendanceEventRecord>;
   leaveRequests: ReadonlyArray<LeaveRequestRecord>;
-  overtimeRequests: ReadonlyArray<OvertimeRequestRecord>;
   documents: ReadonlyArray<DocumentRecord>;
   purchaseRequests: ReadonlyArray<PurchaseRequestRecord>;
   contracts: ReadonlyArray<ContractRecord>;
@@ -129,7 +127,6 @@ export function buildRemoteColleagueActivitySummary(
     employees,
     attendanceEvents,
     leaveRequests,
-    overtimeRequests,
     documents,
     purchaseRequests,
     contracts,
@@ -268,21 +265,6 @@ export function buildRemoteColleagueActivitySummary(
         : `Leave request ${l.daysRequested}d (${l.startDate})`,
       primaryTs: l.updatedAt,
       fallbackTs: l.createdAt
-    });
-  }
-
-  for (const o of overtimeRequests) {
-    pushRecord({
-      key: `ot:${o.id}`,
-      actorUid: o.createdBy,
-      employeeId: o.employeeId,
-      departmentId: o.departmentId,
-      category: 'OVERTIME',
-      summary: isLo
-        ? `ຄຳຮ້ອງ OT ${o.requestedHours} ຊມ (${o.otDate})`
-        : `OT request ${o.requestedHours}h (${o.otDate})`,
-      primaryTs: o.updatedAt,
-      fallbackTs: o.createdAt
     });
   }
 

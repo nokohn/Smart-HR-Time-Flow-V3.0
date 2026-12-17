@@ -25,7 +25,7 @@ import {
   type DepartmentSummarySectionsConfig,
   type DepartmentSummarySignatories
 } from '../../utils/departmentSummaryReport';
-import { formatCurrencyLak, formatHours } from '../../utils/laoLabels';
+import { formatCurrencyLak } from '../../utils/laoLabels';
 import type {
   AssetRecord,
   AttendanceEventRecord,
@@ -39,7 +39,6 @@ import type {
   LanguageCode,
   LeaveRequestRecord,
   OrganizationalUnit,
-  OvertimeRequestRecord,
   PayrollRecordItem,
   PurchaseRequestRecord,
   TrainingEnrollmentRecord,
@@ -157,7 +156,6 @@ export interface DepartmentSummaryPdfModalProps {
   employees: EmployeeRecord[];
   attendanceEvents: AttendanceEventRecord[];
   leaveRequests: LeaveRequestRecord[];
-  overtimeRequests: OvertimeRequestRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
   documents: DocumentRecord[];
@@ -201,7 +199,6 @@ export const DepartmentSummaryPdfModal: React.FC<DepartmentSummaryPdfModalProps>
   employees,
   attendanceEvents,
   leaveRequests,
-  overtimeRequests,
   payrollRecords,
   kpiEvaluations,
   documents,
@@ -340,7 +337,6 @@ export const DepartmentSummaryPdfModal: React.FC<DepartmentSummaryPdfModalProps>
         employees,
         attendanceEvents,
         leaveRequests,
-        overtimeRequests,
         payrollRecords,
         kpiEvaluations,
         documents,
@@ -363,7 +359,6 @@ export const DepartmentSummaryPdfModal: React.FC<DepartmentSummaryPdfModalProps>
       employees,
       attendanceEvents,
       leaveRequests,
-      overtimeRequests,
       payrollRecords,
       kpiEvaluations,
       documents,
@@ -902,11 +897,11 @@ export const DepartmentSummaryPdfModal: React.FC<DepartmentSummaryPdfModalProps>
 
                     <div className="border border-slate-300 rounded p-2.5">
                       <div className="text-[10px] font-semibold text-slate-600">
-                        {isLo ? 'ລາພັກລໍຖ້າ / ລ່ວງເວລາ' : 'Pending Leave / OT'}
+                        {isLo ? 'ລາພັກລໍຖ້າ / ອະນຸມັດ' : 'Pending / Approved Leave'}
                       </div>
                       <div className="text-base font-bold font-mono-tabular text-slate-900 mt-0.5">
                         {reportData.attendanceAndLeave.leavePendingCount} /{' '}
-                        {formatHours(reportData.attendanceAndLeave.approvedOtHours, lang)}
+                        {reportData.attendanceAndLeave.leaveApprovedDays}d
                       </div>
                       <div className="text-[9.5px] text-slate-600">
                         {reportData.attendanceAndLeave.totalAttendanceEvents}{' '}
@@ -1138,7 +1133,7 @@ export const DepartmentSummaryPdfModal: React.FC<DepartmentSummaryPdfModalProps>
                     <h3 className="text-xs font-bold text-[#0B2447]">
                       {isLo
                         ? 'ສະຖິຕິການເຂົ້າ-ອອກວຽກ, ການລາພັກ ແລະ ໂຄງສ້າງບຸກຄະລາກອນ'
-                        : 'Attendance, Leave, Overtime & Demographics'}
+                        : 'Attendance, Leave & Demographics'}
                     </h3>
                   </div>
 

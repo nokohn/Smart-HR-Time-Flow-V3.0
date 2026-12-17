@@ -79,6 +79,11 @@ const STATUS_MAP: Record<string, { lo: string; en: string }> = {
   SUCCESS: { lo: 'ສຳເລັດ', en: 'Success' },
   FAILED: { lo: 'ລົ້ມເຫຼວ', en: 'Failed' },
   DENIED: { lo: 'ຖືກປະຕິເສດ', en: 'Denied' },
+  BLOCKED: { lo: 'ຖືກບລັອກ', en: 'Blocked' },
+  ALLOWED: { lo: 'ອະນຸຍາດ', en: 'Allowed' },
+  ENDED: { lo: 'ອອກຈາກລະບົບແລ້ວ', en: 'Ended' },
+  REVOKED: { lo: 'ຍົກເລີກເຊສຊັນແລ້ວ', en: 'Revoked' },
+  ENFORCED: { lo: 'ບັງຄັບໃຊ້', en: 'Enforced' },
   ERROR: { lo: 'ຜິດພາດ', en: 'Error' },
 
   // Contracts, Procurement, Assets, Fleet
@@ -100,7 +105,6 @@ const STATUS_MAP: Record<string, { lo: string; en: string }> = {
   PASS: { lo: 'ຜ່ານ', en: 'Pass' },
   FAIL: { lo: 'ບໍ່ຜ່ານ', en: 'Fail' },
   READY: { lo: 'ພ້ອມໃຊ້ງານ', en: 'Ready' },
-  BLOCKED: { lo: 'ຕິດຂັດ', en: 'Blocked' },
   OVER_BUDGET: { lo: 'ເກີນງົບປະມານ', en: 'Over Budget' },
   NEAR_LIMIT: { lo: 'ໃກ້ເຕັມວົງເງິນ', en: 'Near Limit' },
   ON_TRACK: { lo: 'ຕາມແຜນງົບປະມານ', en: 'On Track' },
@@ -254,6 +258,9 @@ const MODULE_NAME_MAP: Record<string, { lo: string; en: string }> = {
   reports: { lo: 'ລາຍງານ', en: 'Reports' },
   admin: { lo: 'ຄຸ້ມຄອງລະບົບ', en: 'Admin' },
   audit: { lo: 'ບັນທຶກການກວດສອບ', en: 'Audit Log' },
+  'user-access': { lo: 'ຕິດຕາມຜູ້ເຂົ້າໃຊ້ລະບົບ', en: 'User Access Tracking' },
+  'security-system': { lo: 'ລະບົບຄວາມປອດໄພ (Security System)', en: 'Security System' },
+  'system-settings': { lo: 'ຕັ້ງຄ່າລະບົບ', en: 'System Settings' },
   approvals: { lo: 'ກ່ອງອະນຸມັດ', en: 'Approvals' },
   portal: { lo: 'ບໍລິການຕົນເອງ', en: 'Self-Service' }
 };

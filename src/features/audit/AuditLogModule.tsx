@@ -607,7 +607,7 @@ export const AuditLogModule: React.FC<{
         </table>
 
         <div className="pt-4 border-t border-slate-300 flex justify-between text-xs text-slate-600">
-          <span>{isLo ? 'ລະບົບບໍລິຫານຈັດການບຸກຄະລາກອນ ແລະ ການດຳເນີນງານ LHSE · ບັນທຶກການກວດສອບຖາວອນ' : 'LHSE Smart-HR-Time Flow V3.0 · Append-Only Firestore Compliance Ledger'}</span>
+          <span>{isLo ? 'ລະບົບບໍລິຫານຈັດການບຸກຄະລາກອນ ແລະ ການດຳເນີນງານ LHSE V3.1 · ບັນທຶກການກວດສອບຖາວອນ' : 'LHSE Smart-HR-Time Flow V3.1 · Append-Only Firestore Compliance Ledger'}</span>
           <span>{isLo ? 'ລາຍເຊັນຜູ້ກວດສອບຢືນຢັນ: __________________________' : 'Authorized Verification Signature: __________________________'}</span>
         </div>
       </div>
