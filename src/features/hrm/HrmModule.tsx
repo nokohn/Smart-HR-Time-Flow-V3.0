@@ -17,6 +17,7 @@ import { exportRowsToCsv, formatDepartmentCode } from '../../services/firestoreS
 import { formatCurrencyLak } from '../../utils/laoLabels';
 import { categorizeEducationLevel, computeAgeYears, formatGenderLabel } from '../../utils/demographics';
 import { HRM_SUBMODULE_ICONS } from '../../config/moduleIcons';
+import { filterRecordsByDepartment } from '../../utils/departmentScope';
 import type {
   AttendanceCorrectionRecord,
   AttendanceDeviceRecord,
@@ -89,7 +90,28 @@ export const HrmModule: React.FC<{
   businessTrips: BusinessTripRecord[];
 }> = (props) => {
   const { t } = useTranslation();
-  const { subRoute, onNavigateHrm, profile, lang, employees, attendanceEvents, leaveRequests, payrollRecords, kpiEvaluations } = props;
+  const { subRoute, onNavigateHrm, profile, lang, selectedDepartment, employees, attendanceEvents, leaveRequests, payrollRecords, kpiEvaluations } = props;
+
+  const scopedEmployees = React.useMemo(
+    () => filterRecordsByDepartment(employees, selectedDepartment),
+    [employees, selectedDepartment]
+  );
+  const scopedPayrollRecords = React.useMemo(
+    () => filterRecordsByDepartment(payrollRecords, selectedDepartment),
+    [payrollRecords, selectedDepartment]
+  );
+  const scopedKpiEvaluations = React.useMemo(
+    () => filterRecordsByDepartment(kpiEvaluations, selectedDepartment),
+    [kpiEvaluations, selectedDepartment]
+  );
+  const scopedEmploymentContracts = React.useMemo(
+    () => filterRecordsByDepartment(props.employmentContracts, selectedDepartment),
+    [props.employmentContracts, selectedDepartment]
+  );
+  const scopedUnits = React.useMemo(
+    () => filterRecordsByDepartment(props.units, selectedDepartment),
+    [props.units, selectedDepartment]
+  );
 
   if (subRoute === 'departments' || subRoute === 'org-chart' || subRoute === 'positions') {
     return (
@@ -102,6 +124,7 @@ export const HrmModule: React.FC<{
         relationships={props.relationships}
         employees={employees}
         initialTab={subRoute}
+        selectedDepartment={selectedDepartment}
       />
     );
   }
@@ -113,6 +136,7 @@ export const HrmModule: React.FC<{
         lang={lang}
         existingEmployees={employees}
         importJobs={props.importJobs}
+        selectedDepartment={selectedDepartment}
       />
     );
   }
@@ -190,7 +214,7 @@ export const HrmModule: React.FC<{
   }
 
   if (subRoute === 'hrm-reports') {
-    const eduData = aggregateCounts(employees, (e) => categorizeEducationLevel(e.educationLevel, e.generalEducation, lang));
+    const eduData = aggregateCounts(scopedEmployees, (e) => categorizeEducationLevel(e.educationLevel, e.generalEducation, lang));
     const attMethodData = aggregateCounts(attendanceEvents, (a) => a.sourceMethod);
 
     return (
@@ -207,10 +231,10 @@ export const HrmModule: React.FC<{
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <KpiCard tone="primary" icon={<Users className="w-4 h-4" />} title={lang === 'lo' ? 'ພະນັກງານໃນຂອບເຂດ' : 'Scoped Employees'} value={employees.length} />
+          <KpiCard tone="primary" icon={<Users className="w-4 h-4" />} title={lang === 'lo' ? 'ພະນັກງານໃນຂອບເຂດ' : 'Scoped Employees'} value={scopedEmployees.length} />
           <KpiCard tone="success" icon={<Clock className="w-4 h-4" />} title={lang === 'lo' ? 'ບັນທຶກເຂົ້າ-ອອກວຽກ' : 'Attendance Logs'} value={attendanceEvents.length} />
           <KpiCard tone="warning" icon={<CalendarClock className="w-4 h-4" />} title={lang === 'lo' ? 'ຄຳຮ້ອງລາພັກ' : 'Leave Requests'} value={leaveRequests.length} />
-          <KpiCard tone="indigo" icon={<Award className="w-4 h-4" />} title={lang === 'lo' ? 'ການປະເມີນຜົນງານ' : 'KPI Evaluations'} value={kpiEvaluations.length} />
+          <KpiCard tone="indigo" icon={<Award className="w-4 h-4" />} title={lang === 'lo' ? 'ການປະເມີນຜົນງານ' : 'KPI Evaluations'} value={scopedKpiEvaluations.length} />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -239,7 +263,7 @@ export const HrmModule: React.FC<{
               </h3>
             </div>
             <p className="text-xs text-slate-700 dark:text-slate-300">
-              {employees.length} {lang === 'lo' ? 'ພະນັກງານໃນຂອບເຂດ' : 'scoped employees'}
+              {scopedEmployees.length} {lang === 'lo' ? 'ພະນັກງານໃນຂອບເຂດ' : 'scoped employees'}
             </p>
             <Button
               size="sm"
@@ -248,7 +272,7 @@ export const HrmModule: React.FC<{
                 exportRowsToCsv(
                   'lhse-hrm-headcount.csv',
                   ['EmployeeCode', 'FullNameLo', 'Gender', 'BirthDate', 'Age', 'EducationLevel', 'GeneralEducation', 'DepartmentId', 'Status'],
-                  employees.map((e) => [
+                  scopedEmployees.map((e) => [
                     e.employeeCode,
                     e.fullNameLo,
                     formatGenderLabel(e.gender, lang),
@@ -303,7 +327,7 @@ export const HrmModule: React.FC<{
             </div>
             <p className="text-xs text-slate-700 dark:text-slate-300">
               {profile.canViewSensitive
-                ? `${payrollRecords.length} ${lang === 'lo' ? 'ລາຍການ' : 'records'}`
+                ? `${scopedPayrollRecords.length} ${lang === 'lo' ? 'ລາຍການ' : 'records'}`
                 : t('common.unauthorizedField')}
             </p>
             <Button
@@ -314,7 +338,7 @@ export const HrmModule: React.FC<{
                 exportRowsToCsv(
                   'lhse-hrm-payroll.csv',
                   ['Period', 'EmployeeId', 'GrossLAK', 'NetLAK', 'Status'],
-                  payrollRecords.map((p) => [p.periodCode, p.employeeId, p.grossEarningsLak, p.netSalaryLak, p.status])
+                  scopedPayrollRecords.map((p) => [p.periodCode, p.employeeId, p.grossEarningsLak, p.netSalaryLak, p.status])
                 )
               }
             >
@@ -328,24 +352,24 @@ export const HrmModule: React.FC<{
 
   // Default: 'hr-overview'
   const totalAuthorizedNet = profile.canViewSensitive
-    ? formatCurrencyLak(payrollRecords.reduce((acc, p) => acc + p.netSalaryLak, 0), lang)
+    ? formatCurrencyLak(scopedPayrollRecords.reduce((acc, p) => acc + p.netSalaryLak, 0), lang)
     : t('common.unauthorizedField');
 
-  const deptDistribution = aggregateCounts(employees, (e) => formatDepartmentCode(e.departmentId));
+  const deptDistribution = aggregateCounts(scopedEmployees, (e) => formatDepartmentCode(e.departmentId));
   const leaveStatusData = aggregateCounts(leaveRequests, (l) => l.status);
 
   const quickTiles: Array<{ sub: HrmSubmoduleId; count: number }> = [
-    { sub: 'employees', count: employees.length },
-    { sub: 'departments', count: props.units.length },
-    { sub: 'employment-contracts', count: props.employmentContracts.length },
+    { sub: 'employees', count: scopedEmployees.length },
+    { sub: 'departments', count: scopedUnits.length },
+    { sub: 'employment-contracts', count: scopedEmploymentContracts.length },
     { sub: 'transfers-appointments', count: props.transfers.length + props.appointments.length },
     { sub: 'attendance', count: attendanceEvents.length },
     { sub: 'work-shifts', count: props.shifts.length },
     { sub: 'holidays', count: props.holidays.length },
     { sub: 'leave', count: leaveRequests.length },
     { sub: 'overtime', count: props.overtimeRequests.length },
-    { sub: 'payroll', count: payrollRecords.length },
-    { sub: 'kpi', count: kpiEvaluations.length },
+    { sub: 'payroll', count: scopedPayrollRecords.length },
+    { sub: 'kpi', count: scopedKpiEvaluations.length },
     { sub: 'training', count: props.trainingEnrollments.length },
     { sub: 'welfare', count: props.benefitRequests.length },
     { sub: 'business-travel', count: props.businessTrips.length }

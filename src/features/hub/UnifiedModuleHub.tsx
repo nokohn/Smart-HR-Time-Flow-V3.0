@@ -4,12 +4,12 @@ import {
   ArrowRight,
   ArrowUpRight,
   ChevronRight,
+  Clock,
   FolderOpen,
-  LayoutGrid,
   Search,
   X
 } from 'lucide-react';
-import { Button, ModuleBanner, StatusBadge } from '../../components/ui';
+import { Button, StatusBadge } from '../../components/ui';
 import { HRM_SUBMODULE_ICONS, MAIN_MODULE_ICONS } from '../../config/moduleIcons';
 import {
   buildHrmSubmenuPreviewRecords,
@@ -32,15 +32,83 @@ const CATEGORY_TABS: Array<{ id: HubCategory; labelLo: string; labelEn: string }
   { id: 'GOVERNANCE', labelLo: 'ລາຍງານ & ລະບົບ', labelEn: 'Reports & Governance' }
 ];
 
+const LAO_WEEKDAYS = [
+  'ວັນອາທິດ',
+  'ວັນຈັນ',
+  'ວັນອັງຄານ',
+  'ວັນພຸດ',
+  'ວັນພະຫັດ',
+  'ວັນສຸກ',
+  'ວັນເສົາ'
+];
+
+function formatVientianeLiveClock(date: Date, isLo: boolean): { timeText: string; dateText: string } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Vientiane',
+      weekday: 'short',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    }).formatToParts(date);
+
+    const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
+    const day = get('day');
+    const month = get('month');
+    const year = get('year');
+    const hour = get('hour');
+    const minute = get('minute');
+    const second = get('second');
+    const weekdayShort = get('weekday');
+
+    const weekdayMap: Record<string, number> = {
+      Sun: 0,
+      Mon: 1,
+      Tue: 2,
+      Wed: 3,
+      Thu: 4,
+      Fri: 5,
+      Sat: 6
+    };
+    const wdIdx = weekdayMap[weekdayShort];
+    const weekdayLabel = isLo && wdIdx !== undefined ? LAO_WEEKDAYS[wdIdx] : weekdayShort;
+
+    return {
+      timeText: `${hour}:${minute}:${second}`,
+      dateText: `${weekdayLabel} ${day}/${month}/${year}`
+    };
+  } catch {
+    const iso = date.toISOString();
+    return {
+      timeText: iso.slice(11, 19),
+      dateText: iso.slice(0, 10)
+    };
+  }
+}
+
 export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
   const { t } = useTranslation();
-  const { lang, units, selectedDepartment, globalSearch = '', onNavigate } = props;
+  const { lang, globalSearch = '', onNavigate } = props;
   const isLo = lang === 'lo';
 
   const [category, setCategory] = React.useState<HubCategory>('ALL');
   const [localSearch, setLocalSearch] = React.useState('');
   const [selectedModId, setSelectedModId] = React.useState<SelectableModuleId>('hrm');
   const [selectedHrmSub, setSelectedHrmSub] = React.useState<HrmSubmoduleId>('employees');
+  const [now, setNow] = React.useState<Date>(() => new Date());
+
+  React.useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const liveClock = React.useMemo(() => formatVientianeLiveClock(now, isLo), [now, isLo]);
 
   const combinedQuery = (localSearch.trim() || globalSearch.trim()).toLowerCase();
 
@@ -130,12 +198,6 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
     return matched.length > 0 ? matched : baseRecords;
   }, [activeModule, selectedHrmSub, props, combinedQuery]);
 
-  const scopeLabel = React.useMemo(() => {
-    if (selectedDepartment === 'ALL') return t('common.allDepartments');
-    const unit = units.find((u) => u.departmentId === selectedDepartment);
-    return unit ? `${unit.code} · ${isLo ? unit.nameLo : unit.nameEn}` : selectedDepartment;
-  }, [selectedDepartment, units, isLo, t]);
-
   const totalPendingAll = React.useMemo(
     () => catalog.reduce((acc, m) => acc + (m.id === 'approvals' ? 0 : m.pendingCount), 0),
     [catalog]
@@ -160,35 +222,49 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
 
   return (
     <div className="space-y-6">
-      {/* Top Banner */}
-      <ModuleBanner
-        tone="navy"
-        icon={<LayoutGrid className="w-5 h-5" />}
-        title={t('modules.hub')}
-        subtitle={`${t('app.orgName')} · ${scopeLabel} · ${catalog.length} ${isLo ? 'ໂມດູນໃນຂອບເຂດສິດ' : 'authorized modules'}`}
-        rightContent={
-          <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={localSearch}
-              onChange={(e) => setLocalSearch(e.target.value)}
-              placeholder={isLo ? 'ຄົ້ນຫາໂມດູນ, ເມນູ ຫຼື ຂໍ້ມູນ...' : 'Filter modules, menus, or records...'}
-              className="w-full h-9 pl-9 pr-8 text-xs rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-white/40 dark:border-slate-700 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400"
-            />
-            {localSearch && (
-              <button
-                type="button"
-                onClick={() => setLocalSearch('')}
-                aria-label={t('common.reset')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+      {/* Top Live Clock & Search Bar */}
+      <div className="relative rounded-xl border border-[#0B2447]/30 dark:border-slate-700 bg-gradient-to-r from-[#091D3A] via-[#0B2447] to-[#0755AD] px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
+          <div className="absolute -right-12 -top-12 w-44 h-44 rounded-full bg-white/10 blur-2xl" />
+        </div>
+
+        <div
+          aria-live="off"
+          className="relative flex items-center gap-3.5 px-4 py-2.5 rounded-lg bg-white/12 border border-white/25 text-white shrink-0"
+          title={isLo ? 'ເວລາປະຈຸບັນ ນະຄອນຫຼວງວຽງຈັນ (UTC+7)' : 'Current Time — Asia/Vientiane (UTC+7)'}
+        >
+          <Clock className="w-6 h-6 text-sky-200 shrink-0" />
+          <div className="leading-tight">
+            <div className="text-2xl sm:text-3xl font-bold font-mono-tabular leading-none tracking-tight text-white whitespace-nowrap">
+              {liveClock.timeText}
+            </div>
+            <div className="text-sm font-semibold text-sky-100 font-mono-tabular whitespace-nowrap mt-1">
+              {liveClock.dateText} · UTC+7
+            </div>
           </div>
-        }
-      />
+        </div>
+
+        <div className="relative z-10 w-full sm:w-72">
+          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={localSearch}
+            onChange={(e) => setLocalSearch(e.target.value)}
+            placeholder={isLo ? 'ຄົ້ນຫາໂມດູນ, ເມນູ ຫຼື ຂໍ້ມູນ...' : 'Filter modules, menus, or records...'}
+            className="w-full h-10 pl-9 pr-8 text-xs rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-white/40 dark:border-slate-700 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400"
+          />
+          {localSearch && (
+            <button
+              type="button"
+              onClick={() => setLocalSearch('')}
+              aria-label={t('common.reset')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* Category Filter Toolbar & Unboxed Organization Totals */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

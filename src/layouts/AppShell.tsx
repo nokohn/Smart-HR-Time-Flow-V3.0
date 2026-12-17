@@ -3,6 +3,11 @@ import { useTranslation } from 'react-i18next';
 import {
   UserCheck,
   Bell,
+  BellRing,
+  Volume2,
+  VolumeX,
+  CheckCheck,
+  Trash2,
   Sun,
   Moon,
   Globe,
@@ -13,7 +18,8 @@ import {
   LogOut,
   Building2,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  SlidersHorizontal
 } from 'lucide-react';
 import type {
   HrmSubmoduleId,
@@ -25,9 +31,24 @@ import type {
   UserProfile
 } from '../types/enterprise';
 import { Drawer, SearchBox, StatusBadge } from '../components/ui';
+import { SmartNoticeAudioSettingsPanel } from '../components/ui/SmartNoticeAudioSettingsPanel';
 import { HRM_SUBMODULE_ICONS, MAIN_MODULE_ICONS } from '../config/moduleIcons';
 import { formatDepartmentCode, formatVientianeDateTime } from '../services/firestoreService';
 import { translateDomainEnum, translateRole } from '../utils/laoLabels';
+import { DepartmentQuickSelect } from './DepartmentQuickSelect';
+import {
+  clearSmartNoticeFeed,
+  dispatchSmartNotice,
+  getSmartNoticeFeedSnapshot,
+  getSmartNoticeSettingsSnapshot,
+  markAllSmartNoticesRead,
+  markSmartNoticeRead,
+  playSmartNoticeSound,
+  subscribeSmartNoticeStore,
+  updateSmartNoticeSettings,
+  type SmartNoticeItem,
+  type SmartNoticeSettings
+} from '../utils/smartNotice';
 
 export const HRM_SUBMODULES: Array<{ id: HrmSubmoduleId }> = [
   { id: 'hr-overview' },
@@ -77,6 +98,7 @@ export const AppShell: React.FC<{
   onNavigate: (moduleId: MainModuleId, hrmSub?: HrmSubmoduleId) => void;
   selectedDepartment: string;
   onDepartmentChange: (deptId: string) => void;
+  departmentHeadcounts?: Record<string, number>;
   globalSearch: string;
   onGlobalSearchChange: (q: string) => void;
   lang: LanguageCode;
@@ -95,6 +117,7 @@ export const AppShell: React.FC<{
   onNavigate,
   selectedDepartment,
   onDepartmentChange,
+  departmentHeadcounts,
   globalSearch,
   onGlobalSearchChange,
   lang,
@@ -111,15 +134,28 @@ export const AppShell: React.FC<{
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [hrmExpanded, setHrmExpanded] = React.useState(true);
   const [notifOpen, setNotifOpen] = React.useState(false);
+  const [notifDrawerView, setNotifDrawerView] = React.useState<'FEED' | 'AUDIO_SETTINGS'>('FEED');
+  const [notifTab, setNotifTab] = React.useState<'ALL' | 'ACTIVITY' | 'SYSTEM'>('ALL');
   const [profileMenuOpen, setProfileMenuOpen] = React.useState(false);
+  const [smartSettings, setSmartSettings] = React.useState<SmartNoticeSettings>(() =>
+    getSmartNoticeSettingsSnapshot()
+  );
+  const [smartFeed, setSmartFeed] = React.useState<SmartNoticeItem[]>(() =>
+    getSmartNoticeFeedSnapshot()
+  );
+
+  React.useEffect(() => {
+    return subscribeSmartNoticeStore(() => {
+      setSmartSettings(getSmartNoticeSettingsSnapshot());
+      setSmartFeed(getSmartNoticeFeedSnapshot());
+    });
+  }, []);
 
   const visibleModules = MODULE_IDS.filter((id) => id === 'hub' || profile.allowedModules.includes(id));
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
-
-  const isCrossDept = ['SUPER_ADMIN', 'HR_ADMIN', 'EXECUTIVE_USER', 'AUDITOR'].includes(profile.roleTemplate);
-  const authorizedUnits = isCrossDept
-    ? units
-    : units.filter((u) => u.departmentId === profile.departmentId || profile.departmentScopes.includes(u.departmentId));
+  const systemUnreadCount = notifications.filter((n) => !n.isRead).length;
+  const activityUnreadCount = smartFeed.filter((item) => !item.isRead).length;
+  const unreadCount = systemUnreadCount + activityUnreadCount;
+  const authorizedModuleCount = visibleModules.filter((id) => id !== 'hub').length;
 
   const activeModuleMeta = MAIN_MODULE_ICONS[activeModule];
   const ActiveModuleIcon = activeModuleMeta.icon;
@@ -338,19 +374,17 @@ export const AppShell: React.FC<{
               />
             </div>
 
-            <select
-              aria-label={t('common.department')}
-              value={selectedDepartment}
-              onChange={(e) => onDepartmentChange(e.target.value)}
-              className="hidden sm:block h-9 px-2.5 text-xs font-medium rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 max-w-[200px]"
-            >
-              {isCrossDept && <option value="ALL">{t('common.allDepartments')}</option>}
-              {authorizedUnits.map((u) => (
-                <option key={u.id} value={u.departmentId}>
-                  {u.code} · {lang === 'lo' ? u.nameLo : u.nameEn}
-                </option>
-              ))}
-            </select>
+            <div className="hidden sm:block">
+              <DepartmentQuickSelect
+                profile={profile}
+                units={units}
+                selectedDepartment={selectedDepartment}
+                onDepartmentChange={onDepartmentChange}
+                lang={lang}
+                departmentHeadcounts={departmentHeadcounts}
+                moduleCount={authorizedModuleCount}
+              />
+            </div>
 
             <button
               type="button"
@@ -373,10 +407,19 @@ export const AppShell: React.FC<{
             <button
               type="button"
               onClick={() => setNotifOpen(true)}
-              aria-label={t('common.notifications')}
-              className="relative h-9 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-mono-tabular shrink-0"
+              aria-label={`Smart Notice — ${t('common.notifications')}`}
+              title={
+                lang === 'lo'
+                  ? `Smart Notice (${smartSettings.soundEnabled ? 'ເປີດສຽງແລ້ວ' : 'ປິດສຽງ'})`
+                  : `Smart Notice (${smartSettings.soundEnabled ? 'Sound On' : 'Muted'})`
+              }
+              className="relative h-9 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-mono-tabular shrink-0 cursor-pointer"
             >
-              <Bell className="w-4 h-4" />
+              {smartSettings.soundEnabled ? (
+                <BellRing className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
+              ) : (
+                <Bell className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+              )}
               {unreadCount > 0 && <span className="text-[#C52828] dark:text-rose-300 font-bold">{unreadCount}</span>}
             </button>
 
@@ -439,19 +482,18 @@ export const AppShell: React.FC<{
               placeholder={t('common.searchPlaceholder')}
             />
           </div>
-          <select
-            aria-label={t('common.department')}
-            value={selectedDepartment}
-            onChange={(e) => onDepartmentChange(e.target.value)}
-            className="sm:hidden h-10 px-2.5 text-xs font-medium rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100"
-          >
-            {isCrossDept && <option value="ALL">{t('common.allDepartments')}</option>}
-            {authorizedUnits.map((u) => (
-              <option key={u.id} value={u.departmentId}>
-                {u.code}
-              </option>
-            ))}
-          </select>
+          <div className="sm:hidden">
+            <DepartmentQuickSelect
+              profile={profile}
+              units={units}
+              selectedDepartment={selectedDepartment}
+              onDepartmentChange={onDepartmentChange}
+              lang={lang}
+              departmentHeadcounts={departmentHeadcounts}
+              moduleCount={authorizedModuleCount}
+              compact
+            />
+          </div>
         </div>
 
         {/* Main Viewport */}
@@ -460,44 +502,258 @@ export const AppShell: React.FC<{
         </main>
       </div>
 
-      {/* Notification Center Drawer */}
-      <Drawer open={notifOpen} onClose={() => setNotifOpen(false)} title={t('common.notifications')}>
-        <div className="space-y-3">
-          {notifications.length === 0 ? (
-            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">{t('common.noNotifications')}</p>
+      {/* Smart Notice Center Drawer */}
+      <Drawer
+        open={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        title={lang === 'lo' ? `Smart Notice · ${t('common.notifications')}` : `Smart Notice · ${t('common.notifications')}`}
+      >
+        <div className="space-y-4">
+          {/* Primary Smart Notice Drawer View Switcher: Activity Feed vs. Audio & Speech Preferences */}
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80">
+            <button
+              type="button"
+              onClick={() => setNotifDrawerView('FEED')}
+              className={`flex-1 h-8 px-3 inline-flex items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                notifDrawerView === 'FEED'
+                  ? 'bg-white dark:bg-slate-900 text-[#0B2447] dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <BellRing className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'lo' ? 'ລາຍການແຈ້ງເຕືອນ' : 'Activity Feed'}
+                {unreadCount > 0 ? ` (${unreadCount})` : ''}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setNotifDrawerView('AUDIO_SETTINGS')}
+              className={`flex-1 h-8 px-3 inline-flex items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                notifDrawerView === 'AUDIO_SETTINGS'
+                  ? 'bg-white dark:bg-slate-900 text-[#0B2447] dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>{lang === 'lo' ? 'ຕັ້ງຄ່າສຽງ & ສຽງອ່ານ' : 'Audio & Speech'}</span>
+            </button>
+          </div>
+
+          {notifDrawerView === 'AUDIO_SETTINGS' ? (
+            <SmartNoticeAudioSettingsPanel settings={smartSettings} lang={lang} />
           ) : (
-            notifications.map((n) => (
-              <div
-                key={n.id}
-                className={`p-3 rounded-md border text-xs space-y-1.5 ${
-                  n.isRead
-                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900'
-                    : 'border-[#2196D3]/50 bg-blue-50/60 dark:bg-slate-800/80'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-950 dark:text-white">
-                    {lang === 'lo' ? n.titleLo : n.titleEn}
+            <>
+              {/* Compact Quick Audio Action Bar */}
+              <div className="pb-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextEnabled = !smartSettings.soundEnabled;
+                    updateSmartNoticeSettings({ soundEnabled: nextEnabled });
+                    if (nextEnabled) {
+                      playSmartNoticeSound('incoming', { force: true, source: 'REMOTE' });
+                    }
+                  }}
+                  className={`h-8 px-3 inline-flex items-center gap-1.5 rounded-md border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    smartSettings.soundEnabled
+                      ? 'bg-[#0755AD] text-white border-[#0755AD]'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                  }`}
+                >
+                  {smartSettings.soundEnabled ? (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {lang === 'lo'
+                      ? smartSettings.soundEnabled
+                        ? `ສຽງ: ${Math.round(smartSettings.remoteVolume * 100)}%`
+                        : 'ສຽງ: ປິດ'
+                      : smartSettings.soundEnabled
+                        ? `Sound: ${Math.round(smartSettings.remoteVolume * 100)}%`
+                        : 'Sound: Muted'}
                   </span>
-                  <StatusBadge
-                    status={n.isRead ? 'COMPLETED' : 'SUBMITTED'}
-                    label={n.isRead ? t('common.read') : t('common.new')}
-                  />
-                </div>
-                <div className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular">
-                  {translateDomainEnum(n.category, lang)} · {formatVientianeDateTime(n.createdAt)}
-                </div>
-                {!n.isRead && (
+                </button>
+
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => onMarkNotificationRead(n.id)}
-                    className="text-xs font-semibold text-[#0755AD] dark:text-sky-300 hover:underline"
+                    onClick={() => {
+                      playSmartNoticeSound('incoming', { force: true, source: 'REMOTE' });
+                      dispatchSmartNotice({
+                        kind: 'incoming',
+                        category: 'SYSTEM',
+                        message:
+                          lang === 'lo'
+                            ? 'ທົດສອບ Smart Notice — ປັອບອັບຂໍ້ຄວາມ ແລະ ສຽງແຈ້ງເຕືອນພ້ອມໃຊ້ງານແລ້ວ'
+                            : 'Smart Notice Test — Activity pop-up banner and audible chime are active',
+                        source: 'REMOTE',
+                        showBanner: true,
+                        playSound: false
+                      });
+                    }}
+                    className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {t('common.markAsRead')}
+                    <BellRing className="w-3.5 h-3.5 text-[#0755AD] dark:text-sky-400" />
+                    <span>{lang === 'lo' ? 'ທົດສອບ' : 'Test'}</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setNotifDrawerView('AUDIO_SETTINGS')}
+                    className="h-8 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>{lang === 'lo' ? 'ປັບແຕ່ງສຽງ' : 'Customize'}</span>
+                  </button>
+                </div>
               </div>
-            ))
+
+              {/* Filter Tabs & Bulk Actions */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+              {(
+                [
+                  { id: 'ALL', label: lang === 'lo' ? 'ທັງໝົດ' : 'All' },
+                  { id: 'ACTIVITY', label: lang === 'lo' ? `ການເຄື່ອນໄຫວ (${smartFeed.length})` : `Activity (${smartFeed.length})` },
+                  { id: 'SYSTEM', label: lang === 'lo' ? `ລະບົບ (${notifications.length})` : `System (${notifications.length})` }
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setNotifTab(tab.id)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    notifTab === tab.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    markAllSmartNoticesRead();
+                    notifications.filter((n) => !n.isRead).forEach((n) => onMarkNotificationRead(n.id));
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0755AD] dark:text-sky-300 hover:underline cursor-pointer"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>{lang === 'lo' ? 'ອ່ານທັງໝົດ' : 'Mark all read'}</span>
+                </button>
+              )}
+              {smartFeed.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => clearSmartNoticeFeed()}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-[#C52828] dark:hover:text-rose-300 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{lang === 'lo' ? 'ລ້າງປະຫວັດ' : 'Clear'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Combined Feed */}
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+            {(() => {
+              const showSystem = notifTab === 'ALL' || notifTab === 'SYSTEM';
+              const showActivity = notifTab === 'ALL' || notifTab === 'ACTIVITY';
+              const combined = [
+                ...(showSystem
+                  ? notifications.map((n) => ({
+                      id: `sys-${n.id}`,
+                      rawId: n.id,
+                      origin: 'SYSTEM' as const,
+                      title: lang === 'lo' ? n.titleLo : n.titleEn,
+                      category: translateDomainEnum(n.category, lang),
+                      createdAt: n.createdAt,
+                      isRead: n.isRead,
+                      kind: 'incoming' as const
+                    }))
+                  : []),
+                ...(showActivity
+                  ? smartFeed.map((item) => ({
+                      id: item.id,
+                      rawId: item.id,
+                      origin: 'ACTIVITY' as const,
+                      title: item.message,
+                      category:
+                        item.source === 'REMOTE'
+                          ? lang === 'lo'
+                            ? 'ເຄື່ອນໄຫວສົດ (Realtime)'
+                            : 'Live Remote'
+                          : translateDomainEnum(item.category, lang),
+                      createdAt: item.createdAt,
+                      isRead: item.isRead,
+                      kind: item.kind
+                    }))
+                  : [])
+              ].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+              if (combined.length === 0) {
+                return (
+                  <p className="py-6 text-xs font-medium text-slate-600 dark:text-slate-300 text-center">
+                    {t('common.noNotifications')}
+                  </p>
+                );
+              }
+
+              return combined.map((entry) => (
+                <div
+                  key={entry.id}
+                  className={`py-3 text-xs space-y-1 ${
+                    entry.isRead ? 'opacity-80' : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-semibold text-slate-950 dark:text-white leading-snug">
+                      {entry.title}
+                    </span>
+                    <StatusBadge
+                      status={
+                        entry.kind === 'error'
+                          ? 'REJECTED'
+                          : entry.isRead
+                          ? 'COMPLETED'
+                          : 'SUBMITTED'
+                      }
+                      label={entry.isRead ? t('common.read') : t('common.new')}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-400">
+                    <span className="font-mono-tabular">
+                      {entry.category} · {formatVientianeDateTime(entry.createdAt)}
+                    </span>
+                    {!entry.isRead && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (entry.origin === 'SYSTEM') {
+                            onMarkNotificationRead(entry.rawId);
+                          } else {
+                            markSmartNoticeRead(entry.rawId);
+                          }
+                        }}
+                        className="font-semibold text-[#0755AD] dark:text-sky-300 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {t('common.markAsRead')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ));
+            })()}
+          </div>
+            </>
           )}
         </div>
       </Drawer>

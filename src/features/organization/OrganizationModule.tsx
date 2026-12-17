@@ -26,6 +26,7 @@ import {
   writeAuditLog
 } from '../../services/firestoreService';
 import { useToast } from '../../hooks/useToast';
+import { filterRecordsByDepartment, matchesDepartmentScope } from '../../utils/departmentScope';
 import type {
   EmployeeRecord,
   JobPosition,
@@ -45,6 +46,7 @@ export const OrganizationModule: React.FC<{
   relationships: ReportingRelationship[];
   employees: EmployeeRecord[];
   initialTab?: 'departments' | 'org-chart' | 'positions';
+  selectedDepartment?: string;
 }> = ({
   profile,
   lang,
@@ -53,7 +55,8 @@ export const OrganizationModule: React.FC<{
   positions,
   relationships,
   employees,
-  initialTab = 'departments'
+  initialTab = 'departments',
+  selectedDepartment = 'ALL'
 }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
@@ -88,6 +91,14 @@ export const OrganizationModule: React.FC<{
   React.useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  React.useEffect(() => {
+    if (selectedDepartment && selectedDepartment !== 'ALL') {
+      setPosForm((prev) => ({ ...prev, departmentId: selectedDepartment }));
+      setOfficeForm((prev) => ({ ...prev, departmentId: selectedDepartment }));
+      setRelForm((prev) => ({ ...prev, unitId: selectedDepartment }));
+    }
+  }, [selectedDepartment]);
 
   const canManageOrg = ['SUPER_ADMIN', 'HR_ADMIN'].includes(profile.roleTemplate);
 
@@ -203,16 +214,41 @@ export const OrganizationModule: React.FC<{
     }
   };
 
-  const executiveUnit = units.find((u) => u.unitType === 'EXECUTIVE_MANAGEMENT');
-  const departments = units.filter((u) => u.unitType === 'DEPARTMENT');
+  const scopedUnits = React.useMemo(
+    () => filterRecordsByDepartment(units, selectedDepartment),
+    [units, selectedDepartment]
+  );
+  const scopedOffices = React.useMemo(
+    () => filterRecordsByDepartment(offices, selectedDepartment),
+    [offices, selectedDepartment]
+  );
+  const scopedPositions = React.useMemo(
+    () => filterRecordsByDepartment(positions, selectedDepartment),
+    [positions, selectedDepartment]
+  );
+  const scopedRelationships = React.useMemo(
+    () =>
+      !selectedDepartment || selectedDepartment === 'ALL'
+        ? relationships
+        : relationships.filter(
+            (r) =>
+              matchesDepartmentScope(r.unitId, selectedDepartment) ||
+              matchesDepartmentScope(r.departmentId, selectedDepartment) ||
+              matchesDepartmentScope(r.reportsToUnitId, selectedDepartment)
+          ),
+    [relationships, selectedDepartment]
+  );
 
-  const unitHeadcountData = units
+  const executiveUnit = scopedUnits.find((u) => u.unitType === 'EXECUTIVE_MANAGEMENT');
+  const departments = scopedUnits.filter((u) => u.unitType === 'DEPARTMENT');
+
+  const unitHeadcountData = scopedUnits
     .map((u) => ({
       name: u.code,
-      value: employees.filter((e) => e.departmentId === u.departmentId).length
+      value: employees.filter((e) => matchesDepartmentScope(e.departmentId, u.departmentId)).length
     }))
     .filter((d) => d.value > 0);
-  const positionsByDeptData = aggregateCounts(positions, (p) => p.departmentId);
+  const positionsByDeptData = aggregateCounts(scopedPositions, (p) => formatDepartmentCode(p.departmentId));
 
   return (
     <div className="space-y-6">
@@ -230,7 +266,7 @@ export const OrganizationModule: React.FC<{
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
           title={lang === 'lo' ? 'ໜ່ວຍງານທັງໝົດ' : 'Organizational Units'}
-          value={units.length}
+          value={scopedUnits.length}
           subtitle={
             lang === 'lo'
               ? `${departments.length} ພະແນກ · ${executiveUnit ? 1 : 0} ຄະນະບໍລິຫານ`
@@ -240,11 +276,11 @@ export const OrganizationModule: React.FC<{
           icon={<Building2 className="w-4 h-4" />}
         />
         <KpiCard title={lang === 'lo' ? 'ພະນັກງານໃນໂຄງສ້າງ' : 'Mapped Employees'} value={employees.length} tone="success" icon={<Users className="w-4 h-4" />} />
-        <KpiCard title={lang === 'lo' ? 'ຫ້ອງການ' : 'Registered Offices'} value={offices.length} tone="primary" icon={<MapPin className="w-4 h-4" />} />
+        <KpiCard title={lang === 'lo' ? 'ຫ້ອງການ' : 'Registered Offices'} value={scopedOffices.length} tone="primary" icon={<MapPin className="w-4 h-4" />} />
         <KpiCard
           title={lang === 'lo' ? 'ຕຳແໜ່ງງານ' : 'Job Positions'}
-          value={positions.length}
-          subtitle={`${relationships.length} ${lang === 'lo' ? 'ສາຍລາຍງານ' : 'reporting lines'}`}
+          value={scopedPositions.length}
+          subtitle={`${scopedRelationships.length} ${lang === 'lo' ? 'ສາຍລາຍງານ' : 'reporting lines'}`}
           tone="indigo"
           icon={<Briefcase className="w-4 h-4" />}
         />
@@ -355,7 +391,7 @@ export const OrganizationModule: React.FC<{
               )}
             </div>
             <DataTable
-              data={offices}
+              data={scopedOffices}
               keyExtractor={(o) => o.id}
               emptyTitle={t('common.noData')}
               columns={[
@@ -389,11 +425,11 @@ export const OrganizationModule: React.FC<{
           {/* Interactive Visual Organizational Hierarchy Tree Diagram */}
           <OrgHierarchyTree
             lang={lang}
-            units={units}
-            relationships={relationships}
+            units={scopedUnits}
+            relationships={scopedRelationships}
             employees={employees}
-            positions={positions}
-            offices={offices}
+            positions={scopedPositions}
+            offices={scopedOffices}
             canManageOrg={canManageOrg}
             onConfigureReporting={(unitId) => {
               setRelForm((prev) => ({ ...prev, unitId }));
@@ -403,7 +439,7 @@ export const OrganizationModule: React.FC<{
           />
 
           <DataTable
-            data={relationships}
+            data={scopedRelationships}
             keyExtractor={(r) => r.id}
             emptyTitle={t('common.noData')}
             columns={[
@@ -431,7 +467,7 @@ export const OrganizationModule: React.FC<{
             )}
           </div>
           <DataTable
-            data={positions}
+            data={scopedPositions}
             keyExtractor={(p) => p.id}
             emptyTitle={t('common.noData')}
             columns={[

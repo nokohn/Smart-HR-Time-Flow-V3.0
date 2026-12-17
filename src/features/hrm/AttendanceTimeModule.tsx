@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Building2, CalendarCheck, CalendarDays, CheckCircle2, Clock, Cpu, FileCheck, Flame, MapPin, Moon, Plus, QrCode, Timer, Upload } from 'lucide-react';
+import { Building2, CalendarCheck, CalendarDays, CheckCircle2, Clock, Cpu, FileCheck, Flame, MapPin, Moon, Plus, QrCode, ScanLine, Timer, Upload } from 'lucide-react';
 import {
   Button,
   DataTable,
@@ -26,11 +26,15 @@ import { LeaveUtilizationChart } from '../../components/charts/LeaveUtilizationC
 import { DeviceSyncLogViewer } from '../../components/charts/DeviceSyncLogViewer';
 import { BiometricSyncMonitorWidget } from '../../components/charts/BiometricSyncMonitorWidget';
 import { OfficeGeofenceLiveMap } from '../../components/charts/OfficeGeofenceLiveMap';
+import { QrAttendanceKioskModal } from '../../components/attendance/QrAttendanceKioskModal';
 import { LeavePolicyMatrix } from './LeavePolicyMatrix';
 import { buildSanitizedLeaveTypePayload } from '../../utils/leavePolicyMatrix';
+import { calculateLeaveRequestDays } from '../../utils/leaveCalendar';
+import { encodeSignedOfficeQrToken, parseQrScanPayload } from '../../utils/qrAttendance';
 import { useToast } from '../../hooks/useToast';
 import {
   apiFetch,
+  fetchMyWorkDateAttendanceEvents,
   formatDepartmentCode,
   formatVientianeDate,
   formatVientianeDateTime,
@@ -39,9 +43,12 @@ import {
   writeAuditLog
 } from '../../services/firestoreService';
 import {
+  LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT,
   LHSE_HQ_GEOFENCE_DEFAULT,
+  findNearestOfficeGeofence,
   formatDecimalToDms,
-  parseDmsPair
+  parseDmsPair,
+  resolveOfficeGeofences
 } from '../../utils/geofence';
 import {
   formatDays,
@@ -112,9 +119,10 @@ export const AttendanceTimeModule: React.FC<{
   const canManageHr = ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate);
   const canApproveHr = ['SUPER_ADMIN', 'HR_ADMIN'].includes(profile.roleTemplate);
 
-  // QR Session + GPS state
+  // QR Session + Kiosk + GPS state
   const [activeQr, setActiveQr] = React.useState<QrSessionRecord | null>(null);
   const [qrInputToken, setQrInputToken] = React.useState('');
+  const [qrKioskOpen, setQrKioskOpen] = React.useState(false);
   const [gpsStatus, setGpsStatus] = React.useState<string>('');
   const [gpsBlocked, setGpsBlocked] = React.useState<boolean>(false);
   const [manualGpsOpen, setManualGpsOpen] = React.useState<boolean>(false);
@@ -160,8 +168,57 @@ export const AttendanceTimeModule: React.FC<{
   const [lTypeId, setLTypeId] = React.useState('');
   const [lStart, setLStart] = React.useState(new Date().toISOString().slice(0, 10));
   const [lEnd, setLEnd] = React.useState(new Date().toISOString().slice(0, 10));
+  const [lExcludeNonWorking, setLExcludeNonWorking] = React.useState(true);
+  const [lHalfDay, setLHalfDay] = React.useState(false);
   const [lDaysReq, setLDaysReq] = React.useState('1');
   const [lReason, setLReason] = React.useState('');
+
+  const selectedLeaveType = React.useMemo(
+    () => leaveTypes.find((lt) => lt.id === lTypeId) || null,
+    [leaveTypes, lTypeId]
+  );
+
+  const leaveDuration = React.useMemo(
+    () =>
+      calculateLeaveRequestDays({
+        startDate: lStart,
+        endDate: lEnd,
+        holidays,
+        excludeNonWorkingDays: lExcludeNonWorking,
+        isHalfDay: lHalfDay
+      }),
+    [lStart, lEnd, holidays, lExcludeNonWorking, lHalfDay]
+  );
+
+  React.useEffect(() => {
+    setLDaysReq(leaveDuration.isValidRange ? String(leaveDuration.requestedDays) : '0');
+  }, [leaveDuration.isValidRange, leaveDuration.requestedDays]);
+
+  const handleLeaveTypeChange = (nextTypeId: string) => {
+    setLTypeId(nextTypeId);
+    const nextLt = leaveTypes.find((lt) => lt.id === nextTypeId);
+    const isMaternity = nextLt?.code?.toUpperCase().includes('MATERNITY') ?? false;
+    setLExcludeNonWorking(!isMaternity);
+    if (nextLt && nextLt.allowPartialDay === false) {
+      setLHalfDay(false);
+    }
+  };
+
+  const handleLeaveStartChange = (nextStart: string) => {
+    setLStart(nextStart);
+    if (nextStart && (!lEnd || lEnd < nextStart)) {
+      setLEnd(nextStart);
+    } else if (nextStart !== lEnd) {
+      setLHalfDay(false);
+    }
+  };
+
+  const handleLeaveEndChange = (nextEnd: string) => {
+    setLEnd(nextEnd);
+    if (nextEnd !== lStart) {
+      setLHalfDay(false);
+    }
+  };
 
   // Overtime form
   const [otOpen, setOtOpen] = React.useState(false);
@@ -170,91 +227,177 @@ export const AttendanceTimeModule: React.FC<{
   const [otReason, setOtReason] = React.useState('');
 
   const selfEmp = employees.find((e) => e.linkedUserId === profile.uid || e.email === profile.email) || employees[0];
+  const recordedAttendanceIdsRef = React.useRef<Set<string>>(new Set());
+
+  const resolveSafeDepartmentId = (deptId?: string) => {
+    const candidate = (deptId || selfEmp?.departmentId || profile.departmentId || 'ADM-FIN').trim();
+    return candidate.length >= 2 ? candidate : 'ADM-FIN';
+  };
+
+  const toSafeAttendanceDocId = (rawKey: string) =>
+    `att-${rawKey.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 120)}`;
 
   const handleWebClock = async (eventType: 'CHECK_IN' | 'CHECK_OUT') => {
     const workDate = new Date().toISOString().slice(0, 10);
     const empId = selfEmp?.id || profile.uid;
     const idempotencyKey = `${empId}_${workDate}_${eventType}`;
-    const docId = `att-${idempotencyKey}`;
-    const existing = attendanceEvents.find((a) => a.id === docId);
+    const docId = toSafeAttendanceDocId(idempotencyKey);
+    let existing = attendanceEvents.some((a) => a.id === docId) || recordedAttendanceIdsRef.current.has(docId);
+    if (!existing) {
+      const serverToday = await fetchMyWorkDateAttendanceEvents(profile.uid, workDate);
+      existing = serverToday.some((a) => a.id === docId);
+    }
     if (existing) {
+      recordedAttendanceIdsRef.current.add(docId);
       pushToast('info', isLo ? `ມີການບັນທຶກ ${translateDomainEnum(eventType, lang)} ຊ້ຳສຳລັບວັນທີ ${workDate} ແລ້ວ` : `Duplicate ${eventType} already recorded for ${workDate}`);
       return;
     }
+    recordedAttendanceIdsRef.current.add(docId);
     const now = new Date().toISOString();
-    await saveScopedDoc('attendance_events', docId, {
-      id: docId,
-      organizationId: 'LHSE',
-      departmentId: selfEmp?.departmentId || profile.departmentId,
-      employeeId: empId,
-      eventType,
-      sourceMethod: 'WEB',
-      eventTimestamp: now,
-      workDate,
-      attendanceStatus: 'PRESENT',
-      idempotencyKey,
-      createdAt: now,
-      createdBy: profile.uid
-    });
-    await writeAuditLog(profile, `WEB_${eventType}`, 'ATTENDANCE', docId, 'SUCCESS', workDate);
-    pushToast('success', isLo ? `ບັນທຶກ ${translateDomainEnum(eventType, lang)} ສຳເລັດແລ້ວ` : `${eventType} recorded`);
+    try {
+      await saveScopedDoc('attendance_events', docId, {
+        id: docId,
+        organizationId: 'LHSE',
+        departmentId: resolveSafeDepartmentId(),
+        employeeId: empId,
+        eventType,
+        sourceMethod: 'WEB',
+        eventTimestamp: now,
+        workDate,
+        attendanceStatus: 'PRESENT',
+        idempotencyKey,
+        createdAt: now,
+        createdBy: profile.uid
+      });
+      await writeAuditLog(profile, `WEB_${eventType}`, 'ATTENDANCE', docId, 'SUCCESS', workDate);
+      pushToast('success', isLo ? `ບັນທຶກ ${translateDomainEnum(eventType, lang)} ສຳເລັດແລ້ວ` : `${eventType} recorded`);
+    } catch (err) {
+      recordedAttendanceIdsRef.current.delete(docId);
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ບັນທຶກການລົງເວລາບໍ່ສຳເລັດ' : 'Failed to record attendance');
+    }
   };
 
   const handleCreateQrSession = async () => {
     try {
+      const deptId = resolveSafeDepartmentId(activeGeofence.departmentId);
       const session = await apiFetch<QrSessionRecord>('/api/v1/attendance/qr-sessions', profile, {
         method: 'POST',
-        body: JSON.stringify({ officeId: 'LHSE-HQ' })
+        body: JSON.stringify({
+          departmentId: deptId,
+          officeId: activeGeofence.officeCode || 'VTE-HQ',
+          ttlMinutes: 5
+        })
       });
       setActiveQr(session);
-      setQrInputToken(`${session.id}.${session.nonce}.${session.expiresAt}.${session.signature}`);
-      pushToast('success', isLo ? 'ສ້າງລະຫັດ QR ລົງເວລາສຳເລັດແລ້ວ (ອາຍຸ 3 ນາທີ)' : 'Signed QR attendance session generated (3 min TTL)');
+      setQrInputToken(encodeSignedOfficeQrToken(session, activeGeofence.officeCode));
+      pushToast(
+        'success',
+        isLo
+          ? `ສ້າງລະຫັດ QR ລົງເວລາ (${activeGeofence.officeCode}) ສຳເລັດແລ້ວ (ອາຍຸ 5 ນາທີ)`
+          : `Signed QR attendance session generated for ${activeGeofence.officeCode} (5 min TTL)`
+      );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : isLo ? 'ສ້າງລະຫັດ QR ບໍ່ສຳເລັດ' : 'Failed to issue QR session');
     }
   };
 
   const handleVerifyQrCheckIn = async () => {
-    const parts = qrInputToken.trim().split('.');
-    if (parts.length !== 4) {
+    const parsed = parseQrScanPayload(qrInputToken);
+    if (parsed.kind !== 'OFFICE_QR') {
       pushToast('error', isLo ? 'ຮູບແບບລະຫັດ QR ບໍ່ຖືກຕ້ອງ' : 'Invalid QR token format');
       return;
     }
-    const [sessionId, nonce, expiresAt, signature] = parts;
+    const sessionId = parsed.id;
     try {
-      const res = await apiFetch<{ valid: boolean; reason?: string }>('/api/v1/attendance/qr-verify', profile, {
+      const res = await apiFetch<{ valid: boolean; error?: string; reason?: string }>('/api/v1/attendance/qr-verify', profile, {
         method: 'POST',
-        body: JSON.stringify({ sessionId, nonce, expiresAt, signature })
+        body: JSON.stringify({
+          id: parsed.id,
+          departmentId: parsed.departmentId,
+          nonce: parsed.nonce,
+          expiresAt: parsed.expiresAt,
+          signature: parsed.signature
+        })
       });
       if (!res.valid) {
-        pushToast('error', isLo ? `ການລົງເວລາ QR ຖືກປະຕິເສດ: ${res.reason}` : `QR check-in rejected: ${res.reason}`);
+        pushToast('error', isLo ? `ການລົງເວລາ QR ຖືກປະຕິເສດ: ${res.error || res.reason || ''}` : `QR check-in rejected: ${res.error || res.reason || ''}`);
         return;
       }
       const workDate = new Date().toISOString().slice(0, 10);
       const empId = selfEmp?.id || profile.uid;
-      const docId = `att-${empId}_${workDate}_QR`;
-      await saveScopedDoc('attendance_events', docId, {
-        id: docId,
-        organizationId: 'LHSE',
-        departmentId: selfEmp?.departmentId || profile.departmentId,
-        employeeId: empId,
-        eventType: 'CHECK_IN',
-        sourceMethod: 'QR',
-        eventTimestamp: new Date().toISOString(),
-        workDate,
-        attendanceStatus: 'PRESENT',
-        qrSessionId: sessionId,
-        idempotencyKey: `${empId}_${workDate}_QR`,
-        createdAt: new Date().toISOString(),
-        createdBy: profile.uid
-      });
-      pushToast('success', isLo ? 'ບັນທຶກການລົງເວລາຜ່ານ QR ສຳເລັດແລ້ວ' : 'Signed QR check-in recorded');
+      const idempotencyKey = `${empId}_${workDate}_QR`;
+      const docId = toSafeAttendanceDocId(idempotencyKey);
+      let existingQr =
+        attendanceEvents.some((a) => a.id === docId || (a.employeeId === empId && a.workDate === workDate && a.sourceMethod === 'QR')) ||
+        recordedAttendanceIdsRef.current.has(docId);
+      if (!existingQr) {
+        const serverToday = await fetchMyWorkDateAttendanceEvents(profile.uid, workDate);
+        existingQr = serverToday.some(
+          (a) => a.id === docId || (a.employeeId === empId && a.workDate === workDate && a.sourceMethod === 'QR')
+        );
+      }
+      if (existingQr) {
+        recordedAttendanceIdsRef.current.add(docId);
+        pushToast(
+          'info',
+          isLo
+            ? `ມີການລົງເວລາຜ່ານ QR ສຳລັບວັນທີ ${workDate} ແລ້ວ`
+            : `QR check-in already recorded for ${workDate}`
+        );
+        return;
+      }
+      recordedAttendanceIdsRef.current.add(docId);
+      const now = new Date().toISOString();
+      try {
+        await saveScopedDoc('attendance_events', docId, {
+          id: docId,
+          organizationId: 'LHSE',
+          departmentId: resolveSafeDepartmentId(),
+          employeeId: empId,
+          eventType: 'CHECK_IN',
+          sourceMethod: 'QR',
+          eventTimestamp: now,
+          workDate,
+          attendanceStatus: 'PRESENT',
+          qrSessionId: sessionId,
+          idempotencyKey,
+          createdAt: now,
+          createdBy: profile.uid
+        });
+        pushToast('success', isLo ? 'ບັນທຶກການລົງເວລາຜ່ານ QR ສຳເລັດແລ້ວ' : 'Signed QR check-in recorded');
+      } catch (saveErr) {
+        recordedAttendanceIdsRef.current.delete(docId);
+        throw saveErr;
+      }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : isLo ? 'ຢືນຢັນ QR ບໍ່ສຳເລັດ' : 'QR verification failed');
     }
   };
 
-  const activeGeofence = geofences[0] || LHSE_HQ_GEOFENCE_DEFAULT;
+  const availableGeofences = React.useMemo(
+    () => resolveOfficeGeofences(geofences),
+    [geofences]
+  );
+
+  const [selectedGeofenceId, setSelectedGeofenceId] = React.useState<string>(() =>
+    selectedDepartment === 'FLY-ASH' || selfEmp?.departmentId === 'FLY-ASH'
+      ? LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.id
+      : LHSE_HQ_GEOFENCE_DEFAULT.id
+  );
+
+  React.useEffect(() => {
+    if (selectedDepartment === 'FLY-ASH') {
+      setSelectedGeofenceId(LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.id);
+    }
+  }, [selectedDepartment]);
+
+  const activeGeofence = React.useMemo(
+    () =>
+      availableGeofences.find((g) => g.id === selectedGeofenceId) ||
+      availableGeofences[0] ||
+      LHSE_HQ_GEOFENCE_DEFAULT,
+    [availableGeofences, selectedGeofenceId]
+  );
 
   const openEditGeofence = () => {
     setGeoNameLo(activeGeofence.nameLo || LHSE_HQ_GEOFENCE_DEFAULT.nameLo);
@@ -281,22 +424,23 @@ export const AttendanceTimeModule: React.FC<{
     const radiusMeters = Math.min(5000, Math.max(10, Math.round(Number(geoRadius) || 200)));
     const now = new Date().toISOString();
     const geoId = activeGeofence.id || LHSE_HQ_GEOFENCE_DEFAULT.id;
+    const existingDoc = geofences.find((g) => g.id === geoId);
     await saveScopedDoc('geofences', geoId, {
       id: geoId,
       organizationId: 'LHSE',
-      departmentId: profile.departmentId || 'ADM-FIN',
-      nameLo: geoNameLo.trim() || LHSE_HQ_GEOFENCE_DEFAULT.nameLo,
-      nameEn: LHSE_HQ_GEOFENCE_DEFAULT.nameEn,
+      departmentId: existingDoc?.departmentId || activeGeofence.departmentId || profile.departmentId || 'ADM-FIN',
+      nameLo: geoNameLo.trim() || activeGeofence.nameLo,
+      nameEn: existingDoc?.nameEn || activeGeofence.nameEn || geoNameLo.trim(),
       latitude: parsedCoords.latitude,
       longitude: parsedCoords.longitude,
       radiusMeters,
       status: 'ACTIVE',
-      createdAt: (geofences[0]?.createdAt) || now,
-      createdBy: (geofences[0]?.createdBy) || profile.uid,
+      createdAt: existingDoc?.createdAt || now,
+      createdBy: existingDoc?.createdBy || profile.uid,
       updatedAt: now,
-      version: ((geofences[0]?.version) || 0) + 1
+      version: (existingDoc?.version || 0) + 1
     });
-    await writeAuditLog(profile, 'GEOFENCE_UPDATED', 'GEOFENCE', geoId, 'SUCCESS', `${formatDecimalToDms(parsedCoords.latitude, parsedCoords.longitude)} (${radiusMeters}m)`);
+    await writeAuditLog(profile, 'GEOFENCE_UPDATED', 'GEOFENCE', geoId, 'SUCCESS', `${activeGeofence.officeCode}: ${formatDecimalToDms(parsedCoords.latitude, parsedCoords.longitude)} (${radiusMeters}m)`);
     pushToast('success', isLo ? 'ບັນທຶກຕຳແໜ່ງພິກັດ GPS ສຳເລັດແລ້ວ' : 'GPS Geofence location saved');
     setGeoModalOpen(false);
   };
@@ -307,7 +451,16 @@ export const AttendanceTimeModule: React.FC<{
     accuracyMeters: number,
     manualProvisional = false
   ) => {
-    const geo = activeGeofence;
+    // Check selected office geofence; if user is physically inside another active LHSE office geofence (e.g. Hongsa), match that site automatically
+    let targetGeo = activeGeofence;
+    if (!manualProvisional) {
+      const nearest = findNearestOfficeGeofence(userLat, userLon, availableGeofences);
+      if (nearest && nearest.withinFence && nearest.geofence.id !== targetGeo.id) {
+        targetGeo = nearest.geofence;
+        setSelectedGeofenceId(targetGeo.id);
+      }
+    }
+
     const result = await apiFetch<{
       distanceMeters: number;
       geofenceVerified: boolean;
@@ -318,38 +471,96 @@ export const AttendanceTimeModule: React.FC<{
         userLat,
         userLon,
         accuracyMeters,
-        geofenceLat: geo.latitude,
-        geofenceLon: geo.longitude,
-        radiusMeters: geo.radiusMeters
+        geofenceLat: targetGeo.latitude,
+        geofenceLon: targetGeo.longitude,
+        radiusMeters: targetGeo.radiusMeters
       })
     });
     const withinFence = !manualProvisional && Boolean(result.geofenceVerified);
+    const geoDisplayName = isLo ? targetGeo.nameLo : targetGeo.nameEn;
     setGpsBlocked(false);
     setGpsStatus(
       isLo
-        ? `ໄລຍະຫ່າງ: ${result.distanceMeters} ແມັດ ຈາກ ${formatDecimalToDms(geo.latitude, geo.longitude)} (${withinFence ? 'ຢູ່ໃນຂອບເຂດ' : 'ຊົ່ວຄາວ'})`
-        : `Distance: ${result.distanceMeters}m from ${formatDecimalToDms(geo.latitude, geo.longitude)} (${withinFence ? 'INSIDE' : 'PROVISIONAL'})`
+        ? `${targetGeo.officeCode} · ໄລຍະຫ່າງ: ${result.distanceMeters} ແມັດ ຈາກ ${geoDisplayName} (${withinFence ? 'ຢູ່ໃນຂອບເຂດ' : 'ຊົ່ວຄາວ'})`
+        : `${targetGeo.officeCode} · Distance: ${result.distanceMeters}m from ${geoDisplayName} (${withinFence ? 'INSIDE' : 'PROVISIONAL'})`
     );
     const workDate = new Date().toISOString().slice(0, 10);
     const empId = selfEmp?.id || profile.uid;
-    const docId = `att-${empId}_${workDate}_GPS`;
-    await saveScopedDoc('attendance_events', docId, {
-      id: docId,
-      organizationId: 'LHSE',
-      departmentId: selfEmp?.departmentId || profile.departmentId,
-      employeeId: empId,
-      eventType: 'CHECK_IN',
-      sourceMethod: 'GPS',
-      eventTimestamp: new Date().toISOString(),
-      workDate,
-      attendanceStatus: withinFence ? 'PRESENT' : 'PENDING_REVIEW',
-      isProvisional: !withinFence,
-      geofenceVerified: withinFence,
-      geofenceDistanceMeters: result.distanceMeters,
-      idempotencyKey: `${empId}_${workDate}_GPS`,
-      createdAt: new Date().toISOString(),
-      createdBy: profile.uid
-    });
+    const baseKey = `${empId}_${workDate}_GPS`;
+    const baseDocId = toSafeAttendanceDocId(baseKey);
+    const serverToday = await fetchMyWorkDateAttendanceEvents(profile.uid, workDate);
+    const combinedTodayById = new Map<string, AttendanceEventRecord>();
+    attendanceEvents
+      .filter((a) => a.workDate === workDate || a.id === baseDocId)
+      .forEach((a) => combinedTodayById.set(a.id, a));
+    serverToday.forEach((a) => combinedTodayById.set(a.id, a));
+
+    const existingGpsRecords = Array.from(combinedTodayById.values()).filter(
+      (a) =>
+        a.id === baseDocId ||
+        (a.employeeId === empId && a.workDate === workDate && a.sourceMethod === 'GPS')
+    );
+    const hasExistingBase =
+      existingGpsRecords.some((a) => a.id === baseDocId) || recordedAttendanceIdsRef.current.has(baseDocId);
+    const alreadyVerifiedToday = existingGpsRecords.some((a) => a.geofenceVerified);
+
+    if (alreadyVerifiedToday) {
+      pushToast(
+        'info',
+        isLo
+          ? `ມີການລົງເວລາ GPS ພາຍໃນຂອບເຂດສຳລັບວັນທີ ${workDate} ແລ້ວ`
+          : `Verified GPS check-in already recorded for ${workDate}`
+      );
+      return;
+    }
+
+    if (hasExistingBase && !withinFence) {
+      pushToast(
+        'info',
+        isLo
+          ? `ມີການບັນທຶກພິກັດ GPS ຊົ່ວຄາວສຳລັບວັນທີ ${workDate} ແລ້ວ`
+          : `Provisional GPS check-in already recorded for ${workDate}`
+      );
+      return;
+    }
+
+    // attendance_events is append-only (immutable); if upgrading a provisional GPS entry to a verified check-in, use a unique doc ID
+    const idempotencyKey = hasExistingBase ? `${baseKey}_VERIFIED_${Date.now().toString(36)}` : baseKey;
+    const docId = toSafeAttendanceDocId(idempotencyKey);
+    if (recordedAttendanceIdsRef.current.has(docId)) {
+      pushToast(
+        'info',
+        isLo
+          ? `ມີການລົງເວລາ GPS ສຳລັບວັນທີ ${workDate} ແລ້ວ`
+          : `GPS check-in already recorded for ${workDate}`
+      );
+      return;
+    }
+    recordedAttendanceIdsRef.current.add(docId);
+
+    const now = new Date().toISOString();
+    try {
+      await saveScopedDoc('attendance_events', docId, {
+        id: docId,
+        organizationId: 'LHSE',
+        departmentId: resolveSafeDepartmentId(),
+        employeeId: empId,
+        eventType: 'CHECK_IN',
+        sourceMethod: 'GPS',
+        eventTimestamp: now,
+        workDate,
+        attendanceStatus: withinFence ? 'PRESENT' : 'PENDING_REVIEW',
+        isProvisional: !withinFence,
+        geofenceVerified: withinFence,
+        geofenceDistanceMeters: result.distanceMeters,
+        idempotencyKey,
+        createdAt: now,
+        createdBy: profile.uid
+      });
+    } catch (saveErr) {
+      recordedAttendanceIdsRef.current.delete(docId);
+      throw saveErr;
+    }
     pushToast(
       withinFence ? 'success' : 'info',
       withinFence
@@ -461,24 +672,27 @@ export const AttendanceTimeModule: React.FC<{
       );
 
       const existingKeys = new Set(attendanceEvents.map((e) => e.idempotencyKey));
+      const existingAttIds = new Set(attendanceEvents.map((e) => e.id));
       let committed = 0;
       let dupSkipped = 0;
 
       for (const evt of parsed.events) {
         const key = `${evt.devicePin}_${evt.workDate}_${evt.eventType}_${evt.timestampIso}`;
-        if (existingKeys.has(key)) {
+        const attId = `att-${key.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 56)}`;
+        if (existingKeys.has(key) || existingAttIds.has(attId) || recordedAttendanceIdsRef.current.has(attId)) {
           dupSkipped++;
           continue;
         }
         existingKeys.add(key);
+        existingAttIds.add(attId);
+        recordedAttendanceIdsRef.current.add(attId);
         const matchedEmp = employees.find(
           (e) => e.employeeCode === evt.devicePin || e.sourceRefNo === evt.devicePin || e.id === evt.devicePin
         );
-        const attId = `att-${key.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 56)}`;
         await saveScopedDoc('attendance_events', attId, {
           id: attId,
           organizationId: 'LHSE',
-          departmentId: matchedEmp?.departmentId || profile.departmentId,
+          departmentId: resolveSafeDepartmentId(matchedEmp?.departmentId),
           employeeId: matchedEmp?.id || `pin-${evt.devicePin}`,
           eventType: evt.eventType,
           sourceMethod: 'USB_IMPORT',
@@ -663,6 +877,20 @@ export const AttendanceTimeModule: React.FC<{
   const handleSubmitLeave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!lTypeId || !lReason.trim()) return;
+    if (!leaveDuration.isValidRange) {
+      pushToast('error', isLo ? 'ວັນທີສິ້ນສຸດຕ້ອງບໍ່ນ້ອຍກວ່າວັນທີເລີ່ມ' : 'End date must be on or after start date');
+      return;
+    }
+    const parsedDays = Number(lDaysReq);
+    if (!Number.isFinite(parsedDays) || parsedDays <= 0) {
+      pushToast(
+        'error',
+        isLo
+          ? 'ຈຳນວນມື້ທີ່ຂໍລາຕ້ອງຫຼາຍກວ່າ 0 (ກະລຸນາເລືອກວັນເຮັດວຽກ ຫຼື ປິດຕົວເລືອກຕັດວັນພັກ)'
+          : 'Days requested must be greater than 0 (pick working days or include non-working days)'
+      );
+      return;
+    }
     const id = `lr-${Date.now()}`;
     await saveScopedDoc('leave_requests', id, {
       id,
@@ -672,8 +900,8 @@ export const AttendanceTimeModule: React.FC<{
       leaveTypeId: lTypeId,
       startDate: lStart,
       endDate: lEnd,
-      daysRequested: Number(lDaysReq) || 1,
-      isPartialDay: Number(lDaysReq) < 1,
+      daysRequested: parsedDays,
+      isPartialDay: parsedDays < 1,
       reason: lReason.trim(),
       status: 'SUBMITTED',
       createdAt: new Date().toISOString(),
@@ -681,6 +909,8 @@ export const AttendanceTimeModule: React.FC<{
       version: 1
     });
     pushToast('success', isLo ? 'ສົ່ງຄຳຮ້ອງລາພັກສຳເລັດແລ້ວ' : 'Leave request submitted');
+    setLReason('');
+    setLHalfDay(false);
     setLeaveOpen(false);
   };
 
@@ -782,6 +1012,10 @@ export const AttendanceTimeModule: React.FC<{
                   <MapPin className="w-4 h-4" />
                   {isLo ? 'ລົງເວລາດ້ວຍ GPS' : 'GPS Geofence'}
                 </Button>
+                <Button size="sm" variant="secondary" onClick={() => setQrKioskOpen(true)}>
+                  <ScanLine className="w-4 h-4" />
+                  {isLo ? 'ໂໝດຕູ້ສະແກນ QR' : 'QR Kiosk Mode'}
+                </Button>
                 <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => setCorrOpen(true)}>
                   {isLo ? 'ຂໍແກ້ໄຂເວລາ' : 'Request Correction'}
                 </Button>
@@ -854,6 +1088,79 @@ export const AttendanceTimeModule: React.FC<{
             }
           />
 
+          {/* Multi-Office LHSE GPS Check-In Location Selector */}
+          <div className="bg-gradient-to-r from-[#EFF6FF] via-[#F4F9FF] to-[#ECFDF5] dark:from-[#0B2447]/80 dark:via-slate-900 dark:to-emerald-950/50 border border-[#0755AD]/25 dark:border-sky-800/70 rounded-xl px-4 py-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2 text-xs font-bold text-[#0B2447] dark:text-sky-100 shrink-0">
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#0755AD]/12 dark:bg-sky-400/15 text-[#0755AD] dark:text-sky-300 shrink-0">
+                <MapPin className="w-4 h-4" />
+              </span>
+              <span>{isLo ? 'ເລືອກຈຸດລົງເວລາ GPS ຕາມສຳນັກງານ LHSE:' : 'LHSE GPS Check-In Office Site:'}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {availableGeofences.map((g) => {
+                const isSelected = g.id === activeGeofence.id;
+                const codeUpper = (g.officeCode || '').toUpperCase();
+                const isHongsa = codeUpper === 'HGS-FA' || g.id.includes('hongsa');
+                const isVientiane = codeUpper === 'VTE-HQ' || g.id.includes('vientiane');
+
+                const buttonToneClass = isHongsa
+                  ? isSelected
+                    ? 'bg-[#15966B] text-white border-[#0F7654] ring-2 ring-[#15966B]/30 shadow-sm'
+                    : 'bg-[#D1FAE5] dark:bg-emerald-950/75 text-[#064E3B] dark:text-emerald-100 border-[#6EE7B7] dark:border-emerald-800 hover:bg-[#A7F3D0] dark:hover:bg-emerald-900/80'
+                  : isVientiane
+                    ? isSelected
+                      ? 'bg-[#0755AD] text-white border-[#053E82] ring-2 ring-[#0755AD]/30 shadow-sm'
+                      : 'bg-[#DBEAFE] dark:bg-sky-950/75 text-[#0B2447] dark:text-sky-100 border-[#93C5FD] dark:border-sky-800 hover:bg-[#BFDBFE] dark:hover:bg-sky-900/80'
+                    : isSelected
+                      ? 'bg-amber-600 text-white border-amber-700 ring-2 ring-amber-600/30 shadow-sm'
+                      : 'bg-amber-100 dark:bg-amber-950/70 text-amber-950 dark:text-amber-100 border-amber-300 dark:border-amber-800 hover:bg-amber-200/80 dark:hover:bg-amber-900/80';
+
+                const codeBadgeClass = isSelected
+                  ? 'bg-white/20 text-white border-white/25'
+                  : isHongsa
+                    ? 'bg-[#15966B]/15 text-[#065F46] dark:bg-emerald-400/20 dark:text-emerald-200 border-[#15966B]/25'
+                    : isVientiane
+                      ? 'bg-[#0755AD]/15 text-[#0755AD] dark:bg-sky-400/20 dark:text-sky-200 border-[#0755AD]/25'
+                      : 'bg-amber-600/15 text-amber-900 dark:bg-amber-400/20 dark:text-amber-200 border-amber-600/25';
+
+                const radiusBadgeClass = isSelected
+                  ? 'bg-black/20 text-white/95'
+                  : isHongsa
+                    ? 'bg-white/70 dark:bg-emerald-900/70 text-[#065F46] dark:text-emerald-200'
+                    : isVientiane
+                      ? 'bg-white/70 dark:bg-sky-900/70 text-[#0755AD] dark:text-sky-200'
+                      : 'bg-white/70 dark:bg-amber-900/70 text-amber-900 dark:text-amber-200';
+
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setSelectedGeofenceId(g.id)}
+                    aria-pressed={isSelected}
+                    className={`px-3 py-2 rounded-lg text-xs font-medium border transition-all cursor-pointer flex items-center gap-2 text-left ${buttonToneClass}`}
+                  >
+                    {isSelected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-white" />}
+                    <span className={`font-mono-tabular font-bold px-1.5 py-0.5 rounded border text-[11px] shrink-0 ${codeBadgeClass}`}>
+                      {g.officeCode}
+                    </span>
+                    <span className="font-semibold leading-snug">{isLo ? g.nameLo : g.nameEn}</span>
+                    <span className={`font-mono-tabular text-[11px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${radiusBadgeClass}`}>
+                      {g.radiusMeters}m
+                    </span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setQrKioskOpen(true)}
+                className="px-3 py-2 rounded-lg text-xs font-bold border border-[#0B2447] dark:border-sky-500/50 bg-[#0B2447] dark:bg-sky-600 text-white hover:opacity-95 transition-opacity cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
+              >
+                <ScanLine className="w-3.5 h-3.5 shrink-0" />
+                <span>{isLo ? 'ເປີດຕູ້ສະແກນ QR' : 'Open QR Kiosk'}</span>
+              </button>
+            </div>
+          </div>
+
           {/* Real-Time Online Office GPS Geofence Map */}
           <OfficeGeofenceLiveMap
             lang={lang}
@@ -890,13 +1197,19 @@ export const AttendanceTimeModule: React.FC<{
 
             {/* Signed Dynamic QR Attendance */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold flex items-center gap-1.5">
                   <QrCode className="w-4 h-4 text-[#0755AD]" /> {isLo ? 'ລົງເວລາດ້ວຍລະຫັດ QR' : 'Dynamic QR Attendance'}
                 </span>
-                {canManageHr && (
-                  <Button size="sm" variant="outline" onClick={handleCreateQrSession}>{isLo ? 'ສ້າງ QR' : 'Issue QR'}</Button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  <Button size="sm" variant="secondary" onClick={() => setQrKioskOpen(true)}>
+                    <ScanLine className="w-3.5 h-3.5" />
+                    {isLo ? 'ຕູ້ QR' : 'Kiosk'}
+                  </Button>
+                  {canManageHr && (
+                    <Button size="sm" variant="outline" onClick={handleCreateQrSession}>{isLo ? 'ສ້າງ QR' : 'Issue QR'}</Button>
+                  )}
+                </div>
               </div>
               {activeQr && (
                 <div className="text-xs font-mono-tabular break-all bg-slate-50 dark:bg-slate-800 p-2 rounded">
@@ -1143,10 +1456,10 @@ export const AttendanceTimeModule: React.FC<{
               units={units}
               selectedDepartment={selectedDepartment}
               onRequestLeaveForDate={(isoDate) => {
-                setLTypeId(leaveTypes[0]?.id || '');
+                handleLeaveTypeChange(leaveTypes[0]?.id || '');
                 setLStart(isoDate);
                 setLEnd(isoDate);
-                setLDaysReq('1');
+                setLHalfDay(false);
                 setLeaveOpen(true);
               }}
               onOpenRequestsTab={() => setLeaveSubTab('requests')}
@@ -1382,7 +1695,7 @@ export const AttendanceTimeModule: React.FC<{
           <Select
             label={isLo ? 'ປະເພດການລາ' : 'Leave Type'}
             value={lTypeId}
-            onChange={(e) => setLTypeId(e.target.value)}
+            onChange={(e) => handleLeaveTypeChange(e.target.value)}
             options={
               leaveTypes.length
                 ? leaveTypes.map((lt) => ({ value: lt.id, label: `${lt.nameLo} (${formatDays(lt.annualEntitlementDays, lang)})` }))
@@ -1390,14 +1703,113 @@ export const AttendanceTimeModule: React.FC<{
             }
           />
           <div className="grid grid-cols-2 gap-3">
-            <DatePicker label={isLo ? 'ວັນທີເລີ່ມ' : 'Start Date'} value={lStart} onChange={(e) => setLStart(e.target.value)} required />
-            <DatePicker label={isLo ? 'ວັນທີສິ້ນສຸດ' : 'End Date'} value={lEnd} onChange={(e) => setLEnd(e.target.value)} required />
+            <DatePicker
+              label={isLo ? 'ວັນທີເລີ່ມ' : 'Start Date'}
+              value={lStart}
+              onChange={(e) => handleLeaveStartChange(e.target.value)}
+              required
+            />
+            <DatePicker
+              label={isLo ? 'ວັນທີສິ້ນສຸດ' : 'End Date'}
+              value={lEnd}
+              min={lStart}
+              onChange={(e) => handleLeaveEndChange(e.target.value)}
+              error={
+                !leaveDuration.isValidRange && lStart && lEnd
+                  ? isLo
+                    ? 'ວັນທີສິ້ນສຸດຕ້ອງ ≥ ວັນທີເລີ່ມ'
+                    : 'End date must be ≥ start date'
+                  : undefined
+              }
+              required
+            />
           </div>
-          <Input label={isLo ? 'ຈຳນວນມື້ທີ່ຂໍລາ' : 'Days Requested'} type="number" step="0.5" min="0.5" value={lDaysReq} onChange={(e) => setLDaysReq(e.target.value)} required />
+          <div className="space-y-2">
+            <Input
+              label={isLo ? 'ຈຳນວນມື້ທີ່ຂໍລາ (ຄຳນວນອັດຕະໂນມັດ)' : 'Days Requested (Auto-Calculated)'}
+              type="number"
+              step="0.5"
+              min="0.5"
+              value={lDaysReq}
+              onChange={(e) => setLDaysReq(e.target.value)}
+              className="font-mono-tabular font-semibold"
+              required
+            />
+            <div className="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                {leaveDuration.isValidRange ? (
+                  leaveDuration.requestedDays > 0 ? (
+                    <span className="text-slate-700 dark:text-slate-200 font-medium">
+                      {isLo
+                        ? `ຄຳນວນອັດຕະໂນມັດ: ${leaveDuration.requestedDays} ມື້ (ລວມທັງໝົດ ${leaveDuration.calendarDays} ມື້ປະຕິທິນ${
+                            lExcludeNonWorking && leaveDuration.weekendDays > 0
+                              ? `, ຕັດເສົາ-ອາທິດ ${leaveDuration.weekendDays} ມື້`
+                              : ''
+                          }${
+                            lExcludeNonWorking && leaveDuration.holidayDays > 0
+                              ? `, ຕັດວັນພັກລັດ ${leaveDuration.holidayDays} ມື້`
+                              : ''
+                          })`
+                        : `Auto-calculated: ${leaveDuration.requestedDays} day(s) (${leaveDuration.calendarDays} calendar day(s)${
+                            lExcludeNonWorking && leaveDuration.weekendDays > 0
+                              ? `, −${leaveDuration.weekendDays} weekend`
+                              : ''
+                          }${
+                            lExcludeNonWorking && leaveDuration.holidayDays > 0
+                              ? `, −${leaveDuration.holidayDays} holiday`
+                              : ''
+                          })`}
+                    </span>
+                  ) : (
+                    <span className="text-amber-700 dark:text-amber-300 font-medium">
+                      {isLo
+                        ? 'ວັນທີທີ່ເລືອກກົງກັບວັນເສົາ-ອາທິດ ຫຼື ວັນພັກລັດຖະການ (0 ມື້ເຮັດວຽກ)'
+                        : 'Selected dates fall on weekends or public holidays (0 working days)'}
+                    </span>
+                  )
+                ) : (
+                  <span className="text-[#C52828] dark:text-rose-300 font-medium">
+                    {isLo ? 'ກະລຸນາເລືອກຊ່ວງວັນທີທີ່ຖືກຕ້ອງ' : 'Please select a valid date range'}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={lExcludeNonWorking}
+                    onChange={(e) => setLExcludeNonWorking(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0755AD] focus:ring-[#0755AD]"
+                  />
+                  <span>
+                    {isLo
+                      ? 'ບໍ່ນັບວັນເສົາ-ອາທິດ ແລະ ວັນພັກລັດຖະການ'
+                      : 'Exclude weekends & public holidays'}
+                  </span>
+                </label>
+                {lStart && lStart === lEnd && selectedLeaveType?.allowPartialDay !== false && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={lHalfDay}
+                      onChange={(e) => setLHalfDay(e.target.checked)}
+                      className="rounded border-slate-300 text-[#0755AD] focus:ring-[#0755AD]"
+                    />
+                    <span>{isLo ? 'ລາເຄິ່ງມື້ (0.5 ມື້)' : 'Half-day (0.5 day)'}</span>
+                  </label>
+                )}
+              </div>
+            </div>
+          </div>
           <Input label={isLo ? 'ເຫດຜົນ' : 'Reason'} value={lReason} onChange={(e) => setLReason(e.target.value)} required />
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setLeaveOpen(false)}>{t('common.cancel')}</Button>
-            <Button type="submit" disabled={!lTypeId}>{t('common.submit')}</Button>
+            <Button
+              type="submit"
+              disabled={!lTypeId || !leaveDuration.isValidRange || (Number(lDaysReq) || 0) <= 0}
+            >
+              {t('common.submit')}
+            </Button>
           </div>
         </form>
       </Modal>
@@ -1452,6 +1864,27 @@ export const AttendanceTimeModule: React.FC<{
           </div>
         </form>
       </Modal>
+
+      <QrAttendanceKioskModal
+        open={qrKioskOpen}
+        onClose={() => setQrKioskOpen(false)}
+        lang={lang}
+        profile={profile}
+        canManageHr={canManageHr}
+        selfEmployee={selfEmp}
+        employees={employees}
+        attendanceEvents={attendanceEvents}
+        availableGeofences={availableGeofences}
+        activeGeofence={activeGeofence}
+        onSelectGeofence={setSelectedGeofenceId}
+        activeQr={activeQr}
+        onQrSessionIssued={(session) => {
+          setActiveQr(session);
+          setQrInputToken(encodeSignedOfficeQrToken(session, activeGeofence.officeCode));
+        }}
+        resolveSafeDepartmentId={resolveSafeDepartmentId}
+        onNotify={(tone, message) => pushToast(tone, message)}
+      />
     </div>
   );
 };

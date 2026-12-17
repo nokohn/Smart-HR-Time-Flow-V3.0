@@ -11,6 +11,7 @@ import { useToast } from '../../hooks/useToast';
 import { ROLE_ACTION_MATRIX, ROLE_MODULE_MATRIX } from '../../types/rbac';
 import { formatDepartmentCode, formatVientianeDateTime, saveScopedDoc, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
 import { translateDomainEnum, translateModuleId, translateRole, translateStatus } from '../../utils/laoLabels';
+import { filterRecordsByDepartment } from '../../utils/departmentScope';
 import type {
   AuditLogRecord,
   IntegrationEventRecord,
@@ -52,13 +53,27 @@ export const SystemAdminModule: React.FC<{
   auditLogs: AuditLogRecord[];
   integrationEvents: IntegrationEventRecord[];
   systemSettings: SystemSettingRecord[];
-}> = ({ profile, lang, units, users, auditLogs, integrationEvents, systemSettings }) => {
+  selectedDepartment?: string;
+}> = ({ profile, lang, units, users, auditLogs, integrationEvents, systemSettings, selectedDepartment = 'ALL' }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
   const isLo = lang === 'lo';
   const [tab, setTab] = React.useState('users');
 
   const isSuper = profile.roleTemplate === 'SUPER_ADMIN';
+
+  const scopedUsers = React.useMemo(
+    () => filterRecordsByDepartment(users, selectedDepartment),
+    [users, selectedDepartment]
+  );
+  const scopedAuditLogs = React.useMemo(
+    () => filterRecordsByDepartment(auditLogs, selectedDepartment),
+    [auditLogs, selectedDepartment]
+  );
+  const scopedIntegrationEvents = React.useMemo(
+    () => filterRecordsByDepartment(integrationEvents, selectedDepartment),
+    [integrationEvents, selectedDepartment]
+  );
 
   const checklistState = React.useMemo(() => {
     const map: Record<string, boolean> = {};
@@ -205,12 +220,12 @@ export const SystemAdminModule: React.FC<{
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard title={isLo ? 'ຜູ້ໃຊ້ລະບົບທັງໝົດ' : 'Total Users'} value={users.length} tone="primary" icon={<Users className="w-4 h-4" />} />
-        <KpiCard title={isLo ? 'ບັນຊີທີ່ເປີດໃຊ້ງານ' : 'Active Users'} value={users.filter((u) => u.status === 'ACTIVE').length} tone="success" icon={<Shield className="w-4 h-4" />} />
+        <KpiCard title={isLo ? 'ຜູ້ໃຊ້ລະບົບທັງໝົດ' : 'Total Users'} value={scopedUsers.length} tone="primary" icon={<Users className="w-4 h-4" />} />
+        <KpiCard title={isLo ? 'ບັນຊີທີ່ເປີດໃຊ້ງານ' : 'Active Users'} value={scopedUsers.filter((u) => u.status === 'ACTIVE').length} tone="success" icon={<Shield className="w-4 h-4" />} />
         <KpiCard
           title={isLo ? 'ບັນທຶກການກວດສອບ' : 'Audit Events'}
-          value={auditLogs.length}
-          subtitle={isLo ? `${integrationEvents.length} ເຫດການເຊື່ອມໂຍງ` : `${integrationEvents.length} integration events`}
+          value={scopedAuditLogs.length}
+          subtitle={isLo ? `${scopedIntegrationEvents.length} ເຫດການເຊື່ອມໂຍງ` : `${scopedIntegrationEvents.length} integration events`}
           tone="indigo"
           icon={<Activity className="w-4 h-4" />}
         />
@@ -220,7 +235,7 @@ export const SystemAdminModule: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <ModuleBarChartCard
           title={isLo ? 'ຜູ້ໃຊ້ລະບົບຕາມບົດບາດ' : 'Users by Role Template'}
-          data={aggregateCounts(users, (u) => translateRole(u.roleTemplate, lang))}
+          data={aggregateCounts(scopedUsers, (u) => translateRole(u.roleTemplate, lang))}
           color="#0755AD"
           accent="indigo"
         />
@@ -238,15 +253,15 @@ export const SystemAdminModule: React.FC<{
         activeId={tab}
         onChange={setTab}
         items={[
-          { id: 'users', label: isLo ? `ຜູ້ໃຊ້ ແລະ ຂອບເຂດ (${users.length})` : `Users & Scopes (${users.length})` },
+          { id: 'users', label: isLo ? `ຜູ້ໃຊ້ ແລະ ຂອບເຂດ (${scopedUsers.length})` : `Users & Scopes (${scopedUsers.length})` },
           { id: 'rbac', label: isLo ? 'ຕາຕະລາງສິດຕາມບົດບາດ (13)' : 'Role Permission Matrix (13)' },
-          { id: 'audit', label: isLo ? `ບັນທຶກການກວດສອບ (${auditLogs.length})` : `Audit Logs (${auditLogs.length})` },
-          { id: 'events', label: isLo ? `ເຫດການເຊື່ອມໂຍງ (${integrationEvents.length})` : `Integration Events (${integrationEvents.length})` },
+          { id: 'audit', label: isLo ? `ບັນທຶກການກວດສອບ (${scopedAuditLogs.length})` : `Audit Logs (${scopedAuditLogs.length})` },
+          { id: 'events', label: isLo ? `ເຫດການເຊື່ອມໂຍງ (${scopedIntegrationEvents.length})` : `Integration Events (${scopedIntegrationEvents.length})` },
           { id: 'checklist', label: isLo ? `ລາຍການກວດຮັບລະບົບ (${passedCount}/20)` : `Production Checklist (${passedCount}/20)` }
         ]}
       />
 
-      {tab === 'users' && <DataTable data={users} columns={userColumns} keyExtractor={(r) => r.uid} />}
+      {tab === 'users' && <DataTable data={scopedUsers} columns={userColumns} keyExtractor={(r) => r.uid} />}
 
       {tab === 'rbac' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto">
@@ -273,7 +288,7 @@ export const SystemAdminModule: React.FC<{
 
       {tab === 'audit' && (
         <DataTable
-          data={auditLogs}
+          data={scopedAuditLogs}
           keyExtractor={(r) => r.id}
           columns={[
             { key: 'time', header: isLo ? 'ວັນທີ / ເວລາ' : 'Timestamp', sortValue: (r) => r.createdAt, render: (r) => <span className="font-mono-tabular">{formatVientianeDateTime(r.createdAt)}</span> },
@@ -288,7 +303,7 @@ export const SystemAdminModule: React.FC<{
 
       {tab === 'events' && (
         <DataTable
-          data={integrationEvents}
+          data={scopedIntegrationEvents}
           keyExtractor={(r) => r.id}
           columns={[
             { key: 'evt', header: isLo ? 'ປະເພດເຫດການ' : 'Event Type', render: (r) => <span className="font-mono-tabular font-semibold">{r.eventType}</span> },

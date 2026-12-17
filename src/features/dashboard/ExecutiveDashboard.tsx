@@ -29,9 +29,15 @@ import {
 } from 'lucide-react';
 import { ChartCard, KpiCard, ModuleBanner, StatusBadge } from '../../components/ui';
 import { DepartmentBudgetChart } from '../../components/charts/DepartmentBudgetChart';
+import { DepartmentHeadcountAttendanceChart } from '../../components/charts/DepartmentHeadcountAttendanceChart';
 import { DepartmentKpiTrendChart } from '../../components/charts/DepartmentKpiTrendChart';
+import { DepartmentLeaveUtilizationTrendCard } from '../../components/charts/DepartmentLeaveUtilizationTrendCard';
+import { WeeklyAttendanceHeatmapCard } from '../../components/charts/WeeklyAttendanceHeatmapCard';
 import { KpiEvaluationScorecards } from '../../components/charts/KpiEvaluationScorecards';
+import { DepartmentKpiLeaderboardCard } from '../../components/charts/DepartmentKpiLeaderboardCard';
+import { RemoteColleagueActivityCard } from '../../components/charts/RemoteColleagueActivityCard';
 import { LHSE_CHART_COLORS } from '../../components/charts/ModuleAnalyticsSection';
+import { matchesDepartmentScope } from '../../utils/departmentScope';
 import { formatCurrencyLak, formatHours, translateRole } from '../../utils/laoLabels';
 import { formatDepartmentCode } from '../../services/firestoreService';
 import {
@@ -42,6 +48,7 @@ import {
 import { buildDepartmentBudgetTracking } from '../../utils/budgetTracking';
 import { buildKpiEvaluationScorecards } from '../../utils/kpiScorecards';
 import { buildDepartmentalKpiTrends } from '../../utils/kpiTrends';
+import { buildExecutiveKpiSparklines, toVientianeDateIso } from '../../utils/kpiSparklines';
 import {
   ExecutiveExportActions,
   ExecutivePrintableReport,
@@ -60,15 +67,20 @@ import type {
   DeviceSyncLogRecord,
   DocumentRecord,
   EmployeeRecord,
+  HolidayRecord,
   KpiEvaluationRecord,
   LanguageCode,
+  LeaveBalanceRecord,
   LeaveRequestRecord,
+  LeaveTypeRecord,
+  OfficeRecord,
   OrganizationalUnit,
   OvertimeRequestRecord,
   PayrollRecordItem,
   PurchaseRequestRecord,
   TrainingEnrollmentRecord,
   UserProfile,
+  VehicleBookingRecord,
   VehicleRecord
 } from '../../types/enterprise';
 
@@ -76,11 +88,15 @@ export const ExecutiveDashboard: React.FC<{
   profile: UserProfile;
   lang: LanguageCode;
   units: OrganizationalUnit[];
+  offices?: OfficeRecord[];
   employees: EmployeeRecord[];
   attendanceEvents: AttendanceEventRecord[];
+  holidays?: HolidayRecord[];
   devices?: AttendanceDeviceRecord[];
   deviceSyncLogs?: DeviceSyncLogRecord[];
+  leaveTypes?: LeaveTypeRecord[];
   leaveRequests: LeaveRequestRecord[];
+  leaveBalances?: LeaveBalanceRecord[];
   overtimeRequests: OvertimeRequestRecord[];
   payrollRecords: PayrollRecordItem[];
   documents: DocumentRecord[];
@@ -88,6 +104,7 @@ export const ExecutiveDashboard: React.FC<{
   contracts: ContractRecord[];
   assets: AssetRecord[];
   vehicles: VehicleRecord[];
+  vehicleBookings?: VehicleBookingRecord[];
   departmentBudgets?: DepartmentBudgetRecord[];
   businessTrips?: BusinessTripRecord[];
   trainingEnrollments?: TrainingEnrollmentRecord[];
@@ -99,11 +116,15 @@ export const ExecutiveDashboard: React.FC<{
   profile,
   lang,
   units,
+  offices = [],
   employees,
   attendanceEvents,
+  holidays = [],
   devices = [],
   deviceSyncLogs = [],
+  leaveTypes = [],
   leaveRequests,
+  leaveBalances = [],
   overtimeRequests,
   payrollRecords,
   documents,
@@ -111,6 +132,7 @@ export const ExecutiveDashboard: React.FC<{
   contracts,
   assets,
   vehicles,
+  vehicleBookings = [],
   departmentBudgets = [],
   businessTrips = [],
   trainingEnrollments = [],
@@ -123,12 +145,12 @@ export const ExecutiveDashboard: React.FC<{
   const [deptPdfOpen, setDeptPdfOpen] = React.useState(false);
 
   const filterByDept = <T extends { departmentId: string }>(arr: T[]) =>
-    selectedDepartment === 'ALL' ? arr : arr.filter((i) => i.departmentId === selectedDepartment);
+    selectedDepartment === 'ALL' ? arr : arr.filter((i) => matchesDepartmentScope(i.departmentId, selectedDepartment));
 
   const scopedEmployees = filterByDept(employees);
   const activeEmployees = scopedEmployees.filter((e) => e.employmentStatus === 'ACTIVE' && e.status === 'ACTIVE');
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = toVientianeDateIso(new Date()) || new Date().toISOString().slice(0, 10);
   const todayEvents = filterByDept(attendanceEvents).filter((e) => e.workDate === todayIso);
   const pendingLeaves = filterByDept(leaveRequests).filter((l) =>
     ['SUBMITTED', 'DEPARTMENT_REVIEW', 'HR_REVIEW'].includes(l.status)
@@ -153,6 +175,42 @@ export const ExecutiveDashboard: React.FC<{
 
   const scopedAssets = filterByDept(assets);
   const availableVehicles = vehicles.filter((v) => v.status === 'AVAILABLE');
+
+  const kpiSparklines = React.useMemo(
+    () =>
+      buildExecutiveKpiSparklines({
+        employees,
+        attendanceEvents,
+        leaveRequests,
+        payrollRecords,
+        documents,
+        purchaseRequests,
+        contracts,
+        assets,
+        vehicles,
+        vehicleBookings,
+        selectedDepartment,
+        canViewSensitive: profile.canViewSensitive,
+        lang,
+        anchorDateIso: todayIso
+      }),
+    [
+      employees,
+      attendanceEvents,
+      leaveRequests,
+      payrollRecords,
+      documents,
+      purchaseRequests,
+      contracts,
+      assets,
+      vehicles,
+      vehicleBookings,
+      selectedDepartment,
+      profile.canViewSensitive,
+      lang,
+      todayIso
+    ]
+  );
 
   const deptChartData = React.useMemo(() => {
     return units.map((u) => {
@@ -357,20 +415,12 @@ export const ExecutiveDashboard: React.FC<{
           subtitle={`${t('app.orgName')} · ${scopeLabel}`}
           rightContent={
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDeptPdfOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300/60 shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                title={
-                  lang === 'lo'
-                    ? 'ສົ່ງອອກ PDF ບົດລາຍງານສະຫຼຸບພະແນກ (ກາປະທັບທາງການ LHSE & ຊ່ອງລາຍເຊັນ)'
-                    : 'Export Official LHSE-Sealed Department Summary PDF with Signature Blocks'
-                }
-              >
-                <FileSignature className="w-3.5 h-3.5" />
-                <span>{lang === 'lo' ? 'PDF ສະຫຼຸບພະແນກ (LHSE)' : 'Dept Summary PDF'}</span>
-              </button>
-              <ExecutiveExportActions profile={profile} lang={lang} dataset={exportDataset} />
+              <ExecutiveExportActions
+                profile={profile}
+                lang={lang}
+                dataset={exportDataset}
+                onOpenDeptPdf={() => setDeptPdfOpen(true)}
+              />
               <div className="px-3 py-1.5 rounded-md bg-white/95 dark:bg-slate-900/95 border border-white/40 dark:border-slate-700 shadow-xs">
                 <StatusBadge
                   status="ACTIVE"
@@ -381,7 +431,7 @@ export const ExecutiveDashboard: React.FC<{
           }
         />
 
-      {/* Primary KPI Grid — calculated dynamically from Firestore records, never hardcoded */}
+      {/* Primary KPI Grid — calculated dynamically from Firestore records with 7-day sparkline trends */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
           tone="primary"
@@ -389,6 +439,7 @@ export const ExecutiveDashboard: React.FC<{
           title={lang === 'lo' ? 'ພະນັກງານທີ່ຍັງປະຈຳການ' : 'Active Employees'}
           value={activeEmployees.length}
           subtitle={`${scopedEmployees.length} ${lang === 'lo' ? 'ລາຍການທັງໝົດໃນຖານຂໍ້ມູນ' : 'total DB records'}`}
+          sparkline={kpiSparklines.activeEmployees}
         />
         <KpiCard
           tone="success"
@@ -396,6 +447,7 @@ export const ExecutiveDashboard: React.FC<{
           title={lang === 'lo' ? 'ລົງເວລາມື້ນີ້' : "Today's Attendance Events"}
           value={todayEvents.length}
           subtitle={todayIso}
+          sparkline={kpiSparklines.attendance}
         />
         <KpiCard
           tone={pendingLeaves.length > 0 ? 'warning' : 'teal'}
@@ -403,6 +455,10 @@ export const ExecutiveDashboard: React.FC<{
           title={lang === 'lo' ? 'ຄຳຮ້ອງລາພັກລໍຖ້າອະນຸມັດ' : 'Pending Leave Approvals'}
           value={pendingLeaves.length}
           subtitle={`${formatHours(approvedOtHours, lang)} ${lang === 'lo' ? 'ລ່ວງເວລາທີ່ອະນຸມັດແລ້ວ' : 'approved OT'}`}
+          sparkline={{
+            ...kpiSparklines.pendingLeaves,
+            invertTrendColor: true
+          }}
         />
         <KpiCard
           tone="indigo"
@@ -410,6 +466,14 @@ export const ExecutiveDashboard: React.FC<{
           title={lang === 'lo' ? 'ຍອດເງິນເດືອນສຸດທິ (ຕາມສິດ)' : 'Authorized Payroll Total'}
           value={profile.canViewSensitive ? formatCurrencyLak(totalNetPayroll, lang) : t('common.unauthorizedField')}
           subtitle={`${scopedPayroll.length} ${lang === 'lo' ? 'ລາຍການ' : 'records'}`}
+          sparkline={
+            kpiSparklines.payroll
+              ? {
+                  ...kpiSparklines.payroll,
+                  valueFormatter: (v) => formatCurrencyLak(v, lang)
+                }
+              : null
+          }
         />
       </div>
 
@@ -420,6 +484,7 @@ export const ExecutiveDashboard: React.FC<{
           title={lang === 'lo' ? 'ເອກະສານໃນຂອບເຂດສິດ' : 'Scoped Documents'}
           value={scopedDocs.length}
           subtitle={`${scopedDocs.filter((d) => d.status === 'IN_REVIEW').length} ${lang === 'lo' ? 'ລໍຖ້າກວດສອບ' : 'in review'}`}
+          sparkline={kpiSparklines.documents}
         />
         <KpiCard
           tone="warning"
@@ -427,6 +492,10 @@ export const ExecutiveDashboard: React.FC<{
           title={lang === 'lo' ? 'ຄຳຮ້ອງຈັດຊື້ທີ່ເປີດຢູ່' : 'Open Procurement Total'}
           value={formatCurrencyLak(openPrTotal, lang)}
           subtitle={`${scopedPrs.length} ${lang === 'lo' ? 'ໃບສະເໜີຈັດຊື້' : 'PRs'}`}
+          sparkline={{
+            ...kpiSparklines.procurement,
+            valueFormatter: (v) => formatCurrencyLak(v, lang)
+          }}
         />
         <KpiCard
           tone="teal"
@@ -434,6 +503,7 @@ export const ExecutiveDashboard: React.FC<{
           title={lang === 'lo' ? 'ສັນຍາທີ່ມີຜົນບັງຄັບໃຊ້' : 'Active Contracts'}
           value={activeContracts.length}
           subtitle={`${scopedContracts.length} ${lang === 'lo' ? 'ລາຍການທັງໝົດ' : 'total'}`}
+          sparkline={kpiSparklines.contracts}
         />
         <KpiCard
           tone="indigo"
@@ -441,8 +511,61 @@ export const ExecutiveDashboard: React.FC<{
           title={lang === 'lo' ? 'ຊັບສິນ & ພາຫະນະພ້ອມໃຊ້' : 'Assets & Available Fleet'}
           value={`${scopedAssets.length} / ${availableVehicles.length}`}
           subtitle={`${vehicles.length} ${lang === 'lo' ? 'ພາຫະນະທັງໝົດ' : 'total vehicles'}`}
+          sparkline={kpiSparklines.assetsFleet}
         />
       </div>
+
+      {/* Real-Time Remote Colleague Activity Volume & 24-Hour Frequency Summary */}
+      <RemoteColleagueActivityCard
+        currentUserUid={profile.uid}
+        lang={lang}
+        selectedDepartment={selectedDepartment}
+        units={units}
+        employees={employees}
+        attendanceEvents={attendanceEvents}
+        leaveRequests={leaveRequests}
+        overtimeRequests={overtimeRequests}
+        documents={documents}
+        purchaseRequests={purchaseRequests}
+        contracts={contracts}
+        businessTrips={businessTrips}
+        trainingEnrollments={trainingEnrollments}
+        benefitRequests={benefitRequests}
+        kpiEvaluations={kpiEvaluations}
+        vehicleBookings={vehicleBookings}
+      />
+
+      {/* Departmental Breakdown Bar Chart: Staff Headcounts vs. Attendance Rates Across LHSE Divisions */}
+      <DepartmentHeadcountAttendanceChart
+        lang={lang}
+        units={units}
+        employees={employees}
+        attendanceEvents={attendanceEvents}
+        selectedDepartment={selectedDepartment}
+      />
+
+      {/* Weekly Attendance Heatmap Calendar View: Monitor Peak Absenteeism Days Across LHSE Offices */}
+      <WeeklyAttendanceHeatmapCard
+        lang={lang}
+        units={units}
+        offices={offices}
+        employees={employees}
+        attendanceEvents={attendanceEvents}
+        leaveRequests={leaveRequests}
+        holidays={holidays}
+        selectedDepartment={selectedDepartment}
+      />
+
+      {/* Departmental Leave Utilization Trend Analysis Card */}
+      <DepartmentLeaveUtilizationTrendCard
+        lang={lang}
+        units={units}
+        employees={employees}
+        leaveTypes={leaveTypes}
+        leaveRequests={leaveRequests}
+        leaveBalances={leaveBalances}
+        selectedDepartment={selectedDepartment}
+      />
 
       {/* Departmental Budget vs. Actual Expenditure Tracking (Recharts) */}
       <DepartmentBudgetChart
@@ -457,6 +580,16 @@ export const ExecutiveDashboard: React.FC<{
         benefitRequests={benefitRequests}
         assets={assets}
         payrollRecords={payrollRecords}
+        selectedDepartment={selectedDepartment}
+      />
+
+      {/* Departmental KPI Performance Ranking Leaderboard */}
+      <DepartmentKpiLeaderboardCard
+        lang={lang}
+        units={units}
+        offices={offices}
+        employees={employees}
+        kpiEvaluations={kpiEvaluations}
         selectedDepartment={selectedDepartment}
       />
 

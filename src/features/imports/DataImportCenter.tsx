@@ -32,6 +32,7 @@ import {
 } from '../../utils/demographics';
 import { useToast } from '../../hooks/useToast';
 import { translateDomainEnum, translateStatus } from '../../utils/laoLabels';
+import { filterRecordsByDepartment } from '../../utils/departmentScope';
 import type {
   EmployeeRecord,
   ImportJobRecord,
@@ -62,7 +63,8 @@ export const DataImportCenter: React.FC<{
   lang: LanguageCode;
   existingEmployees: EmployeeRecord[];
   importJobs: ImportJobRecord[];
-}> = ({ profile, lang, existingEmployees, importJobs }) => {
+  selectedDepartment?: string;
+}> = ({ profile, lang, existingEmployees, importJobs, selectedDepartment = 'ALL' }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
   const isLo = lang === 'lo';
@@ -75,6 +77,18 @@ export const DataImportCenter: React.FC<{
   const [previewFilter, setPreviewFilter] = React.useState<string>('ALL');
 
   const canImport = ['SUPER_ADMIN', 'HR_ADMIN'].includes(profile.roleTemplate);
+  const scopedImportJobs = React.useMemo(
+    () => filterRecordsByDepartment(importJobs, selectedDepartment),
+    [importJobs, selectedDepartment]
+  );
+  const scopedEmployees = React.useMemo(
+    () => filterRecordsByDepartment(existingEmployees, selectedDepartment),
+    [existingEmployees, selectedDepartment]
+  );
+  const scopedCandidates = React.useMemo(
+    () => (analysis ? filterRecordsByDepartment(analysis.candidates, selectedDepartment) : []),
+    [analysis, selectedDepartment]
+  );
 
   const handleFileUpload = async (file: File) => {
     setParsing(true);
@@ -443,30 +457,30 @@ export const DataImportCenter: React.FC<{
               activeId={previewFilter}
               onChange={setPreviewFilter}
               items={[
-                { id: 'ALL', label: isLo ? `ທັງໝົດ (${analysis.candidates.length})` : `All (${analysis.candidates.length})` },
+                { id: 'ALL', label: isLo ? `ທັງໝົດ (${scopedCandidates.length})` : `All (${scopedCandidates.length})` },
                 {
                   id: 'VALID',
                   label: isLo
-                    ? `ຖືກຕ້ອງ (${analysis.candidates.filter((c) => c.validationStatus === 'VALID').length})`
-                    : `Valid (${analysis.candidates.filter((c) => c.validationStatus === 'VALID').length})`
+                    ? `ຖືກຕ້ອງ (${scopedCandidates.filter((c) => c.validationStatus === 'VALID').length})`
+                    : `Valid (${scopedCandidates.filter((c) => c.validationStatus === 'VALID').length})`
                 },
                 {
                   id: 'WARNING',
                   label: isLo
-                    ? `ແຈ້ງເຕືອນ (${analysis.candidates.filter((c) => c.validationStatus === 'WARNING').length})`
-                    : `Warnings (${analysis.candidates.filter((c) => c.validationStatus === 'WARNING').length})`
+                    ? `ແຈ້ງເຕືອນ (${scopedCandidates.filter((c) => c.validationStatus === 'WARNING').length})`
+                    : `Warnings (${scopedCandidates.filter((c) => c.validationStatus === 'WARNING').length})`
                 },
                 {
                   id: 'DUPLICATE',
                   label: isLo
-                    ? `ຊ້ຳກັນ (${analysis.candidates.filter((c) => c.validationStatus === 'DUPLICATE').length})`
-                    : `Duplicates (${analysis.candidates.filter((c) => c.validationStatus === 'DUPLICATE').length})`
+                    ? `ຊ້ຳກັນ (${scopedCandidates.filter((c) => c.validationStatus === 'DUPLICATE').length})`
+                    : `Duplicates (${scopedCandidates.filter((c) => c.validationStatus === 'DUPLICATE').length})`
                 },
                 {
                   id: 'INVALID',
                   label: isLo
-                    ? `ບໍ່ຖືກຕ້ອງ (${analysis.candidates.filter((c) => c.validationStatus === 'INVALID').length})`
-                    : `Invalid (${analysis.candidates.filter((c) => c.validationStatus === 'INVALID').length})`
+                    ? `ບໍ່ຖືກຕ້ອງ (${scopedCandidates.filter((c) => c.validationStatus === 'INVALID').length})`
+                    : `Invalid (${scopedCandidates.filter((c) => c.validationStatus === 'INVALID').length})`
                 }
               ]}
             />
@@ -474,8 +488,8 @@ export const DataImportCenter: React.FC<{
             <DataTable
               data={
                 previewFilter === 'ALL'
-                  ? analysis.candidates
-                  : analysis.candidates.filter((c) => c.validationStatus === previewFilter)
+                  ? scopedCandidates
+                  : scopedCandidates.filter((c) => c.validationStatus === previewFilter)
               }
               keyExtractor={(c) => c.id}
               columns={[
@@ -521,28 +535,28 @@ export const DataImportCenter: React.FC<{
         <h2 className="text-sm font-semibold">{lang === 'lo' ? 'ປະຫວັດການນຳເຂົ້າຂໍ້ມູນ' : 'Import Job History'}</h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <KpiCard title={isLo ? 'ປະຫວັດການນຳເຂົ້າທັງໝົດ' : 'Total Import Jobs'} value={importJobs.length} tone="primary" icon={<Database className="w-4 h-4" />} />
-          <KpiCard title={isLo ? 'ອະນຸມັດບັນທຶກແລ້ວ' : 'Approved Commits'} value={importJobs.filter((j) => j.status === 'APPROVED' || j.status === 'COMPLETED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
-          <KpiCard title={isLo ? 'ແຖວຖືກຕ້ອງທີ່ນຳເຂົ້າລວມ' : 'Total Valid Rows'} value={importJobs.reduce((s, j) => s + (j.validRows || 0), 0)} subtitle={isLo ? `${importJobs.reduce((s, j) => s + (j.duplicateRows || 0), 0)} ລາຍການຊ້ຳ` : `${importJobs.reduce((s, j) => s + (j.duplicateRows || 0), 0)} duplicates`} tone="indigo" icon={<FileSpreadsheet className="w-4 h-4" />} />
-          <KpiCard title={isLo ? 'ພະນັກງານໃນຖານຂໍ້ມູນປັດຈຸບັນ' : 'Current Registry Employees'} value={existingEmployees.length} tone="teal" icon={<Users className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ປະຫວັດການນຳເຂົ້າທັງໝົດ' : 'Total Import Jobs'} value={scopedImportJobs.length} tone="primary" icon={<Database className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ອະນຸມັດບັນທຶກແລ້ວ' : 'Approved Commits'} value={scopedImportJobs.filter((j) => j.status === 'APPROVED' || j.status === 'COMPLETED').length} tone="success" icon={<CheckCircle2 className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ແຖວຖືກຕ້ອງທີ່ນຳເຂົ້າລວມ' : 'Total Valid Rows'} value={scopedImportJobs.reduce((s, j) => s + (j.validRows || 0), 0)} subtitle={isLo ? `${scopedImportJobs.reduce((s, j) => s + (j.duplicateRows || 0), 0)} ລາຍການຊ້ຳ` : `${scopedImportJobs.reduce((s, j) => s + (j.duplicateRows || 0), 0)} duplicates`} tone="indigo" icon={<FileSpreadsheet className="w-4 h-4" />} />
+          <KpiCard title={isLo ? 'ພະນັກງານໃນຖານຂໍ້ມູນປັດຈຸບັນ' : 'Current Registry Employees'} value={scopedEmployees.length} tone="teal" icon={<Users className="w-4 h-4" />} />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <ModulePieChartCard
             title={isLo ? 'ປະຫວັດການນຳເຂົ້າຕາມໂໝດ' : 'Import Jobs by Mode'}
-            data={aggregateCounts(importJobs, (j) => j.importMode)}
+            data={aggregateCounts(scopedImportJobs, (j) => j.importMode)}
             accent="indigo"
           />
           <ModuleBarChartCard
             title={isLo ? 'ພະນັກງານໃນທະບຽນປັດຈຸບັນຕາມພະແນກ' : 'Current Employee Registry by Dept'}
-            data={aggregateCounts(existingEmployees, (e) => formatDepartmentCode(e.departmentId))}
+            data={aggregateCounts(scopedEmployees, (e) => formatDepartmentCode(e.departmentId))}
             color="#15966B"
             accent="emerald"
           />
         </div>
 
         <DataTable
-          data={importJobs}
+          data={scopedImportJobs}
           keyExtractor={(j) => j.id}
           emptyTitle={t('common.noData')}
           columns={[

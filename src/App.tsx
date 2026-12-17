@@ -14,6 +14,11 @@ import {
 import { AppShell } from './layouts/AppShell';
 import { LoginPage } from './features/auth/LoginPage';
 import { Button, ErrorState, LoadingSkeleton } from './components/ui';
+import { computeDepartmentHeadcounts, normalizeDepartmentKey } from './utils/departmentScope';
+import {
+  dispatchSmartNotice,
+  getSmartNoticeSettingsSnapshot
+} from './utils/smartNotice';
 import type {
   AssetRecord,
   AttendanceCorrectionRecord,
@@ -151,10 +156,155 @@ export default function App() {
   const [auditLogs, setAuditLogs] = React.useState<AuditLogRecord[]>([]);
   const [integrationEvents, setIntegrationEvents] = React.useState<IntegrationEventRecord[]>([]);
   const [systemSettings, setSystemSettings] = React.useState<SystemSettingRecord[]>([]);
+  const [deptHeadcounts, setDeptHeadcounts] = React.useState<Record<string, number>>({});
+
+  React.useEffect(() => {
+    const live = computeDepartmentHeadcounts(employees);
+    if (selectedDepartment === 'ALL') {
+      const full: Record<string, number> = {};
+      units.forEach((u) => {
+        const key = normalizeDepartmentKey(u.departmentId);
+        full[key] = live[key] ?? 0;
+      });
+      Object.entries(live).forEach(([key, count]) => {
+        full[key] = count;
+      });
+      setDeptHeadcounts(full);
+    } else {
+      const activeKey = normalizeDepartmentKey(selectedDepartment);
+      setDeptHeadcounts((prev) => ({ ...prev, [activeKey]: live[activeKey] ?? 0 }));
+    }
+  }, [employees, units, selectedDepartment]);
 
   React.useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  React.useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  // Real-time Smart Notice watcher for incoming Firestore notifications & remote colleague activities
+  const seenRemoteIdsRef = React.useRef<Set<string>>(new Set());
+  const remoteWatcherReadyAtRef = React.useRef<number>(0);
+
+  React.useEffect(() => {
+    seenRemoteIdsRef.current.clear();
+    remoteWatcherReadyAtRef.current = Date.now() + 2600;
+  }, [profile?.uid, selectedDepartment]);
+
+  React.useEffect(() => {
+    if (!profile || profile.status !== 'ACTIVE') return;
+    const isReady = Date.now() >= remoteWatcherReadyAtRef.current;
+    const watchEnabled = getSmartNoticeSettingsSnapshot().watchRemoteUpdates;
+    const isLo = lang === 'lo';
+
+    const inspectStream = <T extends { id: string; createdBy?: string; createdAt?: string }>(
+      prefix: string,
+      items: T[],
+      category: string,
+      buildMessage: (item: T) => string,
+      includeOwn = false
+    ) => {
+      for (const item of items) {
+        const key = `${prefix}:${item.id}`;
+        if (seenRemoteIdsRef.current.has(key)) continue;
+        seenRemoteIdsRef.current.add(key);
+        if (!isReady || !watchEnabled) continue;
+        if (!includeOwn && item.createdBy === profile.uid) continue;
+        dispatchSmartNotice({
+          kind: 'incoming',
+          category,
+          message: buildMessage(item),
+          source: 'REMOTE',
+          showBanner: true,
+          playSound: true
+        });
+      }
+    };
+
+    inspectStream(
+      'ntf',
+      notifications.filter((n) => !n.isRead),
+      'NOTIFICATION',
+      (n) => (isLo ? n.titleLo : n.titleEn),
+      true
+    );
+    inspectStream(
+      'leave',
+      leaveRequests,
+      'LEAVE',
+      (r) =>
+        isLo
+          ? `ມີຄຳຮ້ອງລາພັກໃໝ່ (${r.daysRequested} ມື້ · ${r.startDate})`
+          : `New leave request (${r.daysRequested}d · ${r.startDate})`
+    );
+    inspectStream(
+      'ot',
+      overtimeRequests,
+      'OVERTIME',
+      (r) =>
+        isLo
+          ? `ມີຄຳຮ້ອງເຮັດວຽກລ່ວງເວລາໃໝ່ (${r.requestedHours} ຊມ · ${r.otDate})`
+          : `New overtime request (${r.requestedHours}h · ${r.otDate})`
+    );
+    inspectStream(
+      'att',
+      attendanceEvents,
+      'ATTENDANCE',
+      (r) =>
+        isLo
+          ? `ມີການລົງເວລາໃໝ່ (${r.sourceMethod} · ${r.workDate})`
+          : `New attendance check-in (${r.sourceMethod} · ${r.workDate})`
+    );
+    inspectStream(
+      'pr',
+      purchaseRequests,
+      'PROCUREMENT',
+      (r) =>
+        isLo
+          ? `ມີຄຳຮ້ອງຈັດຊື້ໃໝ່: ${r.prNumber || r.purpose}`
+          : `New purchase request: ${r.prNumber || r.purpose}`
+    );
+    inspectStream(
+      'doc',
+      documents,
+      'DOCUMENTS',
+      (r) =>
+        isLo
+          ? `ມີເອກະສານລົງທະບຽນໃໝ່: ${r.title}`
+          : `New document registered: ${r.title}`
+    );
+    inspectStream(
+      'veh',
+      vehicleBookings,
+      'FLEET',
+      (r) =>
+        isLo
+          ? `ມີການຈອງພາຫະນະໃໝ່: ${r.purpose || r.startDate}`
+          : `New vehicle booking: ${r.purpose || r.startDate}`
+    );
+    inspectStream(
+      'kpi',
+      kpiEvaluations,
+      'KPI',
+      (r) =>
+        isLo
+          ? `ມີການປະເມີນຜົນງານ KPI ໃໝ່ (${r.cycleLabel})`
+          : `New KPI evaluation (${r.cycleLabel})`
+    );
+  }, [
+    profile,
+    lang,
+    notifications,
+    leaveRequests,
+    overtimeRequests,
+    attendanceEvents,
+    purchaseRequests,
+    documents,
+    vehicleBookings,
+    kpiEvaluations
+  ]);
 
   React.useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
@@ -432,6 +582,7 @@ export default function App() {
       onNavigate={handleNavigate}
       selectedDepartment={selectedDepartment}
       onDepartmentChange={setSelectedDepartment}
+      departmentHeadcounts={deptHeadcounts}
       globalSearch={globalSearch}
       onGlobalSearchChange={setGlobalSearch}
       lang={lang}
@@ -487,11 +638,15 @@ export default function App() {
             profile={profile}
             lang={lang}
             units={units}
+            offices={offices}
             employees={employees}
             attendanceEvents={attendanceEvents}
+            holidays={holidays}
             devices={devices}
             deviceSyncLogs={deviceSyncLogs}
+            leaveTypes={leaveTypes}
             leaveRequests={leaveRequests}
+            leaveBalances={leaveBalances}
             overtimeRequests={overtimeRequests}
             payrollRecords={payrollRecords}
             documents={documents}
@@ -499,6 +654,7 @@ export default function App() {
             contracts={contracts}
             assets={assets}
             vehicles={vehicles}
+            vehicleBookings={vehicleBookings}
             departmentBudgets={departmentBudgets}
             businessTrips={businessTrips}
             trainingEnrollments={trainingEnrollments}
@@ -576,6 +732,7 @@ export default function App() {
             lang={lang}
             existingEmployees={employees}
             importJobs={importJobs}
+            selectedDepartment={selectedDepartment}
           />
         )}
 
@@ -612,6 +769,7 @@ export default function App() {
             auditLogs={auditLogs}
             integrationEvents={integrationEvents}
             systemSettings={systemSettings}
+            selectedDepartment={selectedDepartment}
           />
         )}
 
@@ -630,6 +788,7 @@ export default function App() {
             mode={activeModule}
             profile={profile}
             lang={lang}
+            selectedDepartment={selectedDepartment}
             onNavigate={(m) => setActiveModule(m)}
             employees={employees}
             transfers={transfers}

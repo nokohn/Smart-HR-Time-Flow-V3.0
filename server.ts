@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
@@ -10,6 +11,7 @@ const PORT = 3000;
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   app.set('trust proxy', 1);
 
   // Security headers (CSP configured for React/Vite + Google Fonts + Firebase Auth)
@@ -55,8 +57,15 @@ async function startServer() {
   app.use('/api/v1', apiV1Router);
 
   if (process.env.NODE_ENV !== 'production') {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: { server: httpServer },
+        hmr: hmrDisabled ? false : true,
+        watch: hmrDisabled ? null : undefined
+      },
       appType: 'spa'
     });
     app.use(vite.middlewares);
@@ -68,7 +77,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Smart-HR-Time Flow V3.0 listening on http://0.0.0.0:${PORT}`);
   });
 }

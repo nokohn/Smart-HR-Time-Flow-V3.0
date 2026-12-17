@@ -796,3 +796,116 @@ export function buildMonthlyLeaveTrends(params: {
     peakMonth
   };
 }
+
+export interface LeaveDurationCalculation {
+  isValidRange: boolean;
+  calendarDays: number;
+  weekendDays: number;
+  holidayDays: number;
+  workingDays: number;
+  requestedDays: number;
+}
+
+function parseIsoDateUtcMs(iso: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((iso || '').trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return dt.getTime();
+}
+
+function formatUtcMsToIso(ms: number): string {
+  const dt = new Date(ms);
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+/**
+ * Automatically calculates requested leave days from startDate to endDate (inclusive),
+ * optionally excluding Saturday/Sunday weekends and active official public holidays,
+ * and supporting 0.5-day half-day leave on single-day requests.
+ */
+export function calculateLeaveRequestDays(params: {
+  startDate: string;
+  endDate: string;
+  holidays?: ReadonlyArray<HolidayRecord>;
+  excludeNonWorkingDays?: boolean;
+  isHalfDay?: boolean;
+}): LeaveDurationCalculation {
+  const {
+    startDate,
+    endDate,
+    holidays = [],
+    excludeNonWorkingDays = true,
+    isHalfDay = false
+  } = params;
+
+  const startMs = parseIsoDateUtcMs(startDate);
+  const endMs = parseIsoDateUtcMs(endDate);
+  if (startMs === null || endMs === null || endMs < startMs) {
+    return {
+      isValidRange: false,
+      calendarDays: 0,
+      weekendDays: 0,
+      holidayDays: 0,
+      workingDays: 0,
+      requestedDays: 0
+    };
+  }
+
+  const DAY_MS = 86_400_000;
+  const totalSpan = Math.floor((endMs - startMs) / DAY_MS) + 1;
+  // Guard against extreme accidental year entries (cap at 10 years)
+  if (totalSpan > 3660) {
+    return {
+      isValidRange: false,
+      calendarDays: 0,
+      weekendDays: 0,
+      holidayDays: 0,
+      workingDays: 0,
+      requestedDays: 0
+    };
+  }
+
+  const activeHolidaySet = new Set<string>();
+  for (const h of holidays) {
+    if (h.status === 'ACTIVE' && h.holidayDate) {
+      activeHolidaySet.add(h.holidayDate.slice(0, 10));
+    }
+  }
+
+  let weekendDays = 0;
+  let holidayDays = 0;
+  let workingDays = 0;
+
+  for (let i = 0; i < totalSpan; i++) {
+    const curMs = startMs + i * DAY_MS;
+    const dow = new Date(curMs).getUTCDay();
+    const iso = formatUtcMsToIso(curMs);
+    if (dow === 0 || dow === 6) {
+      weekendDays += 1;
+    } else if (activeHolidaySet.has(iso)) {
+      holidayDays += 1;
+    } else {
+      workingDays += 1;
+    }
+  }
+
+  const baseDays = excludeNonWorkingDays ? workingDays : totalSpan;
+  const requestedDays =
+    isHalfDay && totalSpan === 1 && baseDays === 1 ? 0.5 : baseDays;
+
+  return {
+    isValidRange: true,
+    calendarDays: totalSpan,
+    weekendDays,
+    holidayDays,
+    workingDays,
+    requestedDays
+  };
+}
+

@@ -1,11 +1,13 @@
 import React from 'react';
-import { FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
+import { ChevronDown, Download, FileSignature, FileSpreadsheet, FileText, Loader2, Table } from 'lucide-react';
 import { useToast } from '../../hooks/useToast';
 import {
   apiFetch,
+  exportRowsToCsv,
   formatVientianeDateTime,
   writeAuditLog
 } from '../../services/firestoreService';
+import { buildExecutiveSummaryCsvExport } from '../../utils/executiveCsvExport';
 import { formatCurrencyLak, formatHours, translateRole } from '../../utils/laoLabels';
 import type { DepartmentBudgetTrackingResult, BudgetTrackingStatus } from '../../utils/budgetTracking';
 import type { KpiScorecardsResult, KpiScoreStatus } from '../../utils/kpiScorecards';
@@ -119,12 +121,56 @@ export const ExecutiveExportActions: React.FC<{
   profile: UserProfile;
   lang: LanguageCode;
   dataset: ExecutiveExportDataset;
-}> = ({ profile, lang, dataset }) => {
+  onOpenDeptPdf?: () => void;
+}> = ({ profile, lang, dataset, onOpenDeptPdf }) => {
   const { pushToast } = useToast();
   const isLo = lang === 'lo';
+  const [menuOpen, setMenuOpen] = React.useState(false);
   const [exportingExcel, setExportingExcel] = React.useState(false);
+  const containerRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [menuOpen]);
+
+  const handleExportCsv = async () => {
+    setMenuOpen(false);
+    const csv = buildExecutiveSummaryCsvExport({ dataset, profile, lang });
+    exportRowsToCsv(csv.filename, csv.headers, csv.rows);
+
+    await writeAuditLog(
+      profile,
+      'EXECUTIVE_DASHBOARD_EXPORTED_CSV',
+      'executive_dashboard',
+      csv.filename,
+      'SUCCESS',
+      `Exported ${csv.totalMetricRows} executive summary metric rows to CSV for scope=${dataset.scopeLabel}, FY=${dataset.fiscalYear}.`
+    ).catch(() => {});
+
+    pushToast(
+      'success',
+      isLo
+        ? `ດາວໂຫຼດລາຍງານຕົວຊີ້ວັດ CSV ສຳເລັດແລ້ວ (${csv.filename})`
+        : `Downloaded executive metrics CSV report (${csv.filename})`
+    );
+  };
 
   const handleExportPdf = async () => {
+    setMenuOpen(false);
     const generatedAt = formatVientianeDateTime(new Date().toISOString());
     await writeAuditLog(
       profile,
@@ -288,39 +334,143 @@ export const ExecutiveExportActions: React.FC<{
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div ref={containerRef} className="relative inline-flex items-center">
       <button
         type="button"
-        onClick={handleExportPdf}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-white/95 hover:bg-white text-slate-900 border border-white/50 shadow-xs transition-colors cursor-pointer"
-        title={isLo ? 'ສົ່ງອອກລາຍງານສະຫຼຸບຜູ້ບໍລິຫານເປັນ PDF (A4 ລວງນອນ)' : 'Export Executive Summary as PDF (A4 Landscape)'}
-      >
-        <FileText className="w-3.5 h-3.5 text-rose-600" />
-        <span>{isLo ? 'ສົ່ງອອກ PDF' : 'Export PDF'}</span>
-      </button>
-
-      <button
-        type="button"
-        onClick={handleExportExcel}
+        onClick={() => setMenuOpen((prev) => !prev)}
         disabled={exportingExcel}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 disabled:opacity-65 text-white border border-emerald-300/50 shadow-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
-        title={isLo ? 'ດາວໂຫຼດໄຟລ໌ Excel (.xlsx) 4 ຊີດ (ສະຫຼຸບ, KPI ພະແນກ, ແນວໂນ້ມ, ງົບປະມານ)' : 'Download 4-sheet Excel (.xlsx) workbook'}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-semibold bg-white hover:bg-slate-50 text-[#0B2447] border border-white/60 shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-65"
+        title={
+          isLo
+            ? 'ສົ່ງອອກຕົວຊີ້ວັດຜູ້ບໍລິຫານທັງໝົດເປັນໄຟລ໌ CSV, PDF ຫຼື Excel'
+            : 'Quick-export all executive summary metrics as CSV, PDF, or Excel'
+        }
       >
         {exportingExcel ? (
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0755AD]" />
         ) : (
-          <FileSpreadsheet className="w-3.5 h-3.5" />
+          <Download className="w-3.5 h-3.5 text-[#0755AD]" />
         )}
         <span>
           {exportingExcel
             ? isLo
-              ? 'ກຳລັງສ້າງ Excel...'
-              : 'Generating...'
+              ? 'ກຳລັງສົ່ງອອກ...'
+              : 'Exporting...'
             : isLo
-            ? 'ສົ່ງອອກ Excel'
-            : 'Export Excel'}
+            ? 'ສົ່ງອອກດ່ວນ (CSV / PDF)'
+            : 'Quick Export'}
         </span>
+        <ChevronDown
+          className={`w-3.5 h-3.5 text-slate-600 transition-transform duration-150 ${
+            menuOpen ? 'rotate-180' : ''
+          }`}
+        />
       </button>
+
+      {menuOpen && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full mt-2 w-72 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1.5 z-50 text-left"
+        >
+          <div className="px-3.5 py-2 border-b border-slate-100 dark:border-slate-800">
+            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              {isLo ? 'ເລືອກຮູບແບບລາຍງານສົ່ງອອກ' : 'Export Executive Summary'}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {dataset.scopeLabel} · FY {dataset.fiscalYear}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={handleExportCsv}
+            className="w-full px-3.5 py-2.5 flex items-start gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer text-left"
+          >
+            <Table className="w-4 h-4 text-[#0755AD] dark:text-sky-400 mt-0.5 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                {isLo ? 'ດາວໂຫຼດລາຍງານ CSV (.csv)' : 'Download Metrics CSV (.csv)'}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {isLo
+                  ? 'ລວມ KPI ຫຼັກ, ຄະແນນພະແນກ, ງົບປະມານ ແລະ ສະຖິຕິພະນັກງານ'
+                  : 'All core KPIs, dept scorecards, budgets & headcount'}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={handleExportPdf}
+            className="w-full px-3.5 py-2.5 flex items-start gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer text-left"
+          >
+            <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400 mt-0.5 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                {isLo ? 'ລາຍງານສະຫຼຸບ PDF (.pdf)' : 'Download PDF Report (.pdf)'}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {isLo
+                  ? 'ບົດລາຍງານຜູ້ບໍລິຫານພ້ອມພິມ (A4 ລວງນອນ)'
+                  : 'Print-ready A4 landscape executive briefing'}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              void handleExportExcel();
+            }}
+            disabled={exportingExcel}
+            className="w-full px-3.5 py-2.5 flex items-start gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer text-left disabled:opacity-60"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                {isLo ? 'ໄຟລ໌ Excel 4 ຊີດ (.xlsx)' : 'Excel Workbook (.xlsx)'}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {isLo
+                  ? 'ຕາຕະລາງສະຫຼຸບ, KPI, ແນວໂນ້ມໄຕມາດ & ງົບປະມານ'
+                  : '4-sheet formatted executive spreadsheet'}
+              </div>
+            </div>
+          </button>
+
+          {onOpenDeptPdf && (
+            <div className="mt-1 pt-1 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenDeptPdf();
+                }}
+                className="w-full px-3.5 py-2.5 flex items-start gap-2.5 hover:bg-amber-50/70 dark:hover:bg-amber-950/30 transition-colors cursor-pointer text-left"
+              >
+                <FileSignature className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    {isLo ? 'PDF ສະຫຼຸບພະແນກທາງການ (ກາປະທັບ LHSE)' : 'Official LHSE Dept Summary PDF'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {isLo
+                      ? 'ລວມກາປະທັບທາງການ ແລະ ຊ່ອງລາຍເຊັນຜູ້ອະນຸມັດ'
+                      : 'Official seal header and approval signature blocks'}
+                  </div>
+                </div>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

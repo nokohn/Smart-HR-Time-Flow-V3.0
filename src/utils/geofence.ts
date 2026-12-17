@@ -1,12 +1,133 @@
-export const LHSE_HQ_GEOFENCE_DEFAULT = {
+export interface LhseDefaultGeofence {
+  id: string;
+  departmentId: string;
+  officeCode: string;
+  nameLo: string;
+  nameEn: string;
+  addressLo: string;
+  addressEn: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  dmsLabel: string;
+}
+
+export const LHSE_HQ_GEOFENCE_DEFAULT: LhseDefaultGeofence = {
   id: 'geo-lhse-hq',
+  departmentId: 'ADM-FIN',
+  officeCode: 'VTE-HQ',
   nameLo: 'ສຳນັກງານໃຫຍ່ LHSE (ນະຄອນຫຼວງວຽງຈັນ)',
   nameEn: 'LHSE Headquarters Vientiane',
+  addressLo: 'ນະຄອນຫຼວງວຽງຈັນ',
+  addressEn: 'Vientiane Capital',
   latitude: 17.967303,
   longitude: 102.615814,
   radiusMeters: 200,
   dmsLabel: '17°58\'02.29"N 102°36\'56.93"E'
-} as const;
+};
+
+export const LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT: LhseDefaultGeofence = {
+  id: 'geo-lhse-hongsa-flyash',
+  departmentId: 'FLY-ASH',
+  officeCode: 'HGS-FA',
+  nameLo: 'ສຳນັກງານທຸລະກິດຂີ້ເທົ່າລອຍຫົງສາ LHSE (ບ້ານໂພນຈັນ, ເມືອງຫົງສາ, ແຂວງໄຊຍະບູລີ)',
+  nameEn: 'LHSE Hongsa Fly Ash Business Office (Ban Phonechan, Hongsa, Xayaboury)',
+  addressLo: 'ບ້ານໂພນຈັນ, ເມືອງຫົງສາ, ແຂວງໄຊຍະບູລີ',
+  addressEn: 'Ban Phonechan, Hongsa District, Xayaboury Province',
+  latitude: 19.671134,
+  longitude: 101.271004,
+  radiusMeters: 300,
+  dmsLabel: '19°40\'16.08"N 101°16\'15.62"E'
+};
+
+export const LHSE_DEFAULT_GEOFENCES: ReadonlyArray<LhseDefaultGeofence> = [
+  LHSE_HQ_GEOFENCE_DEFAULT,
+  LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT
+];
+
+export interface ResolvedOfficeGeofence {
+  id: string;
+  departmentId: string;
+  officeCode: string;
+  nameLo: string;
+  nameEn: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  createdAt?: string;
+  createdBy?: string;
+  version?: number;
+}
+
+export function resolveOfficeGeofences(
+  firestoreGeofences: ReadonlyArray<{
+    id: string;
+    departmentId: string;
+    nameLo: string;
+    nameEn: string;
+    latitude: number;
+    longitude: number;
+    radiusMeters: number;
+    status?: string;
+    createdAt?: string;
+    createdBy?: string;
+    version?: number;
+  }>
+): ResolvedOfficeGeofence[] {
+  const activeMap = new Map<string, ResolvedOfficeGeofence>();
+
+  // Start with official LHSE office geofence defaults (Vientiane HQ + Hongsa Fly Ash Office)
+  for (const def of LHSE_DEFAULT_GEOFENCES) {
+    activeMap.set(def.id, {
+      id: def.id,
+      departmentId: def.departmentId,
+      officeCode: def.officeCode,
+      nameLo: def.nameLo,
+      nameEn: def.nameEn,
+      latitude: def.latitude,
+      longitude: def.longitude,
+      radiusMeters: def.radiusMeters
+    });
+  }
+
+  // Overlay persisted Firestore geofences (preserving HR edits and any additional branch offices)
+  for (const g of firestoreGeofences) {
+    if (g.status && g.status !== 'ACTIVE') continue;
+    const def = LHSE_DEFAULT_GEOFENCES.find((d) => d.id === g.id);
+    activeMap.set(g.id, {
+      id: g.id,
+      departmentId: g.departmentId || def?.departmentId || 'ADM-FIN',
+      officeCode: def?.officeCode || (g.departmentId || 'OFFICE').toUpperCase(),
+      nameLo: g.nameLo || def?.nameLo || g.id,
+      nameEn: g.nameEn || def?.nameEn || g.nameLo || g.id,
+      latitude: g.latitude,
+      longitude: g.longitude,
+      radiusMeters: g.radiusMeters || def?.radiusMeters || 200,
+      createdAt: g.createdAt,
+      createdBy: g.createdBy,
+      version: g.version
+    });
+  }
+
+  return Array.from(activeMap.values());
+}
+
+export function findNearestOfficeGeofence(
+  userLat: number,
+  userLon: number,
+  geofences: ReadonlyArray<ResolvedOfficeGeofence>
+): { geofence: ResolvedOfficeGeofence; distanceMeters: number; withinFence: boolean } | null {
+  if (geofences.length === 0) return null;
+  let best: { geofence: ResolvedOfficeGeofence; distanceMeters: number; withinFence: boolean } | null = null;
+  for (const g of geofences) {
+    const dist = computeHaversineMeters(userLat, userLon, g.latitude, g.longitude);
+    const within = dist <= g.radiusMeters;
+    if (!best || dist < best.distanceMeters) {
+      best = { geofence: g, distanceMeters: dist, withinFence: within };
+    }
+  }
+  return best;
+}
 
 export function parseCoordinateInput(raw: string): number | null {
   const trimmed = raw.trim();
@@ -99,4 +220,3 @@ export function computeHaversineMeters(
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return Math.round(R * c);
 }
-

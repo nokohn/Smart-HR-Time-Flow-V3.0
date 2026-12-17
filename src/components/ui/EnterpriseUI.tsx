@@ -8,10 +8,14 @@ import {
   FileUp,
   FolderOpen,
   Lock,
+  Minus,
   Search,
   SlidersHorizontal,
+  TrendingDown,
+  TrendingUp,
   XCircle
 } from 'lucide-react';
+import { Area, AreaChart, ResponsiveContainer, Tooltip, YAxis } from 'recharts';
 import { translateStatus } from '../../utils/laoLabels';
 
 // 1. Button
@@ -269,28 +273,168 @@ const KPI_TONE_STYLES: Record<
   }
 };
 
-// 8. KpiCard (single-elevation colorized institutional card, tabular figures, no thick left borders)
+const KPI_SPARKLINE_COLORS: Record<KpiTone, string> = {
+  default: '#0755AD',
+  primary: '#0755AD',
+  info: '#0284C7',
+  success: '#15966B',
+  warning: '#D97706',
+  danger: '#D64545',
+  indigo: '#4338CA',
+  teal: '#0F766E'
+};
+
+export interface KpiCardSparklinePoint {
+  date: string;
+  label: string;
+  value: number;
+}
+
+export interface KpiCardSparklineConfig {
+  points: KpiCardSparklinePoint[];
+  deltaLabel?: string;
+  periodLabel?: string;
+  direction?: 'up' | 'down' | 'flat';
+  metricLabel?: string;
+  color?: string;
+  invertTrendColor?: boolean;
+  valueFormatter?: (value: number) => string;
+}
+
+// 8. KpiCard (single-elevation colorized institutional card, tabular figures, optional 7-day Recharts sparkline)
 export const KpiCard: React.FC<{
   title: string;
   value: string | number;
   subtitle?: string;
   tone?: KpiTone;
   icon?: React.ReactNode;
-}> = ({ title, value, subtitle, tone = 'default', icon }) => {
+  sparkline?: KpiCardSparklineConfig | null;
+}> = ({ title, value, subtitle, tone = 'default', icon, sparkline }) => {
   const styles = KPI_TONE_STYLES[tone] || KPI_TONE_STYLES.default;
+  const rawId = React.useId();
+  const gradientId = `kpi-spark-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const strokeColor = sparkline?.color || KPI_SPARKLINE_COLORS[tone] || '#0755AD';
+
+  const trendColorClass = React.useMemo(() => {
+    const dir = sparkline?.direction || 'flat';
+    if (dir === 'flat') return 'text-slate-600 dark:text-slate-400';
+    const isPositive = sparkline?.invertTrendColor ? dir === 'down' : dir === 'up';
+    return isPositive
+      ? 'text-emerald-700 dark:text-emerald-300'
+      : 'text-amber-700 dark:text-amber-300';
+  }, [sparkline?.direction, sparkline?.invertTrendColor]);
+
+  const hasSparkline = Boolean(sparkline && sparkline.points && sparkline.points.length > 0);
+  const sparklineDomain = React.useMemo<[number, number]>(() => {
+    if (!sparkline?.points?.length) return [0, 1];
+    const values = sparkline.points.map((p) => Number(p.value) || 0);
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    if (min === max) {
+      return max === 0 ? [0, 1] : [Math.max(0, min * 0.85), max * 1.15];
+    }
+    const pad = (max - min) * 0.15;
+    return [Math.max(0, min - pad), max + pad];
+  }, [sparkline?.points]);
 
   return (
-    <div className={`border rounded-lg p-4 space-y-1.5 transition-colors hover:border-slate-300 dark:hover:border-slate-600 ${styles.surface}`}>
-      <div className="flex items-center justify-between gap-2">
-        <div className={`text-xs font-semibold truncate ${styles.label}`}>{title}</div>
-        {icon && (
-          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 shadow-xs ring-1 ring-inset ring-black/5 dark:ring-white/10 ${styles.iconBox}`}>
-            {icon}
-          </div>
-        )}
+    <div
+      className={`border rounded-lg p-4 flex flex-col justify-between gap-1.5 transition-colors hover:border-slate-300 dark:hover:border-slate-600 ${styles.surface}`}
+    >
+      <div className="space-y-1.5 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className={`text-xs font-semibold truncate ${styles.label}`}>{title}</div>
+          {icon && (
+            <div
+              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 shadow-xs ring-1 ring-inset ring-black/5 dark:ring-white/10 ${styles.iconBox}`}
+            >
+              {icon}
+            </div>
+          )}
+        </div>
+        <div className={`text-2xl font-bold font-mono-tabular truncate ${styles.value}`}>{value}</div>
       </div>
-      <div className={`text-2xl font-bold font-mono-tabular ${styles.value}`}>{value}</div>
-      {subtitle && <div className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">{subtitle}</div>}
+
+      {hasSparkline && sparkline && (
+        <div className="h-9 w-full -mx-0.5 pt-0.5" aria-label={sparkline.metricLabel || title}>
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart
+              data={sparkline.points}
+              margin={{ top: 3, right: 2, left: 2, bottom: 2 }}
+            >
+              <defs>
+                <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={strokeColor} stopOpacity={0.28} />
+                  <stop offset="100%" stopColor={strokeColor} stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
+              <YAxis hide domain={sparklineDomain} />
+              <Tooltip
+                cursor={{ stroke: strokeColor, strokeWidth: 1, strokeDasharray: '2 2', strokeOpacity: 0.65 }}
+                content={({ active, payload }) => {
+                  if (!active || !payload || !payload.length) return null;
+                  const pt = payload[0]?.payload as KpiCardSparklinePoint | undefined;
+                  if (!pt) return null;
+                  const formattedVal = sparkline.valueFormatter
+                    ? sparkline.valueFormatter(pt.value)
+                    : pt.value.toLocaleString('en-US');
+                  return (
+                    <div className="rounded-md border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-2.5 py-1.5 shadow-md text-[11px] leading-tight pointer-events-none">
+                      <div className="font-semibold text-slate-500 dark:text-slate-400">
+                        {pt.label} · {pt.date}
+                      </div>
+                      <div className="font-bold font-mono-tabular text-slate-900 dark:text-slate-50 mt-0.5">
+                        {formattedVal}
+                      </div>
+                    </div>
+                  );
+                }}
+              />
+              <Area
+                type="monotone"
+                dataKey="value"
+                stroke={strokeColor}
+                strokeWidth={1.75}
+                fill={`url(#${gradientId})`}
+                fillOpacity={1}
+                dot={false}
+                activeDot={{ r: 3, strokeWidth: 1.5, stroke: '#FFFFFF', fill: strokeColor }}
+                isAnimationActive={false}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      {(subtitle || sparkline?.deltaLabel) && (
+        <div className="flex items-center justify-between gap-2 pt-0.5 min-w-0">
+          {subtitle ? (
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+              {subtitle}
+            </div>
+          ) : (
+            <span />
+          )}
+          {sparkline?.deltaLabel && (
+            <div
+              className={`inline-flex items-center gap-1 text-[11px] font-semibold font-mono-tabular shrink-0 ${trendColorClass}`}
+              title={`${sparkline.periodLabel || '7d'}: ${sparkline.deltaLabel}`}
+            >
+              {sparkline.direction === 'up' ? (
+                <TrendingUp className="w-3 h-3 shrink-0" />
+              ) : sparkline.direction === 'down' ? (
+                <TrendingDown className="w-3 h-3 shrink-0" />
+              ) : (
+                <Minus className="w-3 h-3 shrink-0" />
+              )}
+              <span>{sparkline.deltaLabel}</span>
+              <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                {sparkline.periodLabel || '7d'}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -314,11 +458,10 @@ export const ModuleBanner: React.FC<{
   tone?: ModuleBannerTone;
   rightContent?: React.ReactNode;
 }> = ({ title, subtitle, icon, tone = 'navy', rightContent }) => (
-  <div className={`relative overflow-hidden rounded-xl border px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-xs ${BANNER_TONES[tone]}`}>
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute -right-12 -top-12 w-44 h-44 rounded-full bg-white/10 blur-2xl"
-    />
+  <div className={`relative rounded-xl border px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-xs ${BANNER_TONES[tone]}`}>
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
+      <div className="absolute -right-12 -top-12 w-44 h-44 rounded-full bg-white/10 blur-2xl" />
+    </div>
     <div className="relative flex items-center gap-3.5 min-w-0">
       {icon && (
         <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/25 ring-1 ring-inset ring-white/15 shadow-sm backdrop-blur-xs flex items-center justify-center shrink-0 text-white">
@@ -330,7 +473,7 @@ export const ModuleBanner: React.FC<{
         {subtitle && <p className="text-xs sm:text-sm font-medium text-white/95 mt-0.5 truncate">{subtitle}</p>}
       </div>
     </div>
-    {rightContent && <div className="relative flex flex-wrap items-center gap-2 shrink-0">{rightContent}</div>}
+    {rightContent && <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">{rightContent}</div>}
   </div>
 );
 

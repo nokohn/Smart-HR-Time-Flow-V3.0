@@ -16,11 +16,13 @@ import {
 import type {
   AssetRecord,
   AttendanceDeviceRecord,
+  AttendanceEventRecord,
   BenefitRequestRecord,
   BusinessTripRecord,
   ContractRecord,
   DepartmentBudgetRecord,
   DeviceSyncLogRecord,
+  DocumentRecord,
   EmployeeRecord,
   EmployeeSkillRecord,
   HolidayRecord,
@@ -29,23 +31,65 @@ import type {
   LeaveBalanceRecord,
   LeaveRequestRecord,
   LeaveTypeRecord,
+  OfficeRecord,
   OrganizationalUnit,
   PayrollRecordItem,
   PurchaseRequestRecord,
   ReportingRelationship,
   TrainingEnrollmentRecord,
   UserProfile,
-  VehicleBookingRecord
+  VehicleBookingRecord,
+  VehicleRecord
 } from '../../src/types/enterprise.ts';
-import { LHSE_HQ_GEOFENCE_DEFAULT, computeHaversineMeters, formatDecimalToDms, parseDmsPair } from '../../src/utils/geofence.ts';
+import {
+  LHSE_HQ_GEOFENCE_DEFAULT,
+  LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT,
+  computeHaversineMeters,
+  findNearestOfficeGeofence,
+  formatDecimalToDms,
+  parseDmsPair,
+  resolveOfficeGeofences
+} from '../../src/utils/geofence.ts';
+import {
+  buildQrKioskAttendanceIds,
+  encodeEmployeeBadgeQr,
+  encodeSignedOfficeQrToken,
+  formatCountdownMmSs,
+  getQrSessionRemainingSeconds,
+  parseQrScanPayload,
+  resolveEmployeeForBadge
+} from '../../src/utils/qrAttendance.ts';
 import { buildOrgHierarchyTree, countSubtreeEmployees } from '../../src/utils/orgTree.ts';
 import {
   buildCalendarWeeks,
   buildLeaveCalendarData,
   buildMonthlyLeaveTrends,
+  calculateLeaveRequestDays,
   classifyLeaveCategory,
   doesDateFallInLeaveRange
 } from '../../src/utils/leaveCalendar.ts';
+import {
+  clearSmartNoticeFeed,
+  dispatchSmartNotice,
+  formatCollectionActivityMessage,
+  getSmartNoticeFeedSnapshot,
+  getSmartNoticeTonePattern,
+  inferSpeechLangForText,
+  markAllSmartNoticesRead,
+  markSmartNoticeRead,
+  resetSmartNoticeSettings,
+  resolveSpeechVoice,
+  sanitizeSmartNoticeSettings,
+  shouldSpeakSmartNotice,
+  subscribeSmartNoticeToasts,
+  updateSmartNoticeSettings
+} from '../../src/utils/smartNotice.ts';
+import { buildRemoteColleagueActivitySummary } from '../../src/utils/remoteColleagueActivity.ts';
+import {
+  buildExecutiveKpiSparklines,
+  formatCompactLakDelta,
+  toVientianeDateIso
+} from '../../src/utils/kpiSparklines.ts';
 import { buildDepartmentLeaveUtilization } from '../../src/utils/leaveUtilization.ts';
 import { buildDepartmentBudgetTracking } from '../../src/utils/budgetTracking.ts';
 import { buildDepartmentalKpiTrends, normalizeQuarterCycle } from '../../src/utils/kpiTrends.ts';
@@ -54,6 +98,10 @@ import {
   clampScorePct,
   classifyKpiScore
 } from '../../src/utils/kpiScorecards.ts';
+import {
+  buildDepartmentalKpiLeaderboard,
+  classifyLeaderboardTier
+} from '../../src/utils/kpiLeaderboard.ts';
 import {
   KPI_WEIGHT_PRESETS,
   autoBalanceWeights,
@@ -85,6 +133,28 @@ import {
   buildModuleHubCatalog,
   type ModuleHubInput
 } from '../../src/utils/moduleHubCatalog.ts';
+import { buildExecutiveSummaryCsvExport } from '../../src/utils/executiveCsvExport.ts';
+import type { ExecutiveExportDataset } from '../../src/features/dashboard/ExecutiveExportGenerator.tsx';
+import {
+  computeDepartmentHeadcounts,
+  filterDepartmentOptions,
+  filterRecordsByDepartment,
+  formatSelectedDepartmentTrigger,
+  matchesDepartmentScope,
+  resolveAuthorizedDepartments
+} from '../../src/utils/departmentScope.ts';
+import {
+  buildDepartmentalBreakdown,
+  classifyAttendanceHealth
+} from '../../src/utils/departmentalBreakdown.ts';
+import {
+  buildDepartmentalLeaveTrends,
+  classifyLeavePace
+} from '../../src/utils/departmentalLeaveTrends.ts';
+import {
+  buildWeeklyAttendanceHeatmap,
+  classifyAbsenteeismIntensity
+} from '../../src/utils/attendanceHeatmap.ts';
 
 describe('Enterprise Domain Engines (Phases 03-17)', () => {
   it('blocks circular reporting relationships in Org Chart', () => {
@@ -2911,6 +2981,2613 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
     expect(payrollPreview.length).toBe(1);
     expect(payrollPreview[0].secondary).toContain('ຖືກປິດບັງ');
   });
+
+  it('builds executive summary CSV export with all key metrics and masks payroll when unauthorized', () => {
+    const dataset: ExecutiveExportDataset = {
+      organizationName: 'Lao State Enterprise Holding (LHSE)',
+      scopeLabel: 'ADM-FIN',
+      fiscalYear: 2026,
+      summary: {
+        activeEmployees: 18,
+        totalEmployees: 20,
+        todayAttendanceEvents: 15,
+        todayIso: '2026-12-16',
+        pendingLeaves: 2,
+        approvedOtHours: 14.5,
+        totalNetPayrollLak: 125000000,
+        payrollRecordCount: 18,
+        scopedDocuments: 32,
+        inReviewDocuments: 4,
+        openProcurementLak: 45000000,
+        procurementCount: 5,
+        activeContracts: 6,
+        totalContracts: 9,
+        scopedAssets: 41,
+        availableVehicles: 4,
+        totalVehicles: 6
+      },
+      workforceByDepartment: [{ code: 'ADM-FIN', name: 'Admin & Finance', employees: 18 }],
+      genderBreakdown: [
+        { name: 'Male', value: 10 },
+        { name: 'Female', value: 8 }
+      ],
+      kpiScorecards: {
+        scorecards: [
+          {
+            departmentId: 'ADM-FIN',
+            code: 'ADM-FIN',
+            name: 'Admin & Finance',
+            latestScore: 88.5,
+            previousScore: 84.0,
+            delta: 4.5,
+            avgScore: 86.25,
+            fillPercent: 88.5,
+            status: 'EXCELLENT',
+            evalCount: 12,
+            approvedCount: 11,
+            approvedRatePct: 91.7,
+            latestCycleLabel: '2026-Q4'
+          }
+        ],
+        summary: {
+          overallScore: 88.5,
+          fillPercent: 88.5,
+          status: 'EXCELLENT',
+          delta: 4.5,
+          totalEvaluations: 12,
+          approvedCount: 11,
+          approvedRatePct: 91.7,
+          latestCycleLabel: '2026-Q4',
+          excellentCount: 1,
+          onTargetCount: 0,
+          attentionCount: 0
+        }
+      },
+      kpiTrends: {
+        departmentSeries: [],
+        points: [],
+        availableYears: [2026],
+        summary: {
+          totalEvaluations: 12,
+          finalApprovedCount: 11,
+          quarterCount: 1,
+          latestQuarterLabel: '2026-Q4',
+          latestOrgAvg: 88.5,
+          orgQuarterDelta: 4.5,
+          topDepartmentCode: 'ADM-FIN',
+          topDepartmentScore: 88.5
+        }
+      },
+      budgetTracking: {
+        availableYears: [2026],
+        rows: [
+          {
+            departmentId: 'ADM-FIN',
+            departmentCode: 'ADM-FIN',
+            departmentName: 'Admin & Finance',
+            budgetRecord: null,
+            allocatedBudgetLak: 200000000,
+            procurementBudgetLak: 70000000,
+            travelAndOpsBudgetLak: 40000000,
+            payrollBudgetLak: 90000000,
+            procurementActualLak: 50000000,
+            travelOpsAssetsActualLak: 30000000,
+            payrollActualLak: 80000000,
+            actualExpenditureLak: 160000000,
+            committedLak: 10000000,
+            trackedSpendLak: 170000000,
+            varianceLak: 30000000,
+            utilizationPct: 85.0,
+            status: 'NEAR_LIMIT'
+          }
+        ],
+        summary: {
+          totalAllocatedLak: 200000000,
+          totalActualLak: 160000000,
+          totalCommittedLak: 10000000,
+          totalTrackedSpendLak: 170000000,
+          netVarianceLak: 30000000,
+          overallUtilizationPct: 85.0,
+          overBudgetCount: 0,
+          configuredDeptCount: 1
+        }
+      },
+      includePayrollInBudget: true,
+      includeCommittedInBudget: true
+    };
+
+    const restrictedProfile: UserProfile = {
+      uid: 'u-exec-1',
+      organizationId: 'LHSE',
+      departmentId: 'ADM-FIN',
+      category: 'USER',
+      roleTemplate: 'EXECUTIVE_USER',
+      displayName: 'Board Member',
+      email: 'exec@lhse.la',
+      departmentScopes: ['ADM-FIN'],
+      allowedModules: ['dashboard'],
+      canViewSensitive: false,
+      status: 'ACTIVE',
+      tokenVersion: 1,
+      mfaEnforced: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      version: 1
+    };
+
+    const restrictedCsv = buildExecutiveSummaryCsvExport({
+      dataset,
+      profile: restrictedProfile,
+      lang: 'en',
+      exportedAtIso: '2026-12-16T08:30:00Z'
+    });
+    expect(restrictedCsv.filename).toBe('LHSE_Executive_Metrics_adm-fin_2026-12-16.csv');
+    expect(restrictedCsv.headers).toHaveLength(5);
+    const payrollRowRestricted = restrictedCsv.rows.find((r) => r[1] === 'Authorized Net Payroll');
+    expect(String(payrollRowRestricted?.[2])).toContain('Masked');
+    expect(restrictedCsv.rows.some((r) => r[1] === 'ADM-FIN · Admin & Finance' && r[2] === 88.5)).toBe(true);
+    expect(restrictedCsv.rows.some((r) => r[1] === 'ADM-FIN · Admin & Finance' && r[2] === '85.0%')).toBe(true);
+
+    const authorizedCsv = buildExecutiveSummaryCsvExport({
+      dataset,
+      profile: { ...restrictedProfile, canViewSensitive: true },
+      lang: 'lo',
+      exportedAtIso: '2026-12-16T08:30:00Z'
+    });
+    const payrollRowAuthorized = authorizedCsv.rows.find((r) => String(r[1]).includes('ຍອດເງິນເດືອນ'));
+    expect(String(payrollRowAuthorized?.[2])).toContain('125,000,000');
+  });
+
+  it('resolves authorized departments, filters options, matches legacy department aliases, and aggregates headcounts for header quick-select switching', () => {
+    const units: OrganizationalUnit[] = [
+      {
+        id: 'u-dev',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        code: 'DEV',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກພັດທະນາໂຄງການ',
+        nameEn: 'Project Development',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'u-bod',
+        organizationId: 'LHSE',
+        departmentId: 'BOD',
+        code: 'BOD',
+        unitType: 'EXECUTIVE_MANAGEMENT',
+        isProvisionalCode: true,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ຄະນະອຳນວຍການ',
+        nameEn: 'Executive Board',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'u-bplan',
+        organizationId: 'LHSE',
+        departmentId: 'B-PLAN',
+        code: 'B-PLAN',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກແຜນການ ແລະ ທຸລະກິດ',
+        nameEn: 'Business & Planning',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const superScope = resolveAuthorizedDepartments(
+      { roleTemplate: 'SUPER_ADMIN', departmentId: 'ADM-FIN', departmentScopes: ['ADM-FIN'] },
+      units
+    );
+    expect(superScope.canSelectAll).toBe(true);
+    expect(superScope.canSwitchContext).toBe(true);
+    // Executive Management (BOD) sorted first, then departments alphabetically
+    expect(superScope.units.map((u) => u.code)).toEqual(['BOD', 'B-PLAN', 'DEV']);
+
+    const multiDeptAdminScope = resolveAuthorizedDepartments(
+      { roleTemplate: 'DEPARTMENT_ADMIN', departmentId: 'DEV', departmentScopes: ['DEV', 'BIZ-PLAN'] },
+      units
+    );
+    expect(multiDeptAdminScope.canSelectAll).toBe(false);
+    expect(multiDeptAdminScope.canSwitchContext).toBe(true);
+    expect(multiDeptAdminScope.units.map((u) => u.code)).toEqual(['B-PLAN', 'DEV']);
+
+    const singleUserScope = resolveAuthorizedDepartments(
+      { roleTemplate: 'EMPLOYEE_USER', departmentId: 'DEV', departmentScopes: ['DEV'] },
+      units
+    );
+    expect(singleUserScope.canSwitchContext).toBe(false);
+    expect(singleUserScope.units.map((u) => u.code)).toEqual(['DEV']);
+
+    // Search filtering matches code, English, and Lao names
+    expect(filterDepartmentOptions(superScope.units, 'plan').map((u) => u.code)).toEqual(['B-PLAN']);
+    expect(filterDepartmentOptions(superScope.units, 'ຄະນະ').map((u) => u.code)).toEqual(['BOD']);
+
+    // Legacy BIZ-PLAN <-> B-PLAN normalization across all module records
+    expect(matchesDepartmentScope('BIZ-PLAN', 'B-PLAN')).toBe(true);
+    expect(matchesDepartmentScope('DEV', 'ALL')).toBe(true);
+    expect(matchesDepartmentScope('DEV', 'B-PLAN')).toBe(false);
+
+    const records = [
+      { id: '1', departmentId: 'BIZ-PLAN' },
+      { id: '2', departmentId: 'DEV' },
+      { id: '3', departmentId: 'B-PLAN' }
+    ];
+    expect(filterRecordsByDepartment(records, 'B-PLAN').map((r) => r.id)).toEqual(['1', '3']);
+    expect(filterRecordsByDepartment(records, 'ALL')).toHaveLength(3);
+
+    // Trigger summary labels
+    const allTrigger = formatSelectedDepartmentTrigger('ALL', superScope.units, 'en');
+    expect(allTrigger.isFiltered).toBe(false);
+    expect(allTrigger.shortCode).toBe('All Depts');
+
+    const filteredTrigger = formatSelectedDepartmentTrigger('B-PLAN', superScope.units, 'en');
+    expect(filteredTrigger.isFiltered).toBe(true);
+    expect(filteredTrigger.shortCode).toBe('B-PLAN');
+    expect(filteredTrigger.label).toBe('Business & Planning');
+
+    // Headcount aggregation ignores terminated/resigned and merges legacy aliases
+    const counts = computeDepartmentHeadcounts([
+      { departmentId: 'BIZ-PLAN', employmentStatus: 'ACTIVE' },
+      { departmentId: 'B-PLAN', employmentStatus: 'ON_LEAVE' },
+      { departmentId: 'B-PLAN', employmentStatus: 'TERMINATED' },
+      { departmentId: 'DEV', employmentStatus: 'ACTIVE' }
+    ]);
+    expect(counts['B-PLAN']).toBe(2);
+    expect(counts['DEV']).toBe(1);
+  });
+
+  it('computes departmental headcount and deduplicated attendance rate breakdown across 13 LHSE divisions', () => {
+    expect(classifyAttendanceHealth(96, true, 5)).toBe('EXCELLENT');
+    expect(classifyAttendanceHealth(90, true, 5)).toBe('ON_TARGET');
+    expect(classifyAttendanceHealth(82, true, 5)).toBe('WATCH');
+    expect(classifyAttendanceHealth(60, true, 5)).toBe('CRITICAL');
+    expect(classifyAttendanceHealth(0, false, 5)).toBe('NO_DATA');
+
+    const divisionCodes = [
+      'BOD',
+      'ADM-FIN',
+      'B-PLAN',
+      'DEV',
+      'OP-MGT',
+      'AUDIT',
+      'FIN-ACC',
+      'HR-ORG',
+      'IT-DIG',
+      'LEGAL',
+      'PROC-LOG',
+      'ENV-SOC',
+      'ENG-TEC'
+    ];
+
+    const units: OrganizationalUnit[] = divisionCodes.map((code, idx) => ({
+      id: `unit-${code}`,
+      organizationId: 'LHSE',
+      departmentId: code,
+      code,
+      unitType: idx === 0 ? 'EXECUTIVE_MANAGEMENT' : 'DEPARTMENT',
+      isProvisionalCode: idx === 0,
+      approvalStatus: 'APPROVED',
+      nameLo: `ໜ່ວຍງານ ${code}`,
+      nameEn: `Division ${code}`,
+      status: 'ACTIVE',
+      createdAt: '2026-01-01T00:00:00Z',
+      createdBy: 'u1',
+      version: 1
+    }));
+
+    const employees: EmployeeRecord[] = [
+      {
+        id: 'e-adm-1',
+        employeeCode: 'LHSE-001',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ພະນັກງານ 1',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'e-adm-2',
+        employeeCode: 'LHSE-002',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ພະນັກງານ 2',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'e-adm-term',
+        employeeCode: 'LHSE-003',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ພະນັກງານ ລາອອກ',
+        employmentStatus: 'TERMINATED',
+        accountStatus: 'DISABLED',
+        status: 'ARCHIVED',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'e-dev-1',
+        employeeCode: 'LHSE-004',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ພະນັກງານ ພັດທະນາ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const attendanceEvents: AttendanceEventRecord[] = [
+      // Day 1 (2026-12-15): ADM-FIN e-adm-1 has BOTH CHECK_IN and CHECK_OUT -> counts as 1 present day, not 2!
+      {
+        id: 'att-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-adm-1',
+        eventType: 'CHECK_IN',
+        eventTimestamp: '2026-12-15T01:00:00Z',
+        workDate: '2026-12-15',
+        sourceMethod: 'WEB',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k1',
+        createdAt: '2026-12-15T01:00:00Z',
+        createdBy: 'u1'
+      },
+      {
+        id: 'att-2',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-adm-1',
+        eventType: 'CHECK_OUT',
+        eventTimestamp: '2026-12-15T10:00:00Z',
+        workDate: '2026-12-15',
+        sourceMethod: 'WEB',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k2',
+        createdAt: '2026-12-15T10:00:00Z',
+        createdBy: 'u1'
+      },
+      // Day 1: ADM-FIN e-adm-2 was LATE (still present, affects on-time rate)
+      {
+        id: 'att-3',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-adm-2',
+        eventType: 'CHECK_IN',
+        eventTimestamp: '2026-12-15T01:45:00Z',
+        workDate: '2026-12-15',
+        sourceMethod: 'QR',
+        attendanceStatus: 'LATE',
+        idempotencyKey: 'k3',
+        createdAt: '2026-12-15T01:45:00Z',
+        createdBy: 'u1'
+      },
+      // Day 2 (2026-12-16 = today): e-adm-1 PRESENT, e-adm-2 ABSENT (must not count as present), e-dev-1 PRESENT
+      {
+        id: 'att-4',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-adm-1',
+        eventType: 'CHECK_IN',
+        eventTimestamp: '2026-12-16T01:00:00Z',
+        workDate: '2026-12-16',
+        sourceMethod: 'WEB',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k4',
+        createdAt: '2026-12-16T01:00:00Z',
+        createdBy: 'u1'
+      },
+      {
+        id: 'att-5',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-adm-2',
+        eventType: 'CHECK_IN',
+        eventTimestamp: '2026-12-16T01:00:00Z',
+        workDate: '2026-12-16',
+        sourceMethod: 'WEB',
+        attendanceStatus: 'ABSENT',
+        idempotencyKey: 'k5',
+        createdAt: '2026-12-16T01:00:00Z',
+        createdBy: 'u1'
+      },
+      {
+        id: 'att-6',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        employeeId: 'e-dev-1',
+        eventType: 'CHECK_IN',
+        eventTimestamp: '2026-12-16T01:00:00Z',
+        workDate: '2026-12-16',
+        sourceMethod: 'ZKTECO_K50',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k6',
+        createdAt: '2026-12-16T01:00:00Z',
+        createdBy: 'u1'
+      }
+    ];
+
+    const res30d = buildDepartmentalBreakdown({
+      units,
+      employees,
+      attendanceEvents,
+      selectedDepartment: 'ALL',
+      windowKey: '30D',
+      sortBy: 'HEADCOUNT',
+      lang: 'en',
+      todayIso: '2026-12-16'
+    });
+
+    expect(res30d.rows).toHaveLength(13);
+    expect(res30d.observedWorkdays).toBe(2);
+    expect(res30d.summary.divisionCount).toBe(13);
+    expect(res30d.summary.totalActiveHeadcount).toBe(3);
+
+    // ADM-FIN: 2 active staff, 2 observed workdays -> expected 4 staff-days; present 3 (day1 e1, day1 e2 late, day2 e1) -> 75.0%
+    const admRow = res30d.rows.find((r) => r.departmentCode === 'ADM-FIN')!;
+    expect(admRow.activeHeadcount).toBe(2);
+    expect(admRow.totalHeadcount).toBe(3);
+    expect(admRow.presentEmployeeDays).toBe(3);
+    expect(admRow.expectedEmployeeDays).toBe(4);
+    expect(admRow.attendanceRatePct).toBe(75);
+    expect(admRow.lateEventDays).toBe(1);
+    expect(admRow.onTimeRatePct).toBe(66.7);
+    expect(admRow.todayPresentCount).toBe(1);
+    expect(admRow.healthTier).toBe('WATCH');
+
+    // DEV: 1 active staff, 2 observed workdays -> expected 2 staff-days; present 1 -> 50.0%
+    const devRow = res30d.rows.find((r) => r.departmentCode === 'DEV')!;
+    expect(devRow.attendanceRatePct).toBe(50);
+    expect(devRow.healthTier).toBe('CRITICAL');
+
+    // TODAY window: DEV is 1/1 = 100%, ADM-FIN is 1/2 = 50%
+    const resToday = buildDepartmentalBreakdown({
+      units,
+      employees,
+      attendanceEvents,
+      selectedDepartment: 'ALL',
+      windowKey: 'TODAY',
+      sortBy: 'ATTENDANCE',
+      lang: 'en',
+      todayIso: '2026-12-16'
+    });
+    expect(resToday.rows[0].departmentCode).toBe('DEV');
+    expect(resToday.rows[0].attendanceRatePct).toBe(100);
+    expect(resToday.summary.topDivisionCode).toBe('DEV');
+    expect(resToday.summary.divisionsMeetingTarget).toBe(1);
+  });
+
+  it('computes monthly and quarterly departmental leave utilization trends with balance reconciliation and pending toggles', () => {
+    expect(classifyLeavePace(90, 20, 2)).toBe('HIGH_USAGE');
+    expect(classifyLeavePace(55, 20, 2)).toBe('ON_PACE');
+    expect(classifyLeavePace(20, 20, 2)).toBe('UNDER_UTILIZED');
+    expect(classifyLeavePace(0, 0, 0)).toBe('NO_DATA');
+
+    const units: OrganizationalUnit[] = [
+      {
+        id: 'u-adm',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        code: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ບໍລິຫານ-ການເງິນ',
+        nameEn: 'Admin & Finance',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'u-dev',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        code: 'DEV',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພັດທະນາ',
+        nameEn: 'Development',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const employees: EmployeeRecord[] = [
+      {
+        id: 'e1',
+        employeeCode: 'LHSE-001',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ນາງ ກ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'e2',
+        employeeCode: 'LHSE-002',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ທ້າວ ຂ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const leaveTypes: LeaveTypeRecord[] = [
+      {
+        id: 'lt-annual',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        code: 'ANNUAL',
+        nameLo: 'ລາພັກປະຈຳປີ',
+        nameEn: 'Annual Leave',
+        annualEntitlementDays: 20,
+        allowPartialDay: true,
+        approvalStatus: 'APPROVED',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const leaveRequests: LeaveRequestRecord[] = [
+      {
+        id: 'lr-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e1',
+        leaveTypeId: 'lt-annual',
+        startDate: '2026-02-10',
+        endDate: '2026-02-13',
+        daysRequested: 4,
+        isPartialDay: false,
+        reason: 'Family',
+        status: 'APPROVED',
+        createdAt: '2026-02-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'lr-2',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e1',
+        leaveTypeId: 'lt-annual',
+        startDate: '2026-04-12',
+        endDate: '2026-04-17',
+        daysRequested: 6,
+        isPartialDay: false,
+        reason: 'Lao New Year',
+        status: 'APPROVED',
+        createdAt: '2026-04-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'lr-3-pending',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e1',
+        leaveTypeId: 'lt-annual',
+        startDate: '2026-11-05',
+        endDate: '2026-11-12',
+        daysRequested: 8,
+        isPartialDay: false,
+        reason: 'Pending Year-End',
+        status: 'SUBMITTED',
+        createdAt: '2026-10-20T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'lr-4-dev',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        employeeId: 'e2',
+        leaveTypeId: 'lt-annual',
+        startDate: '2026-04-14',
+        endDate: '2026-04-15',
+        daysRequested: 2,
+        isPartialDay: false,
+        reason: 'Rest',
+        status: 'APPROVED',
+        createdAt: '2026-04-02T00:00:00Z',
+        createdBy: 'u2',
+        version: 1
+      }
+    ];
+
+    const monthlyApproved = buildDepartmentalLeaveTrends({
+      units,
+      employees,
+      leaveTypes,
+      leaveRequests,
+      leaveBalances: [],
+      selectedDepartment: 'ALL',
+      selectedYear: 2026,
+      granularity: 'MONTHLY',
+      metricMode: 'CUMULATIVE_RATE',
+      includePending: false,
+      lang: 'en'
+    });
+
+    expect(monthlyApproved.points).toHaveLength(12);
+    // ADM-FIN: 4d in Feb (20%), +6d in Apr -> 10d / 20d = 50%
+    expect(monthlyApproved.points[1]['ADM-FIN']).toBe(20);
+    expect(monthlyApproved.points[3]['ADM-FIN']).toBe(50);
+    expect(monthlyApproved.points[11]['ADM-FIN']).toBe(50);
+    // Peak month is April (6d ADM-FIN + 2d DEV = 8d)
+    expect(monthlyApproved.summary.peakPeriodLabel).toBe('April 2026');
+    expect(monthlyApproved.summary.peakPeriodDays).toBe(8);
+    expect(monthlyApproved.summary.highestDeptCode).toBe('ADM-FIN');
+    expect(monthlyApproved.summary.highestDeptRatePct).toBe(50);
+    expect(monthlyApproved.summary.totalPendingDays).toBe(8);
+
+    // Quarterly with pending included: ADM-FIN reaches 18/20 = 90% (HIGH_USAGE) in Q4
+    const quarterlyWithPending = buildDepartmentalLeaveTrends({
+      units,
+      employees,
+      leaveTypes,
+      leaveRequests,
+      leaveBalances: [],
+      selectedDepartment: 'ALL',
+      selectedYear: 2026,
+      granularity: 'QUARTERLY',
+      metricMode: 'CUMULATIVE_RATE',
+      includePending: true,
+      lang: 'en'
+    });
+    expect(quarterlyWithPending.points).toHaveLength(4);
+    expect(quarterlyWithPending.points[0]['ADM-FIN']).toBe(20); // Q1: 4/20
+    expect(quarterlyWithPending.points[1]['ADM-FIN']).toBe(50); // Q2: 10/20
+    expect(quarterlyWithPending.points[3]['ADM-FIN']).toBe(90); // Q4: 18/20
+    expect(quarterlyWithPending.summary.highUsageDeptCount).toBe(1);
+    expect(quarterlyWithPending.summary.underUtilizedDeptCount).toBe(1);
+  });
+
+  it('computes weekly attendance heatmap calendar across LHSE offices and detects peak absenteeism days', () => {
+    expect(
+      classifyAbsenteeismIntensity({
+        ratePct: 25,
+        hasActivityData: true,
+        isFuture: false,
+        isHoliday: false,
+        isWeekend: false
+      })
+    ).toBe('PEAK');
+    expect(
+      classifyAbsenteeismIntensity({
+        ratePct: 14,
+        hasActivityData: true,
+        isFuture: false,
+        isHoliday: false,
+        isWeekend: false
+      })
+    ).toBe('ELEVATED');
+    expect(
+      classifyAbsenteeismIntensity({
+        ratePct: 0,
+        hasActivityData: false,
+        isFuture: false,
+        isHoliday: true,
+        isWeekend: false
+      })
+    ).toBe('HOLIDAY');
+
+    const units: OrganizationalUnit[] = [
+      {
+        id: 'ADM-FIN',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        code: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ບໍລິຫານ-ການເງິນ',
+        nameEn: 'Admin & Finance',
+        officeLocation: 'Vientiane Capital HQ',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'DEV',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        code: 'DEV',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພັດທະນາໂຄງການ',
+        nameEn: 'Project Development',
+        officeLocation: 'Savannakhet Branch',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const offices: OfficeRecord[] = [
+      {
+        id: 'off-hq',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        code: 'VTE-HQ',
+        nameLo: 'ສຳນັກງານໃຫຍ່ ນະຄອນຫຼວງວຽງຈັນ',
+        nameEn: 'Vientiane Capital HQ',
+        address: 'Vientiane Capital',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'off-svk',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        code: 'SVK-BR',
+        nameLo: 'ສາຂາ ສະຫວັນນະເຂດ',
+        nameEn: 'Savannakhet Branch',
+        address: 'Savannakhet Province',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const employees: EmployeeRecord[] = [
+      {
+        id: 'e1',
+        employeeCode: 'LHSE-001',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ນາງ ກ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'e2',
+        employeeCode: 'LHSE-002',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ທ້າວ ຂ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'e3',
+        employeeCode: 'LHSE-003',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ນາງ ຄ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'e4',
+        employeeCode: 'LHSE-004',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ທ້າວ ງ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    // Monday 2026-12-14: e1 PRESENT, e2 approved leave, e3 & e4 unexcused absent -> 3/4 = 75% away (50% unexcused)
+    // Tuesday 2026-12-15: e1, e2, e3, e4 all PRESENT -> 0% absent
+    // Wednesday 2026-12-16: Holiday
+    const attendanceEvents: AttendanceEventRecord[] = [
+      {
+        id: 'att-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e1',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'WEB',
+        eventTimestamp: '2026-12-14T01:00:00Z',
+        workDate: '2026-12-14',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k1',
+        createdAt: '2026-12-14T01:00:00Z',
+        createdBy: 'u1'
+      },
+      {
+        id: 'att-2',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e1',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'WEB',
+        eventTimestamp: '2026-12-15T01:00:00Z',
+        workDate: '2026-12-15',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k2',
+        createdAt: '2026-12-15T01:00:00Z',
+        createdBy: 'u1'
+      },
+      {
+        id: 'att-3',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e2',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'WEB',
+        eventTimestamp: '2026-12-15T01:02:00Z',
+        workDate: '2026-12-15',
+        attendanceStatus: 'LATE',
+        idempotencyKey: 'k3',
+        createdAt: '2026-12-15T01:02:00Z',
+        createdBy: 'u1'
+      },
+      {
+        id: 'att-4',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        employeeId: 'e3',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'WEB',
+        eventTimestamp: '2026-12-15T01:00:00Z',
+        workDate: '2026-12-15',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k4',
+        createdAt: '2026-12-15T01:00:00Z',
+        createdBy: 'u1'
+      },
+      {
+        id: 'att-5',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        employeeId: 'e4',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'WEB',
+        eventTimestamp: '2026-12-15T01:00:00Z',
+        workDate: '2026-12-15',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k5',
+        createdAt: '2026-12-15T01:00:00Z',
+        createdBy: 'u1'
+      }
+    ];
+
+    const leaveRequests: LeaveRequestRecord[] = [
+      {
+        id: 'lr-mon',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e2',
+        leaveTypeId: 'lt-annual',
+        startDate: '2026-12-14',
+        endDate: '2026-12-14',
+        daysRequested: 1,
+        isPartialDay: false,
+        reason: 'Personal',
+        status: 'APPROVED',
+        createdAt: '2026-12-10T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const holidays: HolidayRecord[] = [
+      {
+        id: 'hol-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        holidayDate: '2026-12-16',
+        nameLo: 'ວັນພັກພິເສດ',
+        nameEn: 'Special Holiday',
+        calendarScope: 'ORGANIZATION',
+        verifiedByHr: true,
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1'
+      }
+    ];
+
+    const totalAway = buildWeeklyAttendanceHeatmap({
+      units,
+      offices,
+      employees,
+      attendanceEvents,
+      leaveRequests,
+      holidays,
+      selectedDepartment: 'ALL',
+      selectedOfficeId: 'ALL',
+      weeksCount: 4,
+      basis: 'TOTAL_AWAY',
+      lang: 'en',
+      todayIso: '2026-12-17'
+    });
+
+    expect(totalAway.weeks).toHaveLength(4);
+    expect(totalAway.officeOptions).toHaveLength(2);
+    expect(totalAway.summary.observedWorkdays).toBe(2);
+    expect(totalAway.summary.peakDayIso).toBe('2026-12-14');
+    expect(totalAway.summary.peakDayRatePct).toBe(75);
+    expect(totalAway.summary.peakDayAbsentCount).toBe(3);
+    expect(totalAway.summary.peakWeekdayLabel).toBe('Monday');
+    expect(totalAway.summary.highestImpactOfficeCode).toBe('SVK-BR');
+
+    const lastWeek = totalAway.weeks[3];
+    const wedCell = lastWeek.days[2];
+    expect(wedCell.dateIso).toBe('2026-12-16');
+    expect(wedCell.tier).toBe('HOLIDAY');
+    expect(wedCell.holidayName).toBe('Special Holiday');
+
+    // Unexcused-only mode excludes e2's approved leave on 2026-12-14 -> 2/4 = 50%
+    const unexcusedOnly = buildWeeklyAttendanceHeatmap({
+      units,
+      offices,
+      employees,
+      attendanceEvents,
+      leaveRequests,
+      holidays,
+      selectedDepartment: 'ALL',
+      selectedOfficeId: 'ALL',
+      weeksCount: 4,
+      basis: 'UNEXCUSED_ONLY',
+      lang: 'en',
+      todayIso: '2026-12-17'
+    });
+    expect(unexcusedOnly.summary.peakDayRatePct).toBe(50);
+    expect(unexcusedOnly.summary.peakDayAbsentCount).toBe(2);
+
+    // Filter strictly to Savannakhet Branch (2 staff: both absent Mon 100%, both present Tue 0% -> avg 50%)
+    const svkOnly = buildWeeklyAttendanceHeatmap({
+      units,
+      offices,
+      employees,
+      attendanceEvents,
+      leaveRequests,
+      holidays,
+      selectedDepartment: 'ALL',
+      selectedOfficeId: 'off-svk',
+      weeksCount: 4,
+      basis: 'TOTAL_AWAY',
+      lang: 'en',
+      todayIso: '2026-12-17'
+    });
+    expect(svkOnly.summary.scopedHeadcount).toBe(2);
+    expect(svkOnly.summary.peakDayRatePct).toBe(100);
+    expect(svkOnly.summary.avgAbsenteeismRatePct).toBe(50);
+
+    // Verify official Hongsa Fly Ash Business Office LHSE maps FLY-ASH while other HQ units consolidate into VTE-HQ
+    const hongsaUnits: OrganizationalUnit[] = [
+      {
+        id: 'ADM-FIN',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        code: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກບໍລິຫານບັນຊີການເງິນ',
+        nameEn: 'Admin & Finance',
+        officeLocation: 'Vientiane Capital HQ',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'B-PLAN',
+        organizationId: 'LHSE',
+        departmentId: 'B-PLAN',
+        code: 'B-PLAN',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກທຸລະກິດແຜນການ',
+        nameEn: 'Business & Planning',
+        officeLocation: 'Vientiane Capital HQ',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'FLY-ASH',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        code: 'FLY-ASH',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກທຸລະກິດຂີ້ເທົ່າລອຍ',
+        nameEn: 'Fly Ash Business Department',
+        officeLocation: 'ສຳນັກງານທຸລະກິດຂີ້ເທົ່າລອຍຫົງສາ LHSE (ບ້ານໂພນຈັນ, ເມືອງຫົງສາ, ແຂວງໄຊຍະບູລີ)',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+    const hongsaOffices: OfficeRecord[] = [
+      {
+        id: 'off-lhse-hq',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        code: 'VTE-HQ',
+        nameLo: 'ສຳນັກງານໃຫຍ່ ລັດວິສາຫະກິດຖືຮຸ້ນລາວ (LHSE)',
+        nameEn: 'LHSE Vientiane Capital HQ',
+        address: 'ນະຄອນຫຼວງວຽງຈັນ',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'off-flyash-hongsa',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        code: 'HGS-FA',
+        nameLo: 'ສຳນັກງານທຸລະກິດຂີ້ເທົ່າລອຍຫົງສາ LHSE',
+        nameEn: 'LHSE Hongsa Fly Ash Business Office',
+        address: 'ບ້ານໂພນຈັນ, ເມືອງຫົງສາ, ແຂວງໄຊຍະບູລີ',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+    const hongsaHeatmap = buildWeeklyAttendanceHeatmap({
+      units: hongsaUnits,
+      offices: hongsaOffices,
+      employees: [
+        { ...employees[0], departmentId: 'ADM-FIN' },
+        { ...employees[1], departmentId: 'B-PLAN' },
+        { ...employees[2], departmentId: 'FLY-ASH' }
+      ],
+      attendanceEvents: [],
+      weeksCount: 4,
+      lang: 'lo',
+      todayIso: '2026-12-17'
+    });
+    expect(hongsaHeatmap.officeOptions).toHaveLength(2);
+    const hgsOffice = hongsaHeatmap.officeOptions.find((o) => o.officeCode === 'HGS-FA');
+    const hqOffice = hongsaHeatmap.officeOptions.find((o) => o.officeCode === 'VTE-HQ');
+    expect(hgsOffice?.officeName).toBe('ສຳນັກງານທຸລະກິດຂີ້ເທົ່າລອຍຫົງສາ LHSE');
+    expect(hgsOffice?.address).toBe('ບ້ານໂພນຈັນ, ເມືອງຫົງສາ, ແຂວງໄຊຍະບູລີ');
+    expect(hgsOffice?.headcount).toBe(1);
+    expect(hqOffice?.headcount).toBe(2);
+  });
+
+  it('resolves multi-office LHSE GPS geofences including Hongsa Fly Ash Business Office and auto-matches nearest office', () => {
+    // Empty Firestore collection still resolves official Vientiane HQ + Hongsa Fly Ash defaults
+    const defaults = resolveOfficeGeofences([]);
+    expect(defaults).toHaveLength(2);
+    expect(defaults.map((g) => g.id)).toEqual(['geo-lhse-hq', 'geo-lhse-hongsa-flyash']);
+
+    const hongsa = defaults.find((g) => g.id === 'geo-lhse-hongsa-flyash')!;
+    expect(hongsa.officeCode).toBe('HGS-FA');
+    expect(hongsa.departmentId).toBe('FLY-ASH');
+    expect(hongsa.nameLo).toContain('ສຳນັກງານທຸລະກິດຂີ້ເທົ່າລອຍຫົງສາ LHSE');
+    expect(hongsa.nameLo).toContain('ບ້ານໂພນຈັນ');
+    expect(hongsa.latitude).toBeCloseTo(19.671134, 6);
+    expect(hongsa.longitude).toBeCloseTo(101.271004, 6);
+    expect(hongsa.radiusMeters).toBe(300);
+
+    // Persisted HR edits override default radius/coords while keeping inactive geofences hidden
+    const resolvedWithOverrides = resolveOfficeGeofences([
+      {
+        id: 'geo-lhse-hongsa-flyash',
+        departmentId: 'FLY-ASH',
+        nameLo: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.nameLo,
+        nameEn: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.nameEn,
+        latitude: 19.671134,
+        longitude: 101.271004,
+        radiusMeters: 450,
+        status: 'ACTIVE',
+        version: 2
+      },
+      {
+        id: 'geo-archived-site',
+        departmentId: 'DEV',
+        nameLo: 'Archived Site',
+        nameEn: 'Archived Site',
+        latitude: 18.0,
+        longitude: 102.0,
+        radiusMeters: 150,
+        status: 'INACTIVE'
+      }
+    ]);
+    expect(resolvedWithOverrides).toHaveLength(2);
+    const updatedHongsa = resolvedWithOverrides.find((g) => g.id === 'geo-lhse-hongsa-flyash')!;
+    expect(updatedHongsa.radiusMeters).toBe(450);
+    expect(updatedHongsa.version).toBe(2);
+
+    // Nearest-office auto-matching inside Hongsa Fly Ash perimeter (exact Google Maps pin in Ban Phonechan, Hongsa)
+    const inHongsa = findNearestOfficeGeofence(19.6712, 101.2711, resolvedWithOverrides);
+    expect(inHongsa).not.toBeNull();
+    expect(inHongsa!.geofence.id).toBe('geo-lhse-hongsa-flyash');
+    expect(inHongsa!.withinFence).toBe(true);
+    expect(inHongsa!.distanceMeters).toBeLessThanOrEqual(50);
+
+    // Nearest-office auto-matching inside Vientiane HQ perimeter
+    const inVientiane = findNearestOfficeGeofence(
+      LHSE_HQ_GEOFENCE_DEFAULT.latitude + 0.0005,
+      LHSE_HQ_GEOFENCE_DEFAULT.longitude,
+      resolvedWithOverrides
+    );
+    expect(inVientiane).not.toBeNull();
+    expect(inVientiane!.geofence.id).toBe('geo-lhse-hq');
+    expect(inVientiane!.withinFence).toBe(true);
+
+    // Far away outside both fences still returns nearest office with withinFence=false
+    const outsideBoth = findNearestOfficeGeofence(19.9, 101.5, resolvedWithOverrides);
+    expect(outsideBoth).not.toBeNull();
+    expect(outsideBoth!.geofence.id).toBe('geo-lhse-hongsa-flyash');
+    expect(outsideBoth!.withinFence).toBe(false);
+  });
+
+  it('builds departmental KPI performance ranking leaderboard with rank changes, tie-breaking, sort modes, and final-approved filtering', () => {
+    expect(classifyLeaderboardTier(null, null)).toBe('UNRATED');
+    expect(classifyLeaderboardTier(92, 1)).toBe('TOP_PERFORMER');
+    expect(classifyLeaderboardTier(88, 2)).toBe('EXCELLENT');
+    expect(classifyLeaderboardTier(79, 3)).toBe('ON_TARGET');
+    expect(classifyLeaderboardTier(65, 4)).toBe('NEEDS_ATTENTION');
+    expect(classifyLeaderboardTier(52, 5)).toBe('CRITICAL');
+
+    const units: OrganizationalUnit[] = [
+      {
+        id: 'ADM-FIN',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        code: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກບໍລິຫານ-ການເງິນ',
+        nameEn: 'Admin & Finance',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'DEV',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        code: 'DEV',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກພັດທະນາ',
+        nameEn: 'Development',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'FLY-ASH',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        code: 'FLY-ASH',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກທຸລະກິດຂີ້ເທົ່າລອຍ',
+        nameEn: 'Fly Ash Business',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'AUDIT',
+        organizationId: 'LHSE',
+        departmentId: 'AUDIT',
+        code: 'AUDIT',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກກວດກາພາຍໃນ',
+        nameEn: 'Internal Audit',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const employees: EmployeeRecord[] = [
+      {
+        id: 'emp-adm-1',
+        employeeCode: 'LHSE-101',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ນາງ ກ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'emp-adm-2',
+        employeeCode: 'LHSE-102',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ທ້າວ ຂ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'emp-dev-1',
+        employeeCode: 'LHSE-201',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ທ້າວ ຄ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'emp-fa-1',
+        employeeCode: 'LHSE-301',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ທ້າວ ງ',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const kpiEvaluations: KpiEvaluationRecord[] = [
+      // Prior cycle 2026-Q1: ADM-FIN #1 (88), DEV #2 (80), FLY-ASH #3 (74)
+      {
+        id: 'lb-adm-q1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'emp-adm-1',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q1',
+        indicators: [],
+        weightedScore: 88,
+        status: 'FINAL_APPROVED',
+        createdAt: '2026-03-20T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'lb-dev-q1',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        employeeId: 'emp-dev-1',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q1',
+        indicators: [],
+        weightedScore: 80,
+        status: 'FINAL_APPROVED',
+        createdAt: '2026-03-21T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'lb-fa-q1',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        employeeId: 'emp-fa-1',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q1',
+        indicators: [],
+        weightedScore: 74,
+        status: 'FINAL_APPROVED',
+        createdAt: '2026-03-22T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      // Current cycle 2026-Q2: FLY-ASH surges to #1 (92, +18, rankChange +2),
+      // ADM-FIN #2 (86, -2, rankChange -1), DEV #3 (86, +6, lower approval rate tie-breaker -> #3!)
+      {
+        id: 'lb-fa-q2',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        employeeId: 'emp-fa-1',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q2',
+        indicators: [],
+        weightedScore: 92,
+        status: 'FINAL_APPROVED',
+        createdAt: '2026-06-20T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'lb-adm-q2',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'emp-adm-1',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q2',
+        indicators: [],
+        weightedScore: 86,
+        status: 'FINAL_APPROVED',
+        createdAt: '2026-06-21T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'lb-dev-q2',
+        organizationId: 'LHSE',
+        departmentId: 'DEV',
+        employeeId: 'emp-dev-1',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q2',
+        indicators: [],
+        weightedScore: 86,
+        status: 'SUPERVISOR_REVIEW',
+        createdAt: '2026-06-22T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      // Draft evaluation ignored
+      {
+        id: 'lb-draft',
+        organizationId: 'LHSE',
+        departmentId: 'AUDIT',
+        employeeId: 'emp-aud-1',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q2',
+        indicators: [],
+        weightedScore: 99,
+        status: 'DRAFT',
+        createdAt: '2026-06-23T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const latest = buildDepartmentalKpiLeaderboard({
+      units,
+      employees,
+      kpiEvaluations,
+      selectedDepartment: 'ALL',
+      selectedCycle: 'LATEST',
+      finalApprovedOnly: false,
+      sortBy: 'RANK',
+      lang: 'en'
+    });
+
+    expect(latest.rows).toHaveLength(4);
+    expect(latest.topThree.map((r) => r.departmentId)).toEqual(['FLY-ASH', 'ADM-FIN', 'DEV']);
+
+    const fa = latest.rows[0];
+    const adm = latest.rows[1];
+    const dev = latest.rows[2];
+    const audit = latest.rows[3];
+
+    expect(fa.rank).toBe(1);
+    expect(fa.previousRank).toBe(3);
+    expect(fa.rankChange).toBe(2);
+    expect(fa.delta).toBe(18);
+    expect(fa.tier).toBe('TOP_PERFORMER');
+    expect(fa.coveragePct).toBe(100);
+
+    // ADM-FIN & DEV tie at 86, ADM-FIN wins tie-breaker on 100% approvedRatePct vs DEV's 0%
+    expect(adm.rank).toBe(2);
+    expect(adm.rankChange).toBe(-1);
+    expect(adm.coveragePct).toBe(50); // 1 of 2 active staff evaluated
+    expect(dev.rank).toBe(3);
+    expect(dev.rankChange).toBe(-1);
+
+    // AUDIT has only DRAFT so remains unrated at bottom
+    expect(audit.rank).toBeNull();
+    expect(audit.tier).toBe('UNRATED');
+
+    // Org average across rated 3 evals = (92 + 86 + 86) / 3 = 88.0
+    expect(latest.summary.orgAverageScore).toBe(88);
+    expect(fa.vsOrgAvg).toBe(4);
+    expect(latest.summary.topDivisionCode).toBe('FLY-ASH');
+    expect(latest.summary.mostImprovedCode).toBe('FLY-ASH');
+    expect(latest.summary.mostImprovedDelta).toBe(18);
+
+    // Final-approved-only excludes DEV's SUPERVISOR_REVIEW in 2026-Q2 (falls back to 2026-Q1 in LATEST mode or unrated in explicit cycle)
+    const explicitApprovedQ2 = buildDepartmentalKpiLeaderboard({
+      units,
+      employees,
+      kpiEvaluations,
+      selectedDepartment: 'ALL',
+      selectedCycle: '2026-Q2',
+      finalApprovedOnly: true,
+      sortBy: 'RANK',
+      lang: 'en'
+    });
+    expect(explicitApprovedQ2.summary.ratedDivisionCount).toBe(2);
+    expect(explicitApprovedQ2.rows.find((r) => r.departmentId === 'DEV')?.rank).toBeNull();
+
+    // Sort by COVERAGE puts 100% coverage divisions ahead of 50% ADM-FIN
+    const byCoverage = buildDepartmentalKpiLeaderboard({
+      units,
+      employees,
+      kpiEvaluations,
+      selectedDepartment: 'ALL',
+      selectedCycle: '2026-Q2',
+      finalApprovedOnly: false,
+      sortBy: 'COVERAGE',
+      lang: 'en'
+    });
+    expect(byCoverage.rows[0].coveragePct).toBe(100);
+    expect(byCoverage.rows[2].departmentId).toBe('ADM-FIN');
+    expect(byCoverage.rows[2].coveragePct).toBe(50);
+  });
+
+  it('auto-calculates leave request days from start date to end date excluding weekends/holidays with half-day and calendar modes', () => {
+    const holidays: HolidayRecord[] = [
+      {
+        id: 'hol-2026-12-02',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        holidayDate: '2026-12-02', // Wednesday (Lao National Day)
+        nameLo: 'ວັນຊາດ ສປປ ລາວ',
+        nameEn: 'Lao National Day',
+        calendarScope: 'ORGANIZATION',
+        verifiedByHr: true,
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1'
+      }
+    ];
+
+    // Single weekday = 1 day, half-day = 0.5 day
+    const singleDay = calculateLeaveRequestDays({
+      startDate: '2026-12-01',
+      endDate: '2026-12-01',
+      holidays
+    });
+    expect(singleDay.isValidRange).toBe(true);
+    expect(singleDay.calendarDays).toBe(1);
+    expect(singleDay.requestedDays).toBe(1);
+
+    const halfDay = calculateLeaveRequestDays({
+      startDate: '2026-12-01',
+      endDate: '2026-12-01',
+      holidays,
+      isHalfDay: true
+    });
+    expect(halfDay.requestedDays).toBe(0.5);
+
+    // Tue Dec 1 -> Mon Dec 7 (7 calendar days: 2 weekend days Sat/Sun + 1 holiday Wed Dec 2 = 4 working days)
+    const crossWeekendAndHoliday = calculateLeaveRequestDays({
+      startDate: '2026-12-01',
+      endDate: '2026-12-07',
+      holidays,
+      excludeNonWorkingDays: true
+    });
+    expect(crossWeekendAndHoliday.isValidRange).toBe(true);
+    expect(crossWeekendAndHoliday.calendarDays).toBe(7);
+    expect(crossWeekendAndHoliday.weekendDays).toBe(2);
+    expect(crossWeekendAndHoliday.holidayDays).toBe(1);
+    expect(crossWeekendAndHoliday.workingDays).toBe(4);
+    expect(crossWeekendAndHoliday.requestedDays).toBe(4);
+
+    // Calendar-day mode (e.g., Maternity leave) counts all 7 inclusive days
+    const calendarMode = calculateLeaveRequestDays({
+      startDate: '2026-12-01',
+      endDate: '2026-12-07',
+      holidays,
+      excludeNonWorkingDays: false
+    });
+    expect(calendarMode.requestedDays).toBe(7);
+
+    // Invalid range (end before start) returns 0 and isValidRange = false
+    const invalid = calculateLeaveRequestDays({
+      startDate: '2026-12-10',
+      endDate: '2026-12-05',
+      holidays
+    });
+    expect(invalid.isValidRange).toBe(false);
+    expect(invalid.requestedDays).toBe(0);
+  });
+
+  it('powers Smart Notice audible tone patterns, Lao/English activity labels, settings sanitization, and deduplicated feed tracking', () => {
+    // Settings clamping & validation
+    const clamped = sanitizeSmartNoticeSettings({
+      soundEnabled: true,
+      volume: 2.5,
+      soundStyle: 'BELL_LOUD',
+      watchRemoteUpdates: false
+    });
+    expect(clamped.volume).toBe(1);
+    expect(clamped.soundStyle).toBe('BELL_LOUD');
+    expect(clamped.watchRemoteUpdates).toBe(false);
+
+    const lowClamped = sanitizeSmartNoticeSettings({ volume: -0.25 });
+    expect(lowClamped.volume).toBe(0);
+
+    // Distinct audible chime sequences across event kinds & styles
+    expect(getSmartNoticeTonePattern('success', 'SMART_CHIME')).toHaveLength(3);
+    expect(getSmartNoticeTonePattern('incoming', 'SMART_CHIME')).toHaveLength(4);
+    expect(getSmartNoticeTonePattern('error', 'SMART_CHIME')).toHaveLength(2);
+    expect(getSmartNoticeTonePattern('incoming', 'BELL_LOUD')).toHaveLength(3);
+    expect(getSmartNoticeTonePattern('success', 'EXECUTIVE_PING')).toHaveLength(2);
+
+    // Localized collection activity messages
+    const loLeave = formatCollectionActivityMessage('leave_requests', 'SAVE', 'lo');
+    expect(loLeave.category).toBe('LEAVE');
+    expect(loLeave.message).toContain('ຄຳຮ້ອງລາພັກ');
+
+    const enAttendance = formatCollectionActivityMessage('attendance_events', 'UPDATE', 'en');
+    expect(enAttendance.category).toBe('ATTENDANCE');
+    expect(enAttendance.message).toBe('Updated Attendance Check-In');
+
+    // Feed tracking, deduplication, and read-state transitions
+    clearSmartNoticeFeed();
+    const first = dispatchSmartNotice({
+      kind: 'success',
+      category: 'LEAVE',
+      message: 'ສົ່ງຄຳຮ້ອງລາພັກສຳເລັດແລ້ວ',
+      playSound: false
+    });
+    // Immediate identical duplicate is suppressed
+    dispatchSmartNotice({
+      kind: 'success',
+      category: 'LEAVE',
+      message: 'ສົ່ງຄຳຮ້ອງລາພັກສຳເລັດແລ້ວ',
+      playSound: false
+    });
+    expect(getSmartNoticeFeedSnapshot()).toHaveLength(1);
+    expect(getSmartNoticeFeedSnapshot()[0].isRead).toBe(false);
+
+    markSmartNoticeRead(first.id);
+    expect(getSmartNoticeFeedSnapshot()[0].isRead).toBe(true);
+
+    dispatchSmartNotice({
+      kind: 'incoming',
+      category: 'ATTENDANCE',
+      message: 'ມີການລົງເວລາ GPS ໃໝ່',
+      source: 'REMOTE',
+      playSound: false
+    });
+    expect(getSmartNoticeFeedSnapshot()).toHaveLength(2);
+    expect(getSmartNoticeFeedSnapshot()[0].isRead).toBe(false);
+
+    markAllSmartNoticesRead();
+    expect(getSmartNoticeFeedSnapshot().every((item) => item.isRead)).toBe(true);
+
+    // Pop-up subscriber receives activity pop-ups when showPopup is true, and respects toggle off
+    const receivedPopups: string[] = [];
+    const unsubPop = subscribeSmartNoticeToasts((item) => receivedPopups.push(item.message));
+    updateSmartNoticeSettings({ showPopup: true });
+    dispatchSmartNotice({
+      kind: 'success',
+      category: 'LEAVE',
+      message: 'ອະນຸມັດຄຳຮ້ອງລາພັກສຳເລັດ',
+      playSound: false
+    });
+    expect(receivedPopups).toEqual(['ອະນຸມັດຄຳຮ້ອງລາພັກສຳເລັດ']);
+
+    updateSmartNoticeSettings({ showPopup: false });
+    dispatchSmartNotice({
+      kind: 'info',
+      category: 'SYSTEM',
+      message: 'Silent banner check',
+      playSound: false
+    });
+    expect(receivedPopups).toHaveLength(1);
+    updateSmartNoticeSettings({ showPopup: true });
+    unsubPop();
+
+    clearSmartNoticeFeed();
+    expect(getSmartNoticeFeedSnapshot()).toHaveLength(0);
+  });
+
+  it('filters and sorts Executive KPI Leaderboard by branch offices, subsidiaries/entities, fiscal year, and quarters', () => {
+    const units: OrganizationalUnit[] = [
+      {
+        id: 'ADM-FIN',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        code: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກບໍລິຫານ-ການເງິນ',
+        nameEn: 'Admin & Finance',
+        officeLocation: 'Vientiane Capital HQ',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'FLY-ASH',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        code: 'FLY-ASH',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ພະແນກທຸລະກິດຂີ້ເທົ່າລອຍ',
+        nameEn: 'Fly Ash Business Department',
+        officeLocation: 'ສຳນັກງານທຸລະກິດຂີ້ເທົ່າລອຍຫົງສາ LHSE (ບ້ານໂພນຈັນ, ເມືອງຫົງສາ, ແຂວງໄຊຍະບູລີ)',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'BOD',
+        organizationId: 'LHSE',
+        departmentId: 'BOD',
+        code: 'BOD',
+        unitType: 'EXECUTIVE_MANAGEMENT',
+        isProvisionalCode: true,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ຄະນະອຳນວຍການ',
+        nameEn: 'Executive Management',
+        officeLocation: 'Vientiane Capital HQ',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const offices: OfficeRecord[] = [
+      {
+        id: 'off-lhse-hq',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        code: 'VTE-HQ',
+        nameLo: 'ສຳນັກງານໃຫຍ່ ລັດວິສາຫະກິດຖືຮຸ້ນລາວ (LHSE)',
+        nameEn: 'LHSE Vientiane Capital HQ',
+        address: 'ນະຄອນຫຼວງວຽງຈັນ',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'off-flyash-hongsa',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        code: 'HGS-FA',
+        nameLo: 'ສຳນັກງານທຸລະກິດຂີ້ເທົ່າລອຍຫົງສາ LHSE',
+        nameEn: 'LHSE Hongsa Fly Ash Business Office',
+        address: 'ບ້ານໂພນຈັນ, ເມືອງຫົງສາ, ແຂວງໄຊຍະບູລີ',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const evals: KpiEvaluationRecord[] = [
+      {
+        id: 'ev-adm-q1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e1',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q1',
+        indicators: [],
+        weightedScore: 81,
+        status: 'FINAL_APPROVED',
+        createdAt: '2026-03-20T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'ev-adm-q2',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e1',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q2',
+        indicators: [],
+        weightedScore: 87,
+        status: 'FINAL_APPROVED',
+        createdAt: '2026-06-20T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'ev-fa-q1',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        employeeId: 'e2',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q1',
+        indicators: [],
+        weightedScore: 90,
+        status: 'FINAL_APPROVED',
+        createdAt: '2026-03-22T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'ev-fa-q2',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        employeeId: 'e2',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2026-Q2',
+        indicators: [],
+        weightedScore: 94,
+        status: 'FINAL_APPROVED',
+        createdAt: '2026-06-22T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'ev-bod-2025q4',
+        organizationId: 'LHSE',
+        departmentId: 'BOD',
+        employeeId: 'e3',
+        cycleType: 'QUARTERLY',
+        cycleLabel: '2025-Q4',
+        indicators: [],
+        weightedScore: 85,
+        status: 'FINAL_APPROVED',
+        createdAt: '2025-12-20T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    // 1. Filter by Branch Office: Hongsa Fly Ash Office (off-flyash-hongsa)
+    const hongsaOnly = buildDepartmentalKpiLeaderboard({
+      units,
+      offices,
+      kpiEvaluations: evals,
+      selectedOffice: 'off-flyash-hongsa',
+      lang: 'en'
+    });
+    expect(hongsaOnly.officeOptions.map((o) => o.officeCode)).toEqual(['VTE-HQ', 'HGS-FA']);
+    expect(hongsaOnly.rows).toHaveLength(1);
+    expect(hongsaOnly.rows[0].departmentCode).toBe('FLY-ASH');
+    expect(hongsaOnly.rows[0].officeCode).toBe('HGS-FA');
+    expect(hongsaOnly.rows[0].score).toBe(94);
+    expect(hongsaOnly.rows[0].delta).toBe(4);
+
+    // 2. Filter by Subsidiary / Entity: LHSE Subsidiaries & Business Ventures
+    const subsOnly = buildDepartmentalKpiLeaderboard({
+      units,
+      offices,
+      kpiEvaluations: evals,
+      selectedSubsidiary: 'ENTITY_SUBSIDIARIES',
+      lang: 'en'
+    });
+    expect(subsOnly.rows).toHaveLength(1);
+    expect(subsOnly.rows[0].departmentCode).toBe('FLY-ASH');
+    expect(subsOnly.rows[0].subsidiaryCode).toBe('LHSE-SUB');
+
+    // 3. Filter by Quarter Q1 + Fiscal Year 2026
+    const q1Only = buildDepartmentalKpiLeaderboard({
+      units,
+      offices,
+      kpiEvaluations: evals,
+      selectedYear: 2026,
+      selectedQuarter: 'Q1',
+      lang: 'en'
+    });
+    expect(q1Only.availableYears).toEqual([2026, 2025]);
+    expect(q1Only.rows.find((r) => r.departmentCode === 'FLY-ASH')?.score).toBe(90);
+    expect(q1Only.rows.find((r) => r.departmentCode === 'ADM-FIN')?.score).toBe(81);
+    expect(q1Only.rows.find((r) => r.departmentCode === 'BOD')?.score).toBeNull();
+
+    // 4. Sort by Branch Office groups HGS-FA before VTE-HQ alphabetically
+    const sortedByOffice = buildDepartmentalKpiLeaderboard({
+      units,
+      offices,
+      kpiEvaluations: evals,
+      sortBy: 'OFFICE',
+      lang: 'en'
+    });
+    expect(sortedByOffice.rows[0].officeCode).toBe('HGS-FA');
+    expect(sortedByOffice.rows[1].officeCode).toBe('VTE-HQ');
+
+    // 5. Sort by Subsidiary groups LHSE-EXEC, LHSE-HQ, LHSE-SUB cleanly
+    const sortedBySubsidiary = buildDepartmentalKpiLeaderboard({
+      units,
+      offices,
+      kpiEvaluations: evals,
+      sortBy: 'SUBSIDIARY',
+      lang: 'en'
+    });
+    expect(sortedBySubsidiary.rows.map((r) => r.subsidiaryCode)).toEqual([
+      'LHSE-EXEC',
+      'LHSE-HQ',
+      'LHSE-SUB'
+    ]);
+  });
+
+  it('encodes, parses, and resolves LHSE QR Attendance Kiosk tokens and employee badges cleanly', () => {
+    const expiresAt = '2026-12-17T12:05:00.000Z';
+    const sig = signQrPayload('qr-kiosk01', 'FLY-ASH', 'nonce-abc123', expiresAt);
+
+    // 1. Round-trip signed Office QR (pipe format) + cryptographic verification
+    const officeQrString = encodeSignedOfficeQrToken(
+      {
+        id: 'qr-kiosk01',
+        departmentId: 'FLY-ASH',
+        nonce: 'nonce-abc123',
+        expiresAt,
+        signature: sig
+      },
+      'HGS-FA'
+    );
+    const parsedOffice = parseQrScanPayload(officeQrString);
+    expect(parsedOffice.kind).toBe('OFFICE_QR');
+    if (parsedOffice.kind === 'OFFICE_QR') {
+      expect(parsedOffice.id).toBe('qr-kiosk01');
+      expect(parsedOffice.departmentId).toBe('FLY-ASH');
+      expect(parsedOffice.officeCode).toBe('HGS-FA');
+      expect(
+        verifyQrSignature(
+          parsedOffice.id,
+          parsedOffice.departmentId,
+          parsedOffice.nonce,
+          parsedOffice.expiresAt,
+          parsedOffice.signature
+        )
+      ).toBe(true);
+    }
+
+    // 2. Round-trip Employee Badge QR & employee directory matching
+    const sampleEmployees: EmployeeRecord[] = [
+      {
+        id: 'emp-lhse-001',
+        employeeCode: 'LHSE-001',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ທ. ສົມຊາຍ ຫົງສາ',
+        fullNameEn: 'Somchai Hongsa',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+    const badgeString = encodeEmployeeBadgeQr(sampleEmployees[0]);
+    const parsedBadge = parseQrScanPayload(badgeString);
+    expect(parsedBadge.kind).toBe('EMPLOYEE_BADGE');
+    if (parsedBadge.kind === 'EMPLOYEE_BADGE') {
+      const matched = resolveEmployeeForBadge(parsedBadge, sampleEmployees);
+      expect(matched?.id).toBe('emp-lhse-001');
+    }
+
+    // Direct USB scanner code input also resolves
+    const rawCodeParsed = parseQrScanPayload('LHSE-001');
+    expect(rawCodeParsed.kind).toBe('EMPLOYEE_BADGE');
+    if (rawCodeParsed.kind === 'EMPLOYEE_BADGE') {
+      expect(resolveEmployeeForBadge(rawCodeParsed, sampleEmployees)?.employeeCode).toBe('LHSE-001');
+    }
+
+    // 3. Append-only idempotency keys differentiate Check-In vs Check-Out and Office Site
+    const checkInIds = buildQrKioskAttendanceIds('emp-lhse-001', '2026-12-17', 'CHECK_IN', 'HGS-FA');
+    const checkOutIds = buildQrKioskAttendanceIds('emp-lhse-001', '2026-12-17', 'CHECK_OUT', 'HGS-FA');
+    expect(checkInIds.docId).not.toBe(checkOutIds.docId);
+    expect(checkInIds.docId.length).toBeLessThanOrEqual(64);
+    expect(checkOutIds.idempotencyKey).toContain('QR_OUT_HGS-FA');
+
+    // 4. Countdown formatting
+    const remaining = getQrSessionRemainingSeconds(
+      expiresAt,
+      new Date('2026-12-17T12:02:15.000Z').getTime()
+    );
+    expect(remaining).toBe(165);
+    expect(formatCountdownMmSs(remaining)).toBe('02:45');
+  });
+
+  it('supports customizable Smart Notice alert tones, independent remote volumes, and speech synthesis preferences', () => {
+    // 1. All 5 tone styles generate valid Web Audio note patterns
+    expect(getSmartNoticeTonePattern('incoming', 'DIGITAL_PULSE')).toHaveLength(3);
+    expect(getSmartNoticeTonePattern('success', 'DIGITAL_PULSE')).toHaveLength(2);
+    expect(getSmartNoticeTonePattern('incoming', 'GENTLE_MARIMBA')).toHaveLength(3);
+    expect(getSmartNoticeTonePattern('success', 'GENTLE_MARIMBA')).toHaveLength(2);
+
+    // 2. Sanitization clamps independent remote volume, speech volume, rate, pitch, and validates enums
+    const sanitized = sanitizeSmartNoticeSettings({
+      volume: 0.6,
+      remoteVolume: 1.8,
+      soundStyle: 'GENTLE_MARIMBA',
+      remoteSoundStyle: 'DIGITAL_PULSE',
+      speechEnabled: true,
+      speechRemoteOnly: true,
+      speechVolume: 0.02,
+      speechRate: 3.0,
+      speechPitch: 0.2,
+      speechLang: 'lo-LA',
+      speechVoiceURI: 'voice-lao-1'
+    });
+    expect(sanitized.volume).toBe(0.6);
+    expect(sanitized.remoteVolume).toBe(1);
+    expect(sanitized.soundStyle).toBe('GENTLE_MARIMBA');
+    expect(sanitized.remoteSoundStyle).toBe('DIGITAL_PULSE');
+    expect(sanitized.speechVolume).toBe(0.1);
+    expect(sanitized.speechRate).toBe(1.5);
+    expect(sanitized.speechPitch).toBe(0.7);
+    expect(sanitized.speechLang).toBe('lo-LA');
+    expect(sanitized.speechVoiceURI).toBe('voice-lao-1');
+
+    // 3. Auto language inference & voice resolution (including Lao -> Thai voice fallback)
+    expect(inferSpeechLangForText('ການລົງເວລາ GPS ຫົງສາ', 'AUTO')).toBe('lo-LA');
+    expect(inferSpeechLangForText('Colleague submitted leave request', 'AUTO')).toBe('en-US');
+    expect(inferSpeechLangForText('Hello', 'th-TH')).toBe('th-TH');
+
+    const mockVoices = [
+      { voiceURI: 'en-us-1', name: 'Samantha', lang: 'en-US', default: true },
+      { voiceURI: 'th-th-1', name: 'Kanya', lang: 'th-TH', default: false }
+    ];
+    expect(
+      resolveSpeechVoice(mockVoices, { speechVoiceURI: '', speechLang: 'AUTO' }, 'ບັນທຶກການລາພັກ')?.voiceURI
+    ).toBe('th-th-1');
+    expect(
+      resolveSpeechVoice(mockVoices, { speechVoiceURI: 'en-us-1', speechLang: 'lo-LA' }, 'ບັນທຶກ')?.voiceURI
+    ).toBe('en-us-1');
+
+    // 4. Remote-only speech gating
+    expect(shouldSpeakSmartNotice({ speechEnabled: true, speechRemoteOnly: true }, 'LOCAL', 'success')).toBe(false);
+    expect(shouldSpeakSmartNotice({ speechEnabled: true, speechRemoteOnly: true }, 'REMOTE', 'incoming')).toBe(true);
+    expect(shouldSpeakSmartNotice({ speechEnabled: true, speechRemoteOnly: false }, 'LOCAL', 'success')).toBe(true);
+    expect(shouldSpeakSmartNotice({ speechEnabled: false, speechRemoteOnly: false }, 'REMOTE', 'incoming')).toBe(false);
+
+    // 5. Reset defaults cleanly
+    updateSmartNoticeSettings({ speechEnabled: true, remoteVolume: 0.4, remoteSoundStyle: 'DIGITAL_PULSE' });
+    const reset = resetSmartNoticeSettings();
+    expect(reset.speechEnabled).toBe(false);
+    expect(reset.remoteVolume).toBe(1);
+    expect(reset.remoteSoundStyle).toBe('BELL_LOUD');
+  });
+
+  it('tracks real-time remote colleague activity volume and 24-hour hourly frequency on the Executive Dashboard', () => {
+    const nowMs = Date.parse('2026-12-17T10:30:00.000Z'); // 17:30 ICT (UTC+7)
+    const units: OrganizationalUnit[] = [
+      {
+        id: 'ADM-FIN',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        code: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ບໍລິຫານ-ການເງິນ',
+        nameEn: 'Admin & Finance',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u-admin',
+        version: 1
+      },
+      {
+        id: 'FLY-ASH',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        code: 'FLY-ASH',
+        unitType: 'DEPARTMENT',
+        isProvisionalCode: false,
+        approvalStatus: 'APPROVED',
+        nameLo: 'ຂີ້ເທົ່າລອຍຫົງສາ',
+        nameEn: 'Hongsa Fly Ash',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u-admin',
+        version: 1
+      }
+    ];
+    const employees: EmployeeRecord[] = [
+      {
+        id: 'emp-remote-1',
+        employeeCode: 'LHSE-101',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ທ. ສົມພອນ ຫົງສາ',
+        fullNameEn: 'Somphone Hongsa',
+        linkedUserId: 'uid-colleague-1',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u-admin',
+        version: 1
+      },
+      {
+        id: 'emp-remote-2',
+        employeeCode: 'LHSE-102',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ນ. ຄຳຫຼ້າ ວຽງຈັນ',
+        fullNameEn: 'Khamla Vientiane',
+        linkedUserId: 'uid-colleague-2',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-01T00:00:00Z',
+        createdBy: 'u-admin',
+        version: 1
+      }
+    ];
+
+    const attendanceEvents: AttendanceEventRecord[] = [
+      // Colleague 1 in last hour (17:15 ICT)
+      {
+        id: 'att-r1',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        employeeId: 'emp-remote-1',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'GPS',
+        eventTimestamp: '2026-12-17T10:15:00.000Z',
+        workDate: '2026-12-17',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k1',
+        createdAt: '2026-12-17T10:15:00.000Z',
+        createdBy: 'uid-colleague-1'
+      },
+      // Colleague 2 in same peak hour (17:05 ICT)
+      {
+        id: 'att-r2',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'emp-remote-2',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'QR',
+        eventTimestamp: '2026-12-17T10:05:00.000Z',
+        workDate: '2026-12-17',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k2',
+        createdAt: '2026-12-17T10:05:00.000Z',
+        createdBy: 'uid-colleague-2'
+      },
+      // Current user's own event (excluded from Remote Colleagues view, included in All Staff)
+      {
+        id: 'att-self',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'emp-self',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'WEB',
+        eventTimestamp: '2026-12-17T10:10:00.000Z',
+        workDate: '2026-12-17',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k-self',
+        createdAt: '2026-12-17T10:10:00.000Z',
+        createdBy: 'uid-me'
+      },
+      // Older than 24 hours (must be excluded)
+      {
+        id: 'att-old',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        employeeId: 'emp-remote-1',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'GPS',
+        eventTimestamp: '2026-12-15T08:00:00.000Z',
+        workDate: '2026-12-15',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'k-old',
+        createdAt: '2026-12-15T08:00:00.000Z',
+        createdBy: 'uid-colleague-1'
+      }
+    ];
+
+    const leaveRequests: LeaveRequestRecord[] = [
+      {
+        id: 'lv-r1',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        employeeId: 'emp-remote-1',
+        leaveTypeId: 'ANNUAL',
+        startDate: '2026-12-20',
+        endDate: '2026-12-21',
+        daysRequested: 2,
+        isPartialDay: false,
+        reason: 'Family trip',
+        status: 'SUBMITTED',
+        createdAt: '2026-12-17T06:20:00.000Z', // 13:20 ICT
+        createdBy: 'uid-colleague-1',
+        version: 1
+      }
+    ];
+
+    // 1. Remote Colleagues Only (excludes uid-me and >24h old events)
+    const remoteSummary = buildRemoteColleagueActivitySummary({
+      currentUserUid: 'uid-me',
+      selectedDepartment: 'ALL',
+      lang: 'en',
+      units,
+      employees,
+      attendanceEvents,
+      leaveRequests,
+      overtimeRequests: [],
+      documents: [],
+      purchaseRequests: [],
+      contracts: [],
+      nowMs
+    });
+
+    expect(remoteSummary.hourlyBuckets).toHaveLength(24);
+    expect(remoteSummary.totalEvents24h).toBe(3);
+    expect(remoteSummary.eventsLastHour).toBe(2);
+    expect(remoteSummary.activeColleaguesCount).toBe(2);
+    expect(remoteSummary.activeDepartmentsCount).toBe(2);
+    expect(remoteSummary.peakHourLabel).toBe('17:00');
+    expect(remoteSummary.peakHourCount).toBe(2);
+    expect(remoteSummary.activeHoursCount).toBe(2);
+    expect(remoteSummary.categoryBreakdown[0]).toMatchObject({
+      category: 'ATTENDANCE',
+      count: 2
+    });
+
+    // 2. Include Current User shows all 4 events inside 24h
+    const allStaffSummary = buildRemoteColleagueActivitySummary({
+      currentUserUid: 'uid-me',
+      selectedDepartment: 'ALL',
+      lang: 'en',
+      units,
+      employees,
+      attendanceEvents,
+      leaveRequests,
+      overtimeRequests: [],
+      documents: [],
+      purchaseRequests: [],
+      contracts: [],
+      includeCurrentUser: true,
+      nowMs
+    });
+    expect(allStaffSummary.totalEvents24h).toBe(4);
+
+    // 3. Category filter (WORKFLOW only returns the leave request)
+    const workflowOnly = buildRemoteColleagueActivitySummary({
+      currentUserUid: 'uid-me',
+      selectedDepartment: 'ALL',
+      lang: 'en',
+      units,
+      employees,
+      attendanceEvents,
+      leaveRequests,
+      overtimeRequests: [],
+      documents: [],
+      purchaseRequests: [],
+      contracts: [],
+      categoryFilter: 'WORKFLOW',
+      nowMs
+    });
+    expect(workflowOnly.totalEvents24h).toBe(1);
+    expect(workflowOnly.peakHourLabel).toBe('13:00');
+  });
+
+  it('builds 7-day departmental Executive KPI sparklines with accurate deltas, department scoping, and payroll redaction', () => {
+    const anchorDateIso = '2026-12-17';
+
+    const employees: EmployeeRecord[] = [
+      {
+        id: 'e-1',
+        employeeCode: 'LHSE-101',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ພະນັກງານ 1',
+        hireDate: '2026-01-10',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-01-10T01:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'e-2',
+        employeeCode: 'LHSE-102',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ພະນັກງານ 2',
+        hireDate: '2026-12-15',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-12-15T02:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'e-3',
+        employeeCode: 'LHSE-103',
+        organizationId: 'LHSE',
+        departmentId: 'FLY-ASH',
+        unitType: 'DEPARTMENT',
+        fullNameLo: 'ພະນັກງານ 3',
+        hireDate: '2026-12-16',
+        employmentStatus: 'ACTIVE',
+        accountStatus: 'ACTIVE',
+        status: 'ACTIVE',
+        createdAt: '2026-12-16T02:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const attendanceEvents: AttendanceEventRecord[] = [
+      {
+        id: 'a-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-1',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'GPS',
+        eventTimestamp: '2026-12-11T01:00:00.000Z',
+        workDate: '2026-12-11',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'sp-a1',
+        createdAt: '2026-12-11T01:00:00.000Z',
+        createdBy: 'u1'
+      },
+      {
+        id: 'a-2',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-1',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'QR',
+        eventTimestamp: '2026-12-17T01:00:00.000Z',
+        workDate: '2026-12-17',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'sp-a2',
+        createdAt: '2026-12-17T01:00:00.000Z',
+        createdBy: 'u1'
+      },
+      {
+        id: 'a-3',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-2',
+        eventType: 'CHECK_IN',
+        sourceMethod: 'QR',
+        eventTimestamp: '2026-12-17T01:15:00.000Z',
+        workDate: '2026-12-17',
+        attendanceStatus: 'PRESENT',
+        idempotencyKey: 'sp-a3',
+        createdAt: '2026-12-17T01:15:00.000Z',
+        createdBy: 'u1'
+      }
+    ];
+
+    const leaveRequests: LeaveRequestRecord[] = [
+      {
+        id: 'lv-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-2',
+        leaveTypeId: 'ANNUAL',
+        startDate: '2026-12-20',
+        endDate: '2026-12-21',
+        daysRequested: 2,
+        isPartialDay: false,
+        reason: 'Annual leave',
+        status: 'SUBMITTED',
+        createdAt: '2026-12-16T03:00:00.000Z',
+        createdBy: 'u2',
+        version: 1
+      }
+    ];
+
+    const payrollRecords: PayrollRecordItem[] = [
+      {
+        id: 'pr-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-1',
+        periodCode: '2026-12',
+        baseSalaryLak: 6_000_000,
+        allowancesLak: 500_000,
+        approvedOtLak: 0,
+        bonusesLak: 0,
+        grossEarningsLak: 6_500_000,
+        deductionsLak: 0,
+        taxLak: 300_000,
+        socialSecurityLak: 200_000,
+        netSalaryLak: 6_000_000,
+        status: 'APPROVED',
+        createdAt: '2026-12-10T02:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'pr-2',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        employeeId: 'e-2',
+        periodCode: '2026-12',
+        baseSalaryLak: 4_500_000,
+        allowancesLak: 0,
+        approvedOtLak: 0,
+        bonusesLak: 0,
+        grossEarningsLak: 4_500_000,
+        deductionsLak: 0,
+        taxLak: 200_000,
+        socialSecurityLak: 100_000,
+        netSalaryLak: 4_200_000,
+        status: 'APPROVED',
+        createdAt: '2026-12-16T02:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const documents: DocumentRecord[] = [
+      {
+        id: 'doc-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        registrationNumber: 'DOC-001',
+        title: 'Circular 2026',
+        documentType: 'INTERNAL',
+        classification: 'INTERNAL',
+        status: 'IN_REVIEW',
+        createdAt: '2026-12-14T02:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const purchaseRequests: PurchaseRequestRecord[] = [
+      {
+        id: 'po-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        prNumber: 'PR-2026-01',
+        purpose: 'IT Equipment',
+        estimatedTotalLak: 3_500_000,
+        status: 'SUBMITTED',
+        createdAt: '2026-12-15T04:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      },
+      {
+        id: 'po-2',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        prNumber: 'PR-2026-02',
+        purpose: 'Closed PR',
+        estimatedTotalLak: 9_000_000,
+        status: 'CLOSED',
+        createdAt: '2026-12-12T04:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const contracts: ContractRecord[] = [
+      {
+        id: 'ct-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        contractNumber: 'CT-01',
+        title: 'Audit Services',
+        contractType: 'SERVICE',
+        counterpartyName: 'Partner Co',
+        valueLak: 15_000_000,
+        effectiveDate: '2026-12-13',
+        expiryDate: '2027-12-13',
+        status: 'ACTIVE',
+        createdAt: '2026-12-13T02:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const assets: AssetRecord[] = [
+      {
+        id: 'as-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        assetCode: 'AST-01',
+        name: 'Laptop',
+        category: 'IT',
+        acquisitionCostLak: 12_000_000,
+        status: 'IN_USE',
+        createdAt: '2026-12-11T02:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const vehicles: VehicleRecord[] = [
+      {
+        id: 'vh-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        assetId: 'as-v1',
+        registrationPlate: 'ກກ 1234',
+        brand: 'Toyota',
+        model: 'Hilux',
+        seatCapacity: 5,
+        currentOdometerKm: 15000,
+        status: 'AVAILABLE',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    const vehicleBookings: VehicleBookingRecord[] = [
+      {
+        id: 'vb-1',
+        organizationId: 'LHSE',
+        departmentId: 'ADM-FIN',
+        vehicleId: 'vh-1',
+        startDate: '2026-12-11',
+        endDate: '2026-12-12',
+        passengerCount: 3,
+        status: 'DISPATCHED',
+        createdAt: '2026-12-10T02:00:00.000Z',
+        createdBy: 'u1',
+        version: 1
+      }
+    ];
+
+    // 1. Authorized scoped to ADM-FIN
+    const admSet = buildExecutiveKpiSparklines({
+      employees,
+      attendanceEvents,
+      leaveRequests,
+      payrollRecords,
+      documents,
+      purchaseRequests,
+      contracts,
+      assets,
+      vehicles,
+      vehicleBookings,
+      selectedDepartment: 'ADM-FIN',
+      canViewSensitive: true,
+      lang: 'en',
+      anchorDateIso
+    });
+
+    expect(admSet.activeEmployees.points).toHaveLength(7);
+    expect(admSet.activeEmployees.points[0].date).toBe('2026-12-11');
+    expect(admSet.activeEmployees.points[6].date).toBe('2026-12-17');
+    expect(admSet.activeEmployees.points[0].value).toBe(1);
+    expect(admSet.activeEmployees.points[6].value).toBe(2);
+    expect(admSet.activeEmployees.delta).toBe(1);
+    expect(admSet.activeEmployees.direction).toBe('up');
+    expect(admSet.activeEmployees.deltaLabel).toBe('+1');
+
+    // Attendance daily events: 1 on Dec 11, 2 on Dec 17
+    expect(admSet.attendance.points[0].value).toBe(1);
+    expect(admSet.attendance.points[6].value).toBe(2);
+    expect(admSet.attendance.delta).toBe(1);
+
+    // Pending leaves rose from 0 to 1 on Dec 16
+    expect(admSet.pendingLeaves.points[0].value).toBe(0);
+    expect(admSet.pendingLeaves.points[6].value).toBe(1);
+
+    // Authorized payroll rose from 6.0M to 10.2M (+4.2M LAK)
+    expect(admSet.payroll).not.toBeNull();
+    expect(admSet.payroll?.points[0].value).toBe(6_000_000);
+    expect(admSet.payroll?.points[6].value).toBe(10_200_000);
+    expect(admSet.payroll?.delta).toBe(4_200_000);
+    expect(admSet.payroll?.deltaLabel).toBe('+4.2M LAK');
+
+    // Procurement excludes CLOSED PR
+    expect(admSet.procurement.points[6].value).toBe(3_500_000);
+    expect(admSet.procurement.deltaLabel).toBe('+3.5M LAK');
+
+    // Contracts rose from 0 to 1
+    expect(admSet.contracts.points[6].value).toBe(1);
+    expect(admSet.contracts.delta).toBe(1);
+
+    // Assets + Ready Fleet reflects booking on Dec 11 (1 asset + 0 ready) vs Dec 17 (1 asset + 1 ready)
+    expect(admSet.assetsFleet.points[0].value).toBe(1);
+    expect(admSet.assetsFleet.points[6].value).toBe(2);
+
+    // 2. Unauthorized user gets payroll sparkline redacted (null) + ALL departments includes FLY-ASH employee
+    const allRestricted = buildExecutiveKpiSparklines({
+      employees,
+      attendanceEvents,
+      leaveRequests,
+      payrollRecords,
+      documents,
+      purchaseRequests,
+      contracts,
+      assets,
+      vehicles,
+      vehicleBookings,
+      selectedDepartment: 'ALL',
+      canViewSensitive: false,
+      lang: 'lo',
+      anchorDateIso
+    });
+    expect(allRestricted.payroll).toBeNull();
+    expect(allRestricted.activeEmployees.points[6].value).toBe(3);
+    expect(allRestricted.activeEmployees.periodLabel).toBe('7 ມື້');
+    expect(formatCompactLakDelta(2_500_000, 'lo')).toBe('+2.5M ກີບ');
+    expect(toVientianeDateIso('2026-12-16T20:00:00.000Z')).toBe('2026-12-17');
+  });
 });
+
+
 
 

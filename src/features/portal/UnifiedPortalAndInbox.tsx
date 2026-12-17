@@ -15,6 +15,7 @@ import {
   formatGenderLabel
 } from '../../utils/demographics';
 import { formatCurrencyLak, formatDays, formatHours, translateStatus } from '../../utils/laoLabels';
+import { filterRecordsByDepartment, matchesDepartmentScope } from '../../utils/departmentScope';
 import type {
   AssetRecord,
   AttendanceEventRecord,
@@ -50,6 +51,7 @@ export const UnifiedPortalAndInbox: React.FC<{
   mode: 'approvals' | 'portal';
   profile: UserProfile;
   lang: LanguageCode;
+  selectedDepartment?: string;
   onNavigate: (mod: MainModuleId) => void;
   employees: EmployeeRecord[];
   transfers: EmployeeTransfer[];
@@ -68,6 +70,7 @@ export const UnifiedPortalAndInbox: React.FC<{
   mode,
   profile,
   lang,
+  selectedDepartment = 'ALL',
   onNavigate,
   employees,
   transfers,
@@ -170,8 +173,10 @@ export const UnifiedPortalAndInbox: React.FC<{
         createdAt: v.createdAt
       })
     );
-    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [transfers, leaveRequests, overtimeRequests, documents, purchaseRequests, vehicleBookings, isLo, lang]);
+    return items
+      .filter((item) => matchesDepartmentScope(item.departmentId, selectedDepartment))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [transfers, leaveRequests, overtimeRequests, documents, purchaseRequests, vehicleBookings, isLo, lang, selectedDepartment]);
 
   const pendingItems = unifiedItems.filter((i) =>
     ['SUBMITTED', 'REGISTERED', 'IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW', 'ACTUAL_CONFIRMED', 'BUDGET_REVIEW', 'FLEET_REVIEW'].includes(i.status)
@@ -273,6 +278,7 @@ export const UnifiedPortalAndInbox: React.FC<{
   const myPayslips = payrollRecords.filter((p) => p.linkedUserId === profile.uid || p.createdBy === profile.uid);
   const myAssets = assets.filter((a) => selfEmp && a.assignedEmployeeId === selfEmp.id);
   const myAttendance = attendanceEvents.filter((a) => a.createdBy === profile.uid || (selfEmp && a.employeeId === selfEmp.id));
+  const scopedContracts = filterRecordsByDepartment(contracts, selectedDepartment);
 
   return (
     <div className="space-y-6">
@@ -403,7 +409,7 @@ export const UnifiedPortalAndInbox: React.FC<{
               : `KPI Evaluations: ${kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length} · Business Trips: ${businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length}`}
           </p>
           <p className="text-xs text-slate-700 dark:text-slate-300">
-            {isLo ? `ສັນຍາທີ່ມີຜົນບັງຄັບໃຊ້ໃນພະແນກ: ${contracts.length}` : `Active Contracts in Department: ${contracts.length}`}
+            {isLo ? `ສັນຍາທີ່ມີຜົນບັງຄັບໃຊ້ໃນພະແນກ: ${scopedContracts.length}` : `Active Contracts in Department: ${scopedContracts.length}`}
           </p>
         </div>
       </div>

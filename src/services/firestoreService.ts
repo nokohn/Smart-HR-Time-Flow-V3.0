@@ -13,15 +13,21 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  AttendanceEventRecord,
   AuditLogRecord,
   IntegrationEventRecord,
   NotificationRecord,
+  OfficeRecord,
   OrganizationalUnit,
   RoleTemplate,
   UserProfile
 } from '../types/enterprise';
 import { ROLE_MODULE_MATRIX } from '../types/rbac';
-import { LHSE_HQ_GEOFENCE_DEFAULT } from '../utils/geofence';
+import {
+  LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT,
+  LHSE_HQ_GEOFENCE_DEFAULT
+} from '../utils/geofence';
+import { notifyScopedWriteActivity } from '../utils/smartNotice';
 
 export const LHSE_DEPARTMENTS_SEED: Array<
   Pick<
@@ -88,6 +94,27 @@ export const LHSE_DEPARTMENTS_SEED: Array<
     approvalStatus: 'NEEDS_APPROVAL',
     nameLo: 'ຄະນະອຳນວຍການ',
     nameEn: 'Executive Management (Provisional Code: BOD)'
+  }
+];
+
+export const LHSE_OFFICES_SEED: Array<
+  Pick<OfficeRecord, 'id' | 'departmentId' | 'code' | 'nameLo' | 'nameEn' | 'address'>
+> = [
+  {
+    id: 'off-lhse-hq',
+    departmentId: 'ADM-FIN',
+    code: 'VTE-HQ',
+    nameLo: 'ສຳນັກງານໃຫຍ່ ລັດວິສາຫະກິດຖືຮຸ້ນລາວ (LHSE)',
+    nameEn: 'LHSE Vientiane Capital HQ',
+    address: 'ນະຄອນຫຼວງວຽງຈັນ'
+  },
+  {
+    id: 'off-flyash-hongsa',
+    departmentId: 'FLY-ASH',
+    code: 'HGS-FA',
+    nameLo: 'ສຳນັກງານທຸລະກິດຂີ້ເທົ່າລອຍຫົງສາ LHSE',
+    nameEn: 'LHSE Hongsa Fly Ash Business Office',
+    address: 'ບ້ານໂພນຈັນ, ເມືອງຫົງສາ, ແຂວງໄຊຍະບູລີ'
   }
 ];
 
@@ -278,7 +305,10 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
             ...unit,
             organizationId: 'LHSE',
             parentUnitId: unit.id === 'BOD' ? '' : 'BOD',
-            officeLocation: 'Vientiane Capital HQ',
+            officeLocation:
+              unit.id === 'FLY-ASH'
+                ? 'ສຳນັກງານທຸລະກິດຂີ້ເທົ່າລອຍຫົງສາ LHSE (ບ້ານໂພນຈັນ, ເມືອງຫົງສາ, ແຂວງໄຊຍະບູລີ)'
+                : 'Vientiane Capital HQ',
             effectiveDate: now.slice(0, 10),
             status: 'ACTIVE',
             createdAt: now,
@@ -359,6 +389,40 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
       handleFirestoreError(err, OperationType.WRITE, 'geofences/geo-lhse-hq');
     }
 
+    // Ensure Hongsa Fly Ash Business Office LHSE geofence exists in Firestore
+    try {
+      const hongsaGeoRef = doc(db, 'geofences', LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.id);
+      const hongsaGeoSnap = await getDoc(hongsaGeoRef);
+      if (!hongsaGeoSnap.exists()) {
+        await setDoc(hongsaGeoRef, {
+          id: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.id,
+          organizationId: 'LHSE',
+          departmentId: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.departmentId,
+          nameLo: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.nameLo,
+          nameEn: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.nameEn,
+          latitude: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.latitude,
+          longitude: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.longitude,
+          radiusMeters: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.radiusMeters,
+          status: 'ACTIVE',
+          createdAt: now,
+          createdBy: currentUser.uid,
+          version: 1
+        });
+      } else {
+        const existingHongsa = hongsaGeoSnap.data();
+        if (existingHongsa?.latitude === 19.682222 && existingHongsa?.longitude === 101.341111) {
+          await updateDoc(hongsaGeoRef, {
+            latitude: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.latitude,
+            longitude: LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.longitude,
+            updatedAt: now,
+            version: (Number(existingHongsa.version) || 1) + 1
+          });
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `geofences/${LHSE_HONGSA_FLYASH_GEOFENCE_DEFAULT.id}`);
+    }
+
     // Upgrade legacy organizational unit display code BIZ-PLAN -> B-PLAN in-place
     // while preserving existing relational departmentId links across historical collections.
     try {
@@ -377,6 +441,48 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'organizational_units/BIZ-PLAN');
+    }
+
+    // Ensure official LHSE offices (including Hongsa Fly Ash Business Office LHSE) exist in Firestore
+    try {
+      const existingOfficesSnap = await getDocs(
+        query(collection(db, 'offices'), where('organizationId', '==', 'LHSE'), limit(50))
+      );
+      const existingOfficeIds = new Set(existingOfficesSnap.docs.map((d) => d.id));
+      for (const officeSeed of LHSE_OFFICES_SEED) {
+        if (!existingOfficeIds.has(officeSeed.id)) {
+          const officeDoc: OfficeRecord = {
+            ...officeSeed,
+            organizationId: 'LHSE',
+            status: 'ACTIVE',
+            createdAt: now,
+            createdBy: currentUser.uid,
+            version: 1
+          };
+          await setDoc(doc(db, 'offices', officeSeed.id), officeDoc);
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'offices');
+    }
+
+    // Align FLY-ASH organizational unit officeLocation with Hongsa Fly Ash Business Office LHSE if still on default HQ
+    try {
+      const flyAshRef = doc(db, 'organizational_units', 'FLY-ASH');
+      const flyAshSnap = await getDoc(flyAshRef);
+      if (flyAshSnap.exists()) {
+        const flyAshData = flyAshSnap.data();
+        if (!flyAshData?.officeLocation || flyAshData.officeLocation === 'Vientiane Capital HQ') {
+          await updateDoc(flyAshRef, {
+            officeLocation: 'ສຳນັກງານທຸລະກິດຂີ້ເທົ່າລອຍຫົງສາ LHSE (ບ້ານໂພນຈັນ, ເມືອງຫົງສາ, ແຂວງໄຊຍະບູລີ)',
+            updatedAt: now,
+            updatedBy: currentUser.uid,
+            version: (Number(flyAshData?.version) || 1) + 1
+          });
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'organizational_units/FLY-ASH');
     }
   }
 
@@ -408,6 +514,25 @@ export function subscribeScopedCollection<T>(
   );
 }
 
+export async function fetchMyWorkDateAttendanceEvents(
+  uid: string,
+  workDate: string
+): Promise<AttendanceEventRecord[]> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'attendance_events'),
+        where('createdBy', '==', uid),
+        where('workDate', '==', workDate),
+        limit(25)
+      )
+    );
+    return snap.docs.map((d) => ({ ...(d.data() as object), id: d.id }) as AttendanceEventRecord);
+  } catch {
+    return [];
+  }
+}
+
 export async function saveScopedDoc<T extends Record<string, unknown>>(
   collectionName: string,
   docId: string,
@@ -416,6 +541,7 @@ export async function saveScopedDoc<T extends Record<string, unknown>>(
   const path = `${collectionName}/${docId}`;
   try {
     await setDoc(doc(db, collectionName, docId), payload);
+    notifyScopedWriteActivity(collectionName, 'SAVE');
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -429,6 +555,7 @@ export async function updateScopedDoc(
   const path = `${collectionName}/${docId}`;
   try {
     await updateDoc(doc(db, collectionName, docId), fields);
+    notifyScopedWriteActivity(collectionName, 'UPDATE');
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
