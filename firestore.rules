@@ -48,6 +48,10 @@ service cloud.firestore {
       return isVerified() && (isBootstrapSuperAdmin() || (hasUserRecord() && userRecord().status == 'ACTIVE'));
     }
 
+    function isAssignedActiveUser() {
+      return isActiveUser() && (isBootstrapSuperAdmin() || userRecord().departmentId != 'UNASSIGNED');
+    }
+
     function isSuperAdmin() {
       return isBootstrapSuperAdmin() || (isActiveUser() && userRecord().roleTemplate == 'SUPER_ADMIN');
     }
@@ -62,6 +66,10 @@ service cloud.firestore {
 
     function isPayrollAuthorized() {
       return isActiveUser() && (isSuperAdmin() || userRecord().roleTemplate in ['PAYROLL_ADMIN', 'FINANCE_REVIEWER']);
+    }
+
+    function isExecutiveUser() {
+      return isActiveUser() && userRecord().roleTemplate == 'EXECUTIVE_USER';
     }
 
     function hasDepartmentScope(deptId) {
@@ -147,7 +155,17 @@ service cloud.firestore {
         (
           (isBootstrapSuperAdmin() && userId == request.auth.uid && incoming().roleTemplate == 'SUPER_ADMIN' && incoming().category == 'ADMIN') ||
           (isSuperAdmin() && incoming().roleTemplate in ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'PAYROLL_ADMIN', 'DOCUMENT_ADMIN', 'PROCUREMENT_ADMIN', 'CONTRACT_ADMIN', 'ASSET_ADMIN', 'FLEET_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER', 'AUDITOR', 'EMPLOYEE_USER']) ||
-          (userId == request.auth.uid && incoming().roleTemplate == 'EMPLOYEE_USER' && incoming().category == 'USER' && incoming().canViewSensitive == false && incoming().status == 'ACTIVE')
+          (
+            userId == request.auth.uid &&
+            incoming().roleTemplate == 'EMPLOYEE_USER' &&
+            incoming().category == 'USER' &&
+            incoming().departmentId == 'UNASSIGNED' &&
+            (!('departmentScopes' in incoming()) || (incoming().departmentScopes is list && incoming().departmentScopes.size() == 0)) &&
+            incoming().canViewSensitive == false &&
+            incoming().status == 'ACTIVE' &&
+            incoming().tokenVersion == 1 &&
+            (!('mfaEnforced' in incoming()) || incoming().mfaEnforced == false)
+          )
         );
       allow update: if isVerified() && isValidId(userId) &&
         incoming().uid == existing().uid &&
@@ -256,15 +274,41 @@ service cloud.firestore {
     match /employee_transfers/{transferId} {
       allow get: if isActiveUser() && isValidId(transferId) && (hasDepartmentScope(existing().fromDepartmentId) || hasDepartmentScope(existing().toDepartmentId));
       allow list: if canListScopedResource();
-      allow create: if (isHrAdmin() || isDepartmentAdmin(incoming().fromDepartmentId)) && isValidId(transferId) && isValidOrgMeta(incoming());
-      allow update: if (isHrAdmin() || isDepartmentAdmin(existing().fromDepartmentId) || isDepartmentAdmin(existing().toDepartmentId)) && isValidId(transferId) && incoming().createdAt == existing().createdAt;
+      allow create: if (isHrAdmin() || isDepartmentAdmin(incoming().fromDepartmentId)) &&
+        isValidId(transferId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if (isHrAdmin() || isDepartmentAdmin(existing().fromDepartmentId) || isDepartmentAdmin(existing().toDepartmentId) || isExecutiveUser()) &&
+        isValidId(transferId) &&
+        hasNoRestrictedKeys(incoming()) &&
+        !(existing().status in ['COMPLETED', 'REJECTED', 'CANCELLED', 'ARCHIVED']) &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        (!(incoming().status in ['APPROVED', 'REJECTED', 'COMPLETED']) || existing().createdBy != request.auth.uid);
       allow delete: if false;
     }
 
     match /employee_appointments/{appointmentId} {
       allow get: if isActiveUser() && isValidId(appointmentId) && hasDepartmentScope(existing().departmentId);
       allow list: if canListScopedResource();
-      allow create, update: if isHrAdmin() && isValidId(appointmentId) && isValidOrgMeta(incoming());
+      allow create: if isHrAdmin() &&
+        isValidId(appointmentId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isHrAdmin() &&
+        isValidId(appointmentId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        !(existing().status in ['COMPLETED', 'REJECTED', 'CANCELLED', 'ARCHIVED']) &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        (!(incoming().status in ['APPROVED', 'REJECTED', 'COMPLETED']) || existing().createdBy != request.auth.uid);
       allow delete: if false;
     }
 
@@ -310,9 +354,12 @@ service cloud.firestore {
     match /attendance_events/{eventId} {
       allow get: if isActiveUser() && isValidId(eventId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource();
-      allow create: if isActiveUser() && isValidId(eventId) &&
+      allow create: if isAssignedActiveUser() && isValidId(eventId) &&
         isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
         incoming().createdBy == request.auth.uid &&
+        incoming().eventType in ['CHECK_IN', 'CHECK_OUT'] &&
         incoming().sourceMethod in ['WEB', 'QR', 'GPS', 'USB_IMPORT', 'ZKTECO_K50', 'CORRECTION'];
       allow update, delete: if false;
     }
@@ -320,7 +367,12 @@ service cloud.firestore {
     match /attendance_corrections/{correctionId} {
       allow get: if isActiveUser() && isValidId(correctionId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource();
-      allow create: if isActiveUser() && isValidId(correctionId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid && incoming().status == 'SUBMITTED';
+      allow create: if isAssignedActiveUser() && isValidId(correctionId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'SUBMITTED';
       allow update: if isActiveUser() && isValidId(correctionId) &&
         !(existing().status in ['APPROVED', 'REJECTED', 'ARCHIVED']) &&
         incoming().organizationId == existing().organizationId &&
@@ -527,8 +579,19 @@ service cloud.firestore {
     match /leave_requests/{leaveRequestId} {
       allow get: if isActiveUser() && isValidId(leaveRequestId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource();
-      allow create: if isActiveUser() && isValidId(leaveRequestId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
-      allow update: if isActiveUser() && isValidId(leaveRequestId) &&
+      allow create: if isAssignedActiveUser() &&
+        isValidId(leaveRequestId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().daysRequested is number &&
+        incoming().daysRequested > 0 &&
+        incoming().daysRequested <= 365 &&
+        incoming().status in ['DRAFT', 'SUBMITTED'];
+      allow update: if isAssignedActiveUser() &&
+        isValidId(leaveRequestId) &&
+        hasNoRestrictedKeys(incoming()) &&
         !(existing().status in ['APPROVED', 'REJECTED', 'CANCELLED', 'ARCHIVED']) &&
         incoming().organizationId == existing().organizationId &&
         incoming().employeeId == existing().employeeId &&
@@ -536,7 +599,7 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         (
           (existing().createdBy == request.auth.uid && (incoming().status == 'CANCELLED' || (existing().status == 'RETURNED' && incoming().status == 'SUBMITTED'))) ||
-          ((isHrAdmin() || isDepartmentAdmin(existing().departmentId)) && existing().createdBy != request.auth.uid)
+          ((isHrAdmin() || isDepartmentAdmin(existing().departmentId) || isExecutiveUser()) && existing().createdBy != request.auth.uid)
         );
       allow delete: if false;
     }
@@ -544,7 +607,28 @@ service cloud.firestore {
     match /leave_balances/{balanceId} {
       allow get: if isActiveUser() && isValidId(balanceId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource();
-      allow create, update: if (isHrAdmin() || isDepartmentAdmin(incoming().departmentId)) && isValidId(balanceId) && isValidOrgMeta(incoming());
+      allow create: if (isHrAdmin() || isDepartmentAdmin(incoming().departmentId) || isExecutiveUser()) &&
+        isValidId(balanceId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().year is number && incoming().year >= 2020 && incoming().year <= 2100 &&
+        incoming().openingBalance is number && incoming().openingBalance >= 0 &&
+        incoming().used is number && incoming().used >= 0 &&
+        incoming().remaining is number && incoming().remaining >= 0;
+      allow update: if (isHrAdmin() || isDepartmentAdmin(existing().departmentId) || isExecutiveUser()) &&
+        isValidId(balanceId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().leaveTypeId == existing().leaveTypeId &&
+        incoming().year == existing().year &&
+        incoming().openingBalance is number && incoming().openingBalance >= 0 &&
+        incoming().used is number && incoming().used >= 0 &&
+        incoming().remaining is number && incoming().remaining >= 0;
       allow delete: if false;
     }
 
@@ -606,8 +690,24 @@ service cloud.firestore {
     match /kpi_evaluations/{evalId} {
       allow get: if isActiveUser() && isValidId(evalId) && (existing().linkedUserId == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource() || (isActiveUser() && resource.data.linkedUserId == request.auth.uid);
-      allow create: if isActiveUser() && isValidId(evalId) && isValidOrgMeta(incoming()) && hasNoRestrictedKeys(incoming());
-      allow update: if isActiveUser() && isValidId(evalId) && hasNoRestrictedKeys(incoming()) && (existing().linkedUserId == request.auth.uid || isHrAdmin() || isDepartmentAdmin(existing().departmentId));
+      allow create: if isAssignedActiveUser() &&
+        isValidId(evalId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
+        incoming().createdBy == request.auth.uid &&
+        (isHrAdmin() || isDepartmentAdmin(incoming().departmentId) || incoming().linkedUserId == request.auth.uid);
+      allow update: if isAssignedActiveUser() &&
+        isValidId(evalId) &&
+        hasNoRestrictedKeys(incoming()) &&
+        !(existing().status in ['FINAL_APPROVED', 'ARCHIVED']) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        (existing().linkedUserId == request.auth.uid || isHrAdmin() || isDepartmentAdmin(existing().departmentId)) &&
+        (incoming().status != 'FINAL_APPROVED' || existing().createdBy != request.auth.uid);
       allow delete: if false;
     }
 
@@ -665,16 +765,37 @@ service cloud.firestore {
     match /training_enrollments/{enrollmentId} {
       allow get: if isActiveUser() && isValidId(enrollmentId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource();
-      allow create, update: if (isHrAdmin() || isDepartmentAdmin(incoming().departmentId) || incoming().createdBy == request.auth.uid) && isValidId(enrollmentId) && isValidOrgMeta(incoming());
+      allow create: if isAssignedActiveUser() &&
+        isValidId(enrollmentId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
+        incoming().createdBy == request.auth.uid &&
+        (isHrAdmin() || isDepartmentAdmin(incoming().departmentId) || incoming().createdBy == request.auth.uid);
+      allow update: if isAssignedActiveUser() &&
+        isValidId(enrollmentId) &&
+        hasNoRestrictedKeys(incoming()) &&
+        !(existing().status in ['COMPLETED', 'CANCELLED', 'ARCHIVED']) &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        (isHrAdmin() || isDepartmentAdmin(existing().departmentId) || existing().createdBy == request.auth.uid) &&
+        (!(incoming().status in ['APPROVED', 'COMPLETED']) || existing().createdBy != request.auth.uid);
       allow delete: if false;
     }
 
     match /benefit_requests/{benefitId} {
       allow get: if isActiveUser() && isValidId(benefitId) && (existing().createdBy == request.auth.uid || isHrAdmin() || isDepartmentAdmin(existing().departmentId));
       allow list: if canListScopedResource();
-      allow create: if isActiveUser() && isValidId(benefitId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
+      allow create: if isAssignedActiveUser() &&
+        isValidId(benefitId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
+        incoming().createdBy == request.auth.uid;
       allow update: if (isHrAdmin() || isDepartmentAdmin(existing().departmentId)) &&
         isValidId(benefitId) &&
+        hasNoRestrictedKeys(incoming()) &&
         !(existing().status in ['APPROVED', 'REJECTED', 'CANCELLED', 'ARCHIVED']) &&
         incoming().organizationId == existing().organizationId &&
         incoming().createdAt == existing().createdAt &&
@@ -686,8 +807,21 @@ service cloud.firestore {
     match /business_trips/{tripId} {
       allow get: if isActiveUser() && isValidId(tripId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource();
-      allow create: if isActiveUser() && isValidId(tripId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
-      allow update: if (isHrAdmin() || isDepartmentAdmin(existing().departmentId) || isPayrollAuthorized() || existing().createdBy == request.auth.uid) && isValidId(tripId);
+      allow create: if isAssignedActiveUser() &&
+        isValidId(tripId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isAssignedActiveUser() &&
+        isValidId(tripId) &&
+        hasNoRestrictedKeys(incoming()) &&
+        !(existing().status in ['COMPLETED', 'REJECTED', 'CANCELLED', 'ARCHIVED']) &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        (isHrAdmin() || isDepartmentAdmin(existing().departmentId) || isPayrollAuthorized() || existing().createdBy == request.auth.uid) &&
+        (!(incoming().status in ['APPROVED', 'REJECTED']) || existing().createdBy != request.auth.uid);
       allow delete: if false;
     }
 
@@ -708,21 +842,44 @@ service cloud.firestore {
         resource.data.createdBy == request.auth.uid ||
         resource.data.departmentId == userRecord().departmentId
       );
-      allow create: if isActiveUser() && isValidId(docId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
-      allow update: if isActiveUser() && isValidId(docId) && (isAdmin() || isDepartmentAdmin(existing().departmentId) || existing().createdBy == request.auth.uid);
+      allow create: if isAssignedActiveUser() &&
+        isValidId(docId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isAssignedActiveUser() &&
+        isValidId(docId) &&
+        hasNoRestrictedKeys(incoming()) &&
+        existing().status != 'ARCHIVED' &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        (isAdmin() || isDepartmentAdmin(existing().departmentId) || isExecutiveUser() || existing().createdBy == request.auth.uid) &&
+        (!(incoming().status in ['APPROVED', 'REJECTED']) || existing().createdBy != request.auth.uid);
       allow delete: if false;
     }
 
     match /purchase_requests/{prId} {
       allow get: if isActiveUser() && isValidId(prId) && hasDepartmentScope(existing().departmentId);
       allow list: if canListScopedResource() || (isActiveUser() && userRecord().roleTemplate in ['PROCUREMENT_ADMIN', 'FINANCE_REVIEWER']);
-      allow create: if isActiveUser() && isValidId(prId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
-      allow update: if isActiveUser() && isValidId(prId) &&
+      allow create: if isAssignedActiveUser() &&
+        isValidId(prId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status in ['DRAFT', 'SUBMITTED'];
+      allow update: if isAssignedActiveUser() &&
+        isValidId(prId) &&
+        hasNoRestrictedKeys(incoming()) &&
         !(existing().status in ['CLOSED', 'CANCELLED', 'ARCHIVED']) &&
         incoming().organizationId == existing().organizationId &&
         incoming().createdAt == existing().createdAt &&
         incoming().createdBy == existing().createdBy &&
-        (isAdmin() || isDepartmentAdmin(existing().departmentId) || isPayrollAuthorized() || existing().createdBy == request.auth.uid);
+        (isAdmin() || isDepartmentAdmin(existing().departmentId) || isPayrollAuthorized() || isExecutiveUser() || existing().createdBy == request.auth.uid) &&
+        (!(incoming().status in ['APPROVED', 'REJECTED', 'CLOSED']) || existing().createdBy != request.auth.uid);
       allow delete: if false;
     }
 
@@ -769,13 +926,22 @@ service cloud.firestore {
     match /vehicle_bookings/{bookingId} {
       allow get: if isActiveUser() && isValidId(bookingId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource() || (isActiveUser() && userRecord().roleTemplate == 'FLEET_ADMIN');
-      allow create: if isActiveUser() && isValidId(bookingId) && isValidOrgMeta(incoming()) && incoming().createdBy == request.auth.uid;
-      allow update: if isActiveUser() && isValidId(bookingId) &&
+      allow create: if isAssignedActiveUser() &&
+        isValidId(bookingId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().departmentId != 'UNASSIGNED' &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status in ['DRAFT', 'SUBMITTED'];
+      allow update: if isAssignedActiveUser() &&
+        isValidId(bookingId) &&
+        hasNoRestrictedKeys(incoming()) &&
         !(existing().status in ['COMPLETED', 'CANCELLED', 'REJECTED', 'ARCHIVED']) &&
         incoming().organizationId == existing().organizationId &&
         incoming().createdAt == existing().createdAt &&
         incoming().createdBy == existing().createdBy &&
-        (isAdmin() || isDepartmentAdmin(existing().departmentId) || existing().createdBy == request.auth.uid);
+        (isAdmin() || isDepartmentAdmin(existing().departmentId) || isExecutiveUser() || existing().createdBy == request.auth.uid) &&
+        (!(incoming().status in ['APPROVED', 'REJECTED', 'COMPLETED']) || existing().createdBy != request.auth.uid);
       allow delete: if false;
     }
 
@@ -785,23 +951,51 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow get: if isActiveUser() && isValidId(notificationId) && (existing().recipientUid == request.auth.uid || isSuperAdmin());
       allow list: if isActiveUser() && (resource.data.recipientUid == request.auth.uid || isSuperAdmin());
-      allow create: if isActiveUser() && isValidId(notificationId) && isValidOrgMeta(incoming());
-      allow update: if isActiveUser() && isValidId(notificationId) && existing().recipientUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow create: if isAssignedActiveUser() &&
+        isValidId(notificationId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isActiveUser() &&
+        isValidId(notificationId) &&
+        existing().recipientUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
       allow delete: if false;
     }
 
     match /workflow_delegations/{delegationId} {
       allow get: if isActiveUser() && isValidId(delegationId) && (existing().delegatorUid == request.auth.uid || existing().delegateUid == request.auth.uid || isSuperAdmin());
       allow list: if isActiveUser() && (resource.data.delegatorUid == request.auth.uid || resource.data.delegateUid == request.auth.uid || isSuperAdmin());
-      allow create, update: if isActiveUser() && isValidId(delegationId) && (incoming().delegatorUid == request.auth.uid || isSuperAdmin());
+      allow create: if isAssignedActiveUser() &&
+        isValidId(delegationId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().delegatorUid != incoming().delegateUid &&
+        (incoming().delegatorUid == request.auth.uid || isSuperAdmin());
+      allow update: if isAssignedActiveUser() &&
+        isValidId(delegationId) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().delegatorUid == existing().delegatorUid &&
+        incoming().delegateUid == existing().delegateUid &&
+        (existing().delegatorUid == request.auth.uid || isSuperAdmin());
       allow delete: if false;
     }
 
     match /integration_events/{eventId} {
       allow get: if isActiveUser() && isValidId(eventId);
       allow list: if isActiveUser() && (isSuperAdmin() || isHrAdmin() || userRecord().category == 'ADMIN');
-      allow create: if isActiveUser() && isValidId(eventId) && isValidOrgMeta(incoming());
-      allow update: if isAdmin() && isValidId(eventId);
+      allow create: if isAssignedActiveUser() &&
+        isValidId(eventId) &&
+        isValidOrgMeta(incoming()) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isAdmin() &&
+        isValidId(eventId) &&
+        hasNoRestrictedKeys(incoming()) &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt;
       allow delete: if false;
     }
 

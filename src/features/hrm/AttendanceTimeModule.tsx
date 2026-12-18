@@ -31,6 +31,7 @@ import { LeavePolicyMatrix } from './LeavePolicyMatrix';
 import { buildSanitizedLeaveTypePayload } from '../../utils/leavePolicyMatrix';
 import { calculateLeaveRequestDays } from '../../utils/leaveCalendar';
 import { encodeSignedOfficeQrToken, parseQrScanPayload } from '../../utils/qrAttendance';
+import { approveOrRejectLeaveAtomic, LeaveTransactionError } from '../../utils/leaveTransaction';
 import { useToast } from '../../hooks/useToast';
 import {
   apiFetch,
@@ -112,8 +113,9 @@ export const AttendanceTimeModule: React.FC<{
   const { pushToast } = useToast();
   const isLo = lang === 'lo';
 
-  const canManageHr = ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate);
-  const canApproveHr = ['SUPER_ADMIN', 'HR_ADMIN'].includes(profile.roleTemplate);
+  const isReadOnlyUnassigned = profile.departmentId === 'UNASSIGNED' && profile.roleTemplate === 'EMPLOYEE_USER';
+  const canManageHr = !isReadOnlyUnassigned && ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate);
+  const canApproveHr = !isReadOnlyUnassigned && ['SUPER_ADMIN', 'HR_ADMIN'].includes(profile.roleTemplate);
 
   // QR Session + Kiosk + GPS state
   const [activeQr, setActiveQr] = React.useState<QrSessionRecord | null>(null);
@@ -228,6 +230,10 @@ export const AttendanceTimeModule: React.FC<{
     `att-${rawKey.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 120)}`;
 
   const handleWebClock = async (eventType: 'CHECK_IN' | 'CHECK_OUT') => {
+    if (isReadOnlyUnassigned) {
+      pushToast('error', isLo ? 'ບັນຊີລໍຖ້າກຳນົດພະແນກ (Read-Only): ບໍ່ສາມາດລົງເວລາໄດ້ເທື່ອ' : 'Read-only onboarding account: administrator must assign an LHSE department first');
+      return;
+    }
     const workDate = new Date().toISOString().slice(0, 10);
     const empId = selfEmp?.id || profile.uid;
     const idempotencyKey = `${empId}_${workDate}_${eventType}`;
@@ -292,6 +298,10 @@ export const AttendanceTimeModule: React.FC<{
   };
 
   const handleVerifyQrCheckIn = async () => {
+    if (isReadOnlyUnassigned) {
+      pushToast('error', isLo ? 'ບັນຊີລໍຖ້າກຳນົດພະແນກ (Read-Only): ບໍ່ສາມາດລົງເວລາໄດ້ເທື່ອ' : 'Read-only onboarding account: administrator must assign an LHSE department first');
+      return;
+    }
     const parsed = parseQrScanPayload(qrInputToken);
     if (parsed.kind !== 'OFFICE_QR') {
       pushToast('error', isLo ? 'ຮູບແບບລະຫັດ QR ບໍ່ຖືກຕ້ອງ' : 'Invalid QR token format');
@@ -299,7 +309,7 @@ export const AttendanceTimeModule: React.FC<{
     }
     const sessionId = parsed.id;
     try {
-      const res = await apiFetch<{ valid: boolean; error?: string; reason?: string }>('/api/v1/attendance/qr-verify', profile, {
+      const res = await apiFetch<{ valid: boolean; error?: string; reason?: string; serverTimestampUtc?: string }>('/api/v1/attendance/qr-verify', profile, {
         method: 'POST',
         body: JSON.stringify({
           id: parsed.id,
@@ -313,7 +323,8 @@ export const AttendanceTimeModule: React.FC<{
         pushToast('error', isLo ? `ການລົງເວລາ QR ຖືກປະຕິເສດ: ${res.error || res.reason || ''}` : `QR check-in rejected: ${res.error || res.reason || ''}`);
         return;
       }
-      const workDate = new Date().toISOString().slice(0, 10);
+      const now = res.serverTimestampUtc || new Date().toISOString();
+      const workDate = now.slice(0, 10);
       const empId = selfEmp?.id || profile.uid;
       const idempotencyKey = `${empId}_${workDate}_QR`;
       const docId = toSafeAttendanceDocId(idempotencyKey);
@@ -337,7 +348,6 @@ export const AttendanceTimeModule: React.FC<{
         return;
       }
       recordedAttendanceIdsRef.current.add(docId);
-      const now = new Date().toISOString();
       try {
         await saveScopedDoc('attendance_events', docId, {
           id: docId,
@@ -441,6 +451,10 @@ export const AttendanceTimeModule: React.FC<{
     accuracyMeters: number,
     manualProvisional = false
   ) => {
+    if (isReadOnlyUnassigned) {
+      pushToast('error', isLo ? 'ບັນຊີລໍຖ້າກຳນົດພະແນກ (Read-Only): ບໍ່ສາມາດລົງເວລາ GPS ໄດ້ເທື່ອ' : 'Read-only onboarding account: administrator must assign an LHSE department first');
+      return;
+    }
     // Check selected office geofence; if user is physically inside another active LHSE office geofence (e.g. Hongsa), match that site automatically
     let targetGeo = activeGeofence;
     if (!manualProvisional) {
@@ -458,6 +472,7 @@ export const AttendanceTimeModule: React.FC<{
       flaggedSuspicious: boolean;
       policyMaxRadiusMeters?: number;
       officeCode?: string;
+      serverTimestampUtc?: string;
     }>('/api/v1/attendance/gps-verify', profile, {
       method: 'POST',
       body: JSON.stringify({
@@ -476,7 +491,8 @@ export const AttendanceTimeModule: React.FC<{
         ? `${resolvedOfficeCode} · ໄລຍະຫ່າງ: ${result.distanceMeters} ແມັດ ຈາກ ${geoDisplayName} (${withinFence ? 'ຢູ່ໃນຂອບເຂດ' : 'ຊົ່ວຄາວ'})`
         : `${resolvedOfficeCode} · Distance: ${result.distanceMeters}m from ${geoDisplayName} (${withinFence ? 'INSIDE' : 'PROVISIONAL'})`
     );
-    const workDate = new Date().toISOString().slice(0, 10);
+    const now = result.serverTimestampUtc || new Date().toISOString();
+    const workDate = now.slice(0, 10);
     const empId = selfEmp?.id || profile.uid;
     const baseKey = `${empId}_${workDate}_GPS`;
     const baseDocId = toSafeAttendanceDocId(baseKey);
@@ -530,7 +546,6 @@ export const AttendanceTimeModule: React.FC<{
     }
     recordedAttendanceIdsRef.current.add(docId);
 
-    const now = new Date().toISOString();
     try {
       await saveScopedDoc('attendance_events', docId, {
         id: docId,
@@ -740,6 +755,10 @@ export const AttendanceTimeModule: React.FC<{
 
   const handleSubmitCorrection = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isReadOnlyUnassigned) {
+      pushToast('error', isLo ? 'ບັນຊີລໍຖ້າກຳນົດພະແນກ (Read-Only): ບໍ່ສາມາດສົ່ງຄຳຮ້ອງໄດ້' : 'Read-only onboarding account cannot submit corrections');
+      return;
+    }
     const id = `corr-${Date.now()}`;
     await saveScopedDoc('attendance_corrections', id, {
       id,
@@ -868,6 +887,10 @@ export const AttendanceTimeModule: React.FC<{
 
   const handleSubmitLeave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isReadOnlyUnassigned) {
+      pushToast('error', isLo ? 'ບັນຊີລໍຖ້າກຳນົດພະແນກ (Read-Only): ບໍ່ສາມາດຍື່ນຂໍລາພັກໄດ້' : 'Read-only onboarding account cannot submit leave requests');
+      return;
+    }
     if (!lTypeId || !lReason.trim()) return;
     if (!leaveDuration.isValidRange) {
       pushToast('error', isLo ? 'ວັນທີສິ້ນສຸດຕ້ອງບໍ່ນ້ອຍກວ່າວັນທີເລີ່ມ' : 'End date must be on or after start date');
@@ -907,39 +930,34 @@ export const AttendanceTimeModule: React.FC<{
   };
 
   const handleApproveLeave = async (req: LeaveRequestRecord, decision: 'APPROVED' | 'REJECTED' | 'RETURNED') => {
-    if (decision === 'APPROVED') {
-      const bal = leaveBalances.find((b) => b.employeeId === req.employeeId && b.leaveTypeId === req.leaveTypeId);
-      const lt = leaveTypes.find((tItem) => tItem.id === req.leaveTypeId);
-      const remaining = bal ? bal.remaining : lt?.annualEntitlementDays ?? 0;
-      if (remaining < req.daysRequested) {
-        pushToast('error', isLo ? `ວັນລາຄົງເຫຼືອບໍ່ພຽງພໍ (ເຫຼືອ ${remaining} ມື້ < ຂໍ ${req.daysRequested} ມື້)` : `Insufficient leave balance (${remaining}d available < ${req.daysRequested}d requested)`);
+    try {
+      const { nextStatus } = await approveOrRejectLeaveAtomic({
+        profile,
+        request: req,
+        decision,
+        leaveTypes,
+        leaveBalances
+      });
+      pushToast('success', isLo ? `ອັບເດດຄຳຮ້ອງລາພັກເປັນ: ${translateStatus(nextStatus, lang)}` : `Leave request ${nextStatus}`);
+    } catch (err) {
+      if (err instanceof LeaveTransactionError && err.code === 'INSUFFICIENT_LEAVE_BALANCE') {
+        pushToast(
+          'error',
+          isLo
+            ? `ວັນລາຄົງເຫຼືອບໍ່ພຽງພໍ (ເຫຼືອ ${err.availableDays ?? 0} ມື້ < ຂໍ ${err.requestedDays ?? 0} ມື້)`
+            : err.message
+        );
         return;
       }
-      const nextBalId = bal?.id || `lb-${req.employeeId}-${req.leaveTypeId}-${new Date().getFullYear()}`;
-      await saveScopedDoc('leave_balances', nextBalId, {
-        id: nextBalId,
-        organizationId: 'LHSE',
-        departmentId: req.departmentId,
-        employeeId: req.employeeId,
-        leaveTypeId: req.leaveTypeId,
-        year: new Date().getFullYear(),
-        openingBalance: bal?.openingBalance ?? (lt?.annualEntitlementDays || 0),
-        accrued: bal?.accrued ?? 0,
-        used: (bal?.used ?? 0) + req.daysRequested,
-        remaining: Math.max(0, remaining - req.daysRequested),
-        updatedAt: new Date().toISOString(),
-        createdBy: profile.uid,
-        version: (bal?.version || 0) + 1
-      });
+      pushToast(
+        'error',
+        err instanceof Error
+          ? err.message
+          : isLo
+          ? 'ການອະນຸມັດຄຳຮ້ອງລາພັກບໍ່ຜ່ານ'
+          : 'Leave workflow approval failed'
+      );
     }
-    await updateScopedDoc('leave_requests', req.id, {
-      status: decision,
-      approvedBy: profile.uid,
-      updatedAt: new Date().toISOString(),
-      version: (req.version || 1) + 1
-    });
-    await writeAuditLog(profile, `LEAVE_${decision}`, 'LEAVE_REQUEST', req.id, 'SUCCESS', `${req.daysRequested}d`, req.departmentId);
-    pushToast('success', isLo ? `ອັບເດດຄຳຮ້ອງລາພັກເປັນ: ${translateStatus(decision, lang)}` : `Leave request ${decision}`);
   };
 
   const attCols: Array<ColumnDef<AttendanceEventRecord>> = [
@@ -966,17 +984,17 @@ export const AttendanceTimeModule: React.FC<{
             }
             rightContent={
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => handleWebClock('CHECK_IN')}>{isLo ? 'ເຂົ້າວຽກ (ເວັບ)' : 'Check In (Web)'}</Button>
-                <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => handleWebClock('CHECK_OUT')}>{isLo ? 'ອອກວຽກ (ເວັບ)' : 'Check Out (Web)'}</Button>
-                <Button size="sm" variant="secondary" onClick={handleGpsCheckIn}>
+                <Button size="sm" disabled={isReadOnlyUnassigned} onClick={() => handleWebClock('CHECK_IN')}>{isLo ? 'ເຂົ້າວຽກ (ເວັບ)' : 'Check In (Web)'}</Button>
+                <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" disabled={isReadOnlyUnassigned} onClick={() => handleWebClock('CHECK_OUT')}>{isLo ? 'ອອກວຽກ (ເວັບ)' : 'Check Out (Web)'}</Button>
+                <Button size="sm" variant="secondary" disabled={isReadOnlyUnassigned} onClick={handleGpsCheckIn}>
                   <MapPin className="w-4 h-4" />
                   {isLo ? 'ລົງເວລາດ້ວຍ GPS' : 'GPS Geofence'}
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => setQrKioskOpen(true)}>
+                <Button size="sm" variant="secondary" disabled={isReadOnlyUnassigned} onClick={() => setQrKioskOpen(true)}>
                   <ScanLine className="w-4 h-4" />
                   {isLo ? 'ໂໝດຕູ້ສະແກນ QR' : 'QR Kiosk Mode'}
                 </Button>
-                <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => setCorrOpen(true)}>
+                <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" disabled={isReadOnlyUnassigned} onClick={() => setCorrOpen(true)}>
                   {isLo ? 'ຂໍແກ້ໄຂເວລາ' : 'Request Correction'}
                 </Button>
               </div>
@@ -1228,12 +1246,12 @@ export const AttendanceTimeModule: React.FC<{
                     key: 'act',
                     header: t('common.actions'),
                     render: (r) =>
-                      canApproveHr && r.status === 'SUBMITTED' ? (
+                      canApproveHr && r.status === 'SUBMITTED' && r.createdBy !== profile.uid ? (
                         <div className="flex gap-1">
-                          <Button size="sm" onClick={() => updateScopedDoc('attendance_corrections', r.id, { status: 'APPROVED', approvedBy: profile.uid })}>
+                          <Button size="sm" onClick={() => updateScopedDoc('attendance_corrections', r.id, { status: 'APPROVED', approvedBy: profile.uid, updatedAt: new Date().toISOString() })}>
                             {t('common.approve')}
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => updateScopedDoc('attendance_corrections', r.id, { status: 'REJECTED', approvedBy: profile.uid })}>
+                          <Button size="sm" variant="ghost" onClick={() => updateScopedDoc('attendance_corrections', r.id, { status: 'REJECTED', approvedBy: profile.uid, updatedAt: new Date().toISOString() })}>
                             {t('common.reject')}
                           </Button>
                         </div>
@@ -1378,6 +1396,7 @@ export const AttendanceTimeModule: React.FC<{
                 )}
                 <Button
                   size="sm"
+                  disabled={isReadOnlyUnassigned}
                   onClick={() => {
                     setLTypeId(leaveTypes[0]?.id || '');
                     setLeaveOpen(true);
@@ -1441,7 +1460,7 @@ export const AttendanceTimeModule: React.FC<{
                   key: 'actions',
                   header: t('common.actions'),
                   render: (r) =>
-                    canManageHr && ['SUBMITTED', 'DEPARTMENT_REVIEW', 'HR_REVIEW'].includes(r.status) ? (
+                    canManageHr && r.createdBy !== profile.uid && ['SUBMITTED', 'DEPARTMENT_REVIEW', 'HR_REVIEW'].includes(r.status) ? (
                       <div className="flex gap-1">
                         <Button size="sm" onClick={() => handleApproveLeave(r, 'APPROVED')}>{t('common.approve')}</Button>
                         <Button size="sm" variant="outline" onClick={() => handleApproveLeave(r, 'RETURNED')}>{t('common.return')}</Button>

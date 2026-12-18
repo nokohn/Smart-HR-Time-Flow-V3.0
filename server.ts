@@ -14,10 +14,53 @@ async function startServer() {
   const httpServer = http.createServer(app);
   app.set('trust proxy', 1);
 
-  // Security headers (CSP configured for React/Vite + Google Fonts + Firebase Auth)
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  // Strict security headers & CSP compatible with AI Studio iframe, Vite, Firebase Auth, Google Fonts & Maps
   app.use(
     helmet({
-      contentSecurityPolicy: false,
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'self'"],
+          baseUri: ["'self'"],
+          objectSrc: ["'none'"],
+          formAction: ["'self'"],
+          scriptSrc: [
+            "'self'",
+            ...(isProduction ? [] : ["'unsafe-inline'", "'unsafe-eval'"]),
+            'https://apis.google.com',
+            'https://maps.googleapis.com'
+          ],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+          imgSrc: [
+            "'self'",
+            'data:',
+            'blob:',
+            'https://*.googleusercontent.com',
+            'https://maps.gstatic.com',
+            'https://maps.googleapis.com',
+            'https://*.gstatic.com'
+          ],
+          connectSrc: [
+            "'self'",
+            'https://*.googleapis.com',
+            'https://firestore.googleapis.com',
+            'https://identitytoolkit.googleapis.com',
+            'https://securetoken.googleapis.com',
+            'https://*.firebaseio.com',
+            'https://*.run.app',
+            'wss://*.firebaseio.com',
+            ...(isProduction ? [] : ['ws:', 'wss:'])
+          ],
+          frameSrc: ["'self'", 'https://*.firebaseapp.com', 'https://accounts.google.com'],
+          frameAncestors: ["'self'", 'https://aistudio.google.com', 'https://*.googleusercontent.com', 'https://*.run.app']
+        }
+      },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      xFrameOptions: false,
+      crossOriginEmbedderPolicy: false,
       crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' }
     })
   );
@@ -53,10 +96,24 @@ async function startServer() {
   });
   app.use('/api', apiLimiter);
 
-  app.use(express.json({ limit: '16mb' }));
+  // Scoped JSON payload limits: 16MB only for Excel imports, 2MB default for all other routes
+  app.use('/api/v1/imports/parse', express.json({ limit: '16mb' }));
+  app.use(express.json({ limit: '2mb' }));
   app.use('/api/v1', apiV1Router);
 
-  if (process.env.NODE_ENV !== 'production') {
+  app.use('/api', (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const errObj = err as { status?: number; type?: string };
+    const status = typeof errObj?.status === 'number' ? errObj.status : 400;
+    const message =
+      errObj?.type === 'entity.too.large'
+        ? 'Request payload exceeds allowed size limit'
+        : errObj?.type === 'entity.parse.failed'
+        ? 'Malformed JSON payload'
+        : 'API request error';
+    res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+  });
+
+  if (!isProduction) {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
@@ -78,7 +135,7 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Smart-HR-Time Flow V3.1 listening on http://0.0.0.0:${PORT}`);
+    console.log(`Smart-HR-Time Flow V3.1.1 listening on http://0.0.0.0:${PORT}`);
   });
 }
 

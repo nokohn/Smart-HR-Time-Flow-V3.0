@@ -11,7 +11,7 @@ export { ROLE_MODULE_MATRIX, ROLE_ACTION_MATRIX };
 
 const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'nokohn@gmail.com';
 const SAFE_UID_REGEX = /^[a-zA-Z0-9_\-]{1,128}$/;
-const PROFILE_CACHE_TTL_MS = 15_000;
+const PROFILE_CACHE_TTL_MS = 5_000;
 
 let firebaseProjectId = '';
 let firestoreDatabaseId = '(default)';
@@ -170,7 +170,7 @@ async function fetchTrustedUserProfileFromFirestore(
     if (!fields) return null;
 
     const roleTemplate = normalizeRoleTemplate(extractFirestoreString(fields, 'roleTemplate'));
-    const departmentId = extractFirestoreString(fields, 'departmentId') || 'ADM-FIN';
+    const departmentId = extractFirestoreString(fields, 'departmentId') || 'UNASSIGNED';
     const scopes = extractFirestoreStringArray(fields, 'departmentScopes');
     const status = normalizeAccountStatus(extractFirestoreString(fields, 'status'));
     const explicitSensitive = extractFirestoreBool(fields, 'canViewSensitive');
@@ -185,7 +185,12 @@ async function fetchTrustedUserProfileFromFirestore(
       uid: decoded.uid,
       roleTemplate,
       departmentId,
-      departmentScopes: scopes.length > 0 ? scopes : [departmentId],
+      departmentScopes:
+        departmentId === 'UNASSIGNED'
+          ? scopes
+          : scopes.length > 0
+          ? scopes
+          : [departmentId],
       canViewSensitive: Boolean(explicitSensitive) && sensitiveEligibleRole,
       status
     };
@@ -349,11 +354,37 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
   next();
 }
 
+const READ_ONLY_UNASSIGNED_MODULES: ReadonlyArray<MainModuleId> = [
+  'hub',
+  'dashboard',
+  'hrm',
+  'documents',
+  'portal'
+];
+
+const READ_ONLY_UNASSIGNED_ACTIONS: ReadonlyArray<PermissionAction> = ['VIEW', 'DOWNLOAD'];
+
+export function isReadOnlyUnassigned(ctx: AuthenticatedContext): boolean {
+  return ctx.departmentId === 'UNASSIGNED' && ctx.roleTemplate === 'EMPLOYEE_USER';
+}
+
 export function authorizeModule(moduleId: MainModuleId) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     const ctx = req.authContext;
     if (!ctx) {
       res.status(401).json({ error: 'Unauthenticated' });
+      return;
+    }
+    if (isReadOnlyUnassigned(ctx) && !READ_ONLY_UNASSIGNED_MODULES.includes(moduleId)) {
+      recordSecurityEvent({
+        category: 'RBAC',
+        action: 'UNASSIGNED_READ_ONLY_MODULE_BLOCKED',
+        outcome: 'DENIED',
+        actorUid: ctx.uid,
+        departmentId: ctx.departmentId,
+        detail: `Unassigned read-only user denied access to module ${moduleId}`
+      });
+      res.status(403).json({ error: 'Read-only onboarding account awaiting administrator department assignment' });
       return;
     }
     const allowed = ROLE_MODULE_MATRIX[ctx.roleTemplate] || [];
@@ -380,6 +411,20 @@ export function authorizeAction(action: PermissionAction) {
       res.status(401).json({ error: 'Unauthenticated' });
       return;
     }
+    if (isReadOnlyUnassigned(ctx) && !READ_ONLY_UNASSIGNED_ACTIONS.includes(action)) {
+      recordSecurityEvent({
+        category: 'RBAC',
+        action: 'UNASSIGNED_READ_ONLY_ACTION_BLOCKED',
+        outcome: 'DENIED',
+        actorUid: ctx.uid,
+        departmentId: ctx.departmentId,
+        detail: `Unassigned read-only user denied mutating action ${action}`
+      });
+      res.status(403).json({
+        error: 'Read-only onboarding account: administrator must assign an LHSE department before submitting or editing records'
+      });
+      return;
+    }
     const allowed = ROLE_ACTION_MATRIX[ctx.roleTemplate] || [];
     if (!allowed.includes(action)) {
       recordSecurityEvent({
@@ -398,7 +443,9 @@ export function authorizeAction(action: PermissionAction) {
 }
 
 export function authorizeDepartment(targetDeptId: string, ctx: AuthenticatedContext): boolean {
-  if (!targetDeptId || ctx.status !== 'ACTIVE') return false;
+  if (!targetDeptId || targetDeptId === 'UNASSIGNED' || ctx.departmentId === 'UNASSIGNED' || ctx.status !== 'ACTIVE') {
+    return false;
+  }
   if (['SUPER_ADMIN', 'HR_ADMIN', 'EXECUTIVE_USER', 'AUDITOR'].includes(ctx.roleTemplate)) {
     return true;
   }

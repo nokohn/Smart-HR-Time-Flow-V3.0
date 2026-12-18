@@ -16,6 +16,11 @@ import {
 } from '../../utils/demographics';
 import { formatCurrencyLak, formatDays, translateStatus } from '../../utils/laoLabels';
 import { filterRecordsByDepartment, matchesDepartmentScope } from '../../utils/departmentScope';
+import {
+  approveOrRejectLeaveAtomic,
+  buildWorkflowTransitionPayload,
+  LeaveTransactionError
+} from '../../utils/leaveTransaction';
 import type {
   AssetRecord,
   AttendanceEventRecord,
@@ -26,7 +31,9 @@ import type {
   EmployeeTransfer,
   KpiEvaluationRecord,
   LanguageCode,
+  LeaveBalanceRecord,
   LeaveRequestRecord,
+  LeaveTypeRecord,
   MainModuleId,
   PayrollRecordItem,
   PurchaseRequestRecord,
@@ -55,6 +62,8 @@ export const UnifiedPortalAndInbox: React.FC<{
   employees: EmployeeRecord[];
   transfers: EmployeeTransfer[];
   leaveRequests: LeaveRequestRecord[];
+  leaveTypes?: LeaveTypeRecord[];
+  leaveBalances?: LeaveBalanceRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
   businessTrips: BusinessTripRecord[];
@@ -73,6 +82,8 @@ export const UnifiedPortalAndInbox: React.FC<{
   employees,
   transfers,
   leaveRequests,
+  leaveTypes = [],
+  leaveBalances = [],
   payrollRecords,
   kpiEvaluations,
   businessTrips,
@@ -88,7 +99,12 @@ export const UnifiedPortalAndInbox: React.FC<{
   const isLo = lang === 'lo';
   const [inboxTab, setInboxTab] = React.useState('pending');
 
-  const isApprover = profile.category === 'ADMIN' || profile.roleTemplate === 'EXECUTIVE_USER' || profile.roleTemplate === 'FINANCE_REVIEWER';
+  const isReadOnlyUnassigned = profile.departmentId === 'UNASSIGNED' && profile.roleTemplate === 'EMPLOYEE_USER';
+  const isApprover =
+    !isReadOnlyUnassigned &&
+    (profile.category === 'ADMIN' ||
+      profile.roleTemplate === 'EXECUTIVE_USER' ||
+      profile.roleTemplate === 'FINANCE_REVIEWER');
 
   const unifiedItems = React.useMemo<UnifiedApprovalItem[]>(() => {
     const items: UnifiedApprovalItem[] = [];
@@ -170,37 +186,63 @@ export const UnifiedPortalAndInbox: React.FC<{
 
   const handleDecision = async (item: UnifiedApprovalItem, decision: 'APPROVED' | 'REJECTED' | 'RETURNED') => {
     if (!isApprover) return;
-    const action = decision === 'APPROVED' ? 'APPROVE' : decision === 'REJECTED' ? 'REJECT' : 'RETURN';
     try {
-      const validation = await apiFetch<{ allowed: boolean; nextStatus?: string; reason?: string }>(
+      if (item.moduleKey === 'LEAVE') {
+        const leaveReq = leaveRequests.find((lr) => lr.id === item.id);
+        if (!leaveReq) {
+          pushToast('error', isLo ? 'ບໍ່ພົບຂໍ້ມູນຄຳຮ້ອງລາພັກ' : 'Leave request record not found');
+          return;
+        }
+        const { nextStatus } = await approveOrRejectLeaveAtomic({
+          profile,
+          request: leaveReq,
+          decision,
+          leaveTypes,
+          leaveBalances
+        });
+        pushToast('success', `${item.moduleLabel}: ${translateStatus(nextStatus, lang)}`);
+        return;
+      }
+
+      const payload = buildWorkflowTransitionPayload({
+        moduleKey: item.moduleKey,
+        recordId: item.id,
+        departmentId: item.departmentId,
+        currentStatus: item.status,
+        creatorUid: item.createdBy,
+        decision
+      });
+
+      const validation = await apiFetch<{ allowed: boolean; nextStatus?: string; error?: string; reason?: string; serverTimestampUtc?: string }>(
         '/api/v1/workflows/transition',
         profile,
         {
           method: 'POST',
-          body: JSON.stringify({
-            entityType: item.moduleKey,
-            entityId: item.id,
-            departmentId: item.departmentId,
-            currentStatus: item.status,
-            createdBy: item.createdBy,
-            action,
-            mode: 'SEQUENTIAL'
-          })
+          body: JSON.stringify(payload)
         }
       );
       if (!validation.allowed) {
-        pushToast('error', validation.reason || (isLo ? 'ບໍ່ສາມາດອະນຸມັດລາຍການນີ້ໄດ້' : 'Workflow transition denied'));
+        pushToast('error', validation.error || validation.reason || (isLo ? 'ບໍ່ສາມາດອະນຸມັດລາຍການນີ້ໄດ້' : 'Workflow transition denied'));
         return;
       }
       const nextStatus = validation.nextStatus || decision;
       await updateScopedDoc(item.collection, item.id, {
         status: nextStatus,
         approvedBy: profile.uid,
-        updatedAt: new Date().toISOString()
+        updatedAt: validation.serverTimestampUtc || new Date().toISOString()
       });
       await writeAuditLog(profile, `INBOX_${nextStatus}`, item.moduleKey, item.id, 'SUCCESS', item.title, item.departmentId);
       pushToast('success', `${item.moduleLabel}: ${translateStatus(nextStatus, lang)}`);
     } catch (err) {
+      if (err instanceof LeaveTransactionError && err.code === 'INSUFFICIENT_LEAVE_BALANCE') {
+        pushToast(
+          'error',
+          isLo
+            ? `ວັນລາຄົງເຫຼືອບໍ່ພຽງພໍ (ເຫຼືອ ${err.availableDays ?? 0} ມື້ < ຂໍ ${err.requestedDays ?? 0} ມື້)`
+            : err.message
+        );
+        return;
+      }
       pushToast(
         'error',
         err instanceof Error

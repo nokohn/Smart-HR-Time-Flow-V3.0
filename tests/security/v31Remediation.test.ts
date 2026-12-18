@@ -41,6 +41,11 @@ import {
   type ActiveDelegation
 } from '../../server/services/workflowEngine.ts';
 import { ROLE_ACTION_MATRIX, ROLE_MODULE_MATRIX } from '../../src/types/rbac.ts';
+import {
+  buildWorkflowTransitionPayload,
+  computeAtomicLeaveBalanceUpdate,
+  LeaveTransactionError
+} from '../../src/utils/leaveTransaction.ts';
 
 function createMockRes() {
   const res = {
@@ -872,6 +877,217 @@ describe('Smart-HR-Time Flow V3.1 — Critical Security, Policy & Workflow Remed
       });
       expect(expiredApprove.allowed).toBe(false);
       expect(expiredApprove.code).toBe('APPROVAL_UNAUTHORIZED');
+    });
+  });
+
+  // =========================================================================
+  // 8. V3.1.1 SECURITY HARDENING: ONBOARDING LOCK, LEAVE ATOMICITY, CSP & RULES
+  // =========================================================================
+  describe('8. V3.1.1 Security Hardening (Read-Only Onboarding, 13 Roles, Atomic Leave, CSP & Rules)', () => {
+    it('auto-onboards unknown verified logins as UNASSIGNED read-only EMPLOYEE_USER and blocks mutating APIs', async () => {
+      setAuthTestHooks({
+        verifyToken: async () => makeDecodedToken({ uid: 'uid-new-staff', email: 'newstaff@lhse.la' }),
+        resolveProfile: async () => null
+      });
+
+      const req = {
+        headers: { authorization: 'Bearer valid.new.token' },
+        method: 'POST',
+        path: '/api/v1/attendance/gps-verify'
+      } as unknown as AuthenticatedRequest;
+      const res = createMockRes();
+      let authed = false;
+      await authenticate(req, res, () => {
+        authed = true;
+      });
+
+      expect(authed).toBe(true);
+      expect(req.authContext?.roleTemplate).toBe('EMPLOYEE_USER');
+      expect(req.authContext?.departmentId).toBe('UNASSIGNED');
+      expect(req.authContext?.departmentScopes).toEqual([]);
+      expect(req.authContext?.canViewSensitive).toBe(false);
+
+      // Read/view modules & actions allowed; approvals & CREATE mutating actions denied
+      let viewAllowed = false;
+      authorizeAction('VIEW')(req, createMockRes(), () => {
+        viewAllowed = true;
+      });
+      expect(viewAllowed).toBe(true);
+
+      const resCreate = createMockRes();
+      let createAllowed = false;
+      authorizeAction('CREATE')(req, resCreate, () => {
+        createAllowed = true;
+      });
+      expect(createAllowed).toBe(false);
+      expect(resCreate.statusCode).toBe(403);
+
+      const resApprovals = createMockRes();
+      let approvalsAllowed = false;
+      authorizeModule('approvals')(req, resApprovals, () => {
+        approvalsAllowed = true;
+      });
+      expect(approvalsAllowed).toBe(false);
+      expect(resApprovals.statusCode).toBe(403);
+
+      expect(authorizeDepartment('ADM-FIN', req.authContext!)).toBe(false);
+    });
+
+    it('verifies authorizeModule and authorizeAction enforcement across all 13 LHSE role templates', () => {
+      const roles = Object.keys(ROLE_MODULE_MATRIX) as Array<keyof typeof ROLE_MODULE_MATRIX>;
+      expect(roles.length).toBe(13);
+
+      for (const role of roles) {
+        const actor = makeActor({
+          uid: `uid-${role}`,
+          roleTemplate: role,
+          departmentId: 'ADM-FIN',
+          departmentScopes: ['ADM-FIN'],
+          canViewSensitive: ['SUPER_ADMIN', 'HR_ADMIN', 'PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(role)
+        });
+        const req = { authContext: actor, method: 'POST', path: '/api/v1/test' } as unknown as AuthenticatedRequest;
+
+        let allowedModulePassed = false;
+        authorizeModule(ROLE_MODULE_MATRIX[role][0])(req, createMockRes(), () => {
+          allowedModulePassed = true;
+        });
+        expect(allowedModulePassed).toBe(true);
+
+        if (role !== 'SUPER_ADMIN') {
+          let blockedAdmin = false;
+          const res = createMockRes();
+          authorizeModule('system-settings')(req, res, () => {
+            blockedAdmin = true;
+          });
+          expect(blockedAdmin).toBe(false);
+          expect(res.statusCode).toBe(403);
+        }
+
+        if (role === 'AUDITOR') {
+          let auditorCreate = false;
+          const res = createMockRes();
+          authorizeAction('CREATE')(req, res, () => {
+            auditorCreate = true;
+          });
+          expect(auditorCreate).toBe(false);
+          expect(res.statusCode).toBe(403);
+        }
+      }
+    });
+
+    it('builds Zod-compliant /api/v1/workflows/transition payloads and enforces atomic leave balance deductions & overdraft rejection', () => {
+      const payload = buildWorkflowTransitionPayload({
+        moduleKey: 'LEAVE',
+        recordId: 'lr-atomic-1',
+        departmentId: 'ADM-FIN',
+        currentStatus: 'SUBMITTED',
+        creatorUid: 'uid-emp-1',
+        decision: 'APPROVED'
+      });
+      expect(payload).toEqual({
+        module: 'LEAVE',
+        recordId: 'lr-atomic-1',
+        departmentId: 'ADM-FIN',
+        currentStatus: 'SUBMITTED',
+        creatorUid: 'uid-emp-1',
+        action: 'APPROVE'
+      });
+
+      const wfCheck = evaluateWorkflowTransition({
+        module: payload.module as 'LEAVE',
+        recordId: payload.recordId,
+        departmentId: payload.departmentId,
+        currentStatus: payload.currentStatus,
+        action: payload.action,
+        creatorUid: payload.creatorUid,
+        actor: makeActor({ uid: 'uid-exec-1', roleTemplate: 'EXECUTIVE_USER', departmentId: 'BOD' })
+      });
+      expect(wfCheck.allowed).toBe(true);
+      expect(wfCheck.nextStatus).toBe('APPROVED');
+
+      const nextBal = computeAtomicLeaveBalanceUpdate({
+        request: {
+          id: 'lr-atomic-1',
+          organizationId: 'LHSE',
+          departmentId: 'ADM-FIN',
+          employeeId: 'emp-1',
+          leaveTypeId: 'lt-annual',
+          startDate: '2026-12-20',
+          endDate: '2026-12-21',
+          daysRequested: 2,
+          isPartialDay: false,
+          reason: 'Family event',
+          status: 'SUBMITTED',
+          createdAt: '2026-12-17T00:00:00.000Z',
+          createdBy: 'uid-emp-1',
+          version: 1
+        },
+        existingBalance: {
+          id: 'lb-emp-1-lt-annual-2026',
+          openingBalance: 15,
+          accrued: 0,
+          used: 3,
+          remaining: 12,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          createdBy: 'uid-hr-1',
+          version: 2
+        },
+        balanceDocId: 'lb-emp-1-lt-annual-2026',
+        actorUid: 'uid-hr-1',
+        year: 2026,
+        nowIso: '2026-12-17T08:00:00.000Z'
+      });
+      expect(nextBal.used).toBe(5);
+      expect(nextBal.remaining).toBe(10);
+      expect(nextBal.version).toBe(3);
+
+      expect(() =>
+        computeAtomicLeaveBalanceUpdate({
+          request: {
+            id: 'lr-overdraft',
+            organizationId: 'LHSE',
+            departmentId: 'ADM-FIN',
+            employeeId: 'emp-1',
+            leaveTypeId: 'lt-annual',
+            startDate: '2026-12-20',
+            endDate: '2026-12-25',
+            daysRequested: 6,
+            isPartialDay: false,
+            reason: 'Extended leave',
+            status: 'SUBMITTED',
+            createdAt: '2026-12-17T00:00:00.000Z',
+            createdBy: 'uid-emp-1',
+            version: 1
+          },
+          existingBalance: { openingBalance: 15, used: 12, remaining: 3, version: 1 },
+          balanceDocId: 'lb-emp-1-lt-annual-2026',
+          actorUid: 'uid-hr-1',
+          year: 2026,
+          nowIso: '2026-12-17T08:00:00.000Z'
+        })
+      ).toThrowError(LeaveTransactionError);
+    });
+
+    it('enforces strict CSP, scoped body limits, CREATE guard on QR/GPS routes, and hardened Firestore/Storage rules', () => {
+      const serverCode = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+      expect(serverCode).not.toContain('contentSecurityPolicy: false');
+      expect(serverCode).toContain('frameAncestors:');
+      expect(serverCode).toContain("app.use('/api/v1/imports/parse', express.json({ limit: '16mb' }))");
+      expect(serverCode).toContain("app.use(express.json({ limit: '2mb' }))");
+
+      const routesCode = fs.readFileSync(path.resolve(process.cwd(), 'server/api/v1/routes.ts'), 'utf8');
+      expect(routesCode).toMatch(/\/attendance\/qr-verify[\s\S]*?authorizeAction\('CREATE'\)/);
+      expect(routesCode).toMatch(/\/attendance\/gps-verify[\s\S]*?authorizeAction\('CREATE'\)/);
+
+      const firestoreRules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+      expect(firestoreRules).toContain('function isAssignedActiveUser()');
+      expect(firestoreRules).toContain("incoming().departmentId == 'UNASSIGNED'");
+      expect(firestoreRules).toContain('incoming().delegatorUid != incoming().delegateUid');
+
+      const storageRules = fs.readFileSync(path.resolve(process.cwd(), 'storage.rules'), 'utf8');
+      expect(storageRules).toContain('match /lhse/{departmentId}/{domain}/{fileName}');
+      expect(storageRules).toContain("request.resource.metadata.ownerUid == request.auth.uid");
+      expect(storageRules).toContain("request.resource.size < 10 * 1024 * 1024");
     });
   });
 });

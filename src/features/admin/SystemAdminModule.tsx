@@ -157,10 +157,31 @@ export const SystemAdminModule: React.FC<{
             value={r.departmentId}
             onChange={async (e) => {
               const dept = e.target.value;
-              await updateScopedDoc('users', r.uid, { departmentId: dept, departmentScopes: [dept] });
+              const nextAllowedModules =
+                dept === 'UNASSIGNED' && r.roleTemplate === 'EMPLOYEE_USER'
+                  ? (['hub', 'dashboard', 'hrm', 'documents', 'portal'] as UserProfile['allowedModules'])
+                  : ROLE_MODULE_MATRIX[r.roleTemplate];
+              await updateScopedDoc('users', r.uid, {
+                departmentId: dept,
+                departmentScopes: dept === 'UNASSIGNED' ? [] : [dept],
+                allowedModules: nextAllowedModules,
+                updatedAt: new Date().toISOString(),
+                version: (r.version || 1) + 1
+              });
               await writeAuditLog(profile, 'USER_DEPT_CHANGED', 'USER', r.uid, 'SUCCESS', dept);
+              pushToast(
+                'success',
+                isLo
+                  ? `ປ່ຽນພະແນກຂອງ ${r.email} ເປັນ ${dept}`
+                  : `Assigned department ${dept} to ${r.email}`
+              );
             }}
-            options={units.map((u) => ({ value: u.departmentId, label: u.code }))}
+            options={[
+              ...(r.departmentId === 'UNASSIGNED'
+                ? [{ value: 'UNASSIGNED', label: isLo ? 'UNASSIGNED (ອ່ານຢ່າງດຽວ)' : 'UNASSIGNED (Read-Only)' }]
+                : []),
+              ...units.map((u) => ({ value: u.departmentId, label: u.code }))
+            ]}
           />
         ) : (
           formatDepartmentCode(r.departmentId)

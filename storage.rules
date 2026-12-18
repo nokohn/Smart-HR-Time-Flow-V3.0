@@ -2,16 +2,82 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
+    // Global default-deny rule
     match /{allPaths=**} {
       allow read, write: if false;
     }
 
-    match /lhse/{departmentId}/{domain}/{fileName} {
-      allow read: if request.auth != null && request.auth.token.email_verified == true;
-      allow write: if request.auth != null &&
-        request.auth.token.email_verified == true &&
+    function isVerifiedStaff() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidLhseDept(dept) {
+      return dept in ['ADM-FIN', 'B-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD'];
+    }
+
+    function isValidDomain(domain) {
+      return domain in ['documents', 'contracts', 'assets', 'fleet', 'imports', 'avatars', 'attendance'];
+    }
+
+    function isSafeFileName(fileName) {
+      return fileName.size() >= 1 &&
+        fileName.size() <= 128 &&
+        fileName.matches('^[a-zA-Z0-9._\\-]+$');
+    }
+
+    function isAllowedUploadPayload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
         request.resource.size < 10 * 1024 * 1024 &&
+        request.resource.contentType != null &&
         request.resource.contentType.matches('application/pdf|application/vnd\\.openxmlformats-officedocument\\.(wordprocessingml\\.document|spreadsheetml\\.sheet)|image/(jpeg|png)');
+    }
+
+    // Department-scoped enterprise files with owner metadata binding & overwrite protection
+    match /lhse/{departmentId}/{domain}/{fileName} {
+      allow read: if isVerifiedStaff() &&
+        isValidLhseDept(departmentId) &&
+        isValidDomain(domain) &&
+        isSafeFileName(fileName) &&
+        (
+          request.auth.token.email == 'nokohn@gmail.com' ||
+          resource == null ||
+          !('departmentId' in resource.metadata) ||
+          resource.metadata.departmentId == departmentId
+        );
+
+      allow create: if isVerifiedStaff() &&
+        isValidLhseDept(departmentId) &&
+        isValidDomain(domain) &&
+        isSafeFileName(fileName) &&
+        isAllowedUploadPayload() &&
+        request.resource.metadata != null &&
+        request.resource.metadata.ownerUid == request.auth.uid &&
+        request.resource.metadata.departmentId == departmentId;
+
+      allow update: if isVerifiedStaff() &&
+        isValidLhseDept(departmentId) &&
+        isValidDomain(domain) &&
+        isSafeFileName(fileName) &&
+        isAllowedUploadPayload() &&
+        resource != null &&
+        resource.metadata != null &&
+        request.resource.metadata != null &&
+        (
+          request.auth.token.email == 'nokohn@gmail.com' ||
+          resource.metadata.ownerUid == request.auth.uid
+        ) &&
+        request.resource.metadata.ownerUid == resource.metadata.ownerUid &&
+        request.resource.metadata.departmentId == departmentId;
+
+      allow delete: if isVerifiedStaff() &&
+        isValidLhseDept(departmentId) &&
+        isValidDomain(domain) &&
+        isSafeFileName(fileName) &&
+        (
+          request.auth.token.email == 'nokohn@gmail.com' ||
+          (resource != null && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid)
+        );
     }
   }
 }

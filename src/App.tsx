@@ -1,8 +1,8 @@
 import React, { Suspense } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { limit, where } from 'firebase/firestore';
+import { doc, limit, onSnapshot, where } from 'firebase/firestore';
 import { useTranslation } from 'react-i18next';
-import { auth, testFirestoreConnection } from './firebase';
+import { auth, db, testFirestoreConnection } from './firebase';
 import {
   buildDeptConstraints,
   endUserAccessSession,
@@ -175,6 +175,8 @@ export default function App() {
   const [userAccessLogs, setUserAccessLogs] = React.useState<UserAccessLogRecord[]>([]);
   const [currentSessionId, setCurrentSessionId] = React.useState<string | null>(null);
   const activeSessionRef = React.useRef<{ uid: string; sessionId: string } | null>(null);
+  const baselineTokenVersionRef = React.useRef<number | null>(null);
+  const [sessionRevokedReason, setSessionRevokedReason] = React.useState<'REVOKED' | 'TOKEN_ROTATED' | null>(null);
   const [deptHeadcounts, setDeptHeadcounts] = React.useState<Record<string, number>>({});
 
   React.useEffect(() => {
@@ -344,6 +346,8 @@ export default function App() {
           return;
         }
         const loadedProfile = await ensureUserProfileAndSeedOrg();
+        baselineTokenVersionRef.current = loadedProfile.tokenVersion || 1;
+        setSessionRevokedReason(null);
         setProfile(loadedProfile);
         const isCross = ['SUPER_ADMIN', 'HR_ADMIN', 'EXECUTIVE_USER', 'AUDITOR'].includes(loadedProfile.roleTemplate);
         setSelectedDepartment(isCross ? 'ALL' : loadedProfile.departmentId);
@@ -363,9 +367,68 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  // Real-time enforcement: immediately react to admin account suspension, role changes, or token rotation
+  React.useEffect(() => {
+    if (!profile?.uid) return;
+    const unsubUser = onSnapshot(
+      doc(db, 'users', profile.uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const live = snap.data() as UserProfile;
+        if (
+          baselineTokenVersionRef.current !== null &&
+          (live.tokenVersion || 1) !== baselineTokenVersionRef.current
+        ) {
+          setSessionRevokedReason('TOKEN_ROTATED');
+          return;
+        }
+        setProfile((prev) => {
+          if (!prev) return live;
+          const clampedModules =
+            live.departmentId === 'UNASSIGNED' && live.roleTemplate === 'EMPLOYEE_USER'
+              ? (['hub', 'dashboard', 'hrm', 'documents', 'portal'] as MainModuleId[])
+              : live.allowedModules;
+          return {
+            ...live,
+            allowedModules: clampedModules,
+            departmentScopes: live.departmentId === 'UNASSIGNED' ? [] : live.departmentScopes
+          };
+        });
+      },
+      () => {}
+    );
+    return () => unsubUser();
+  }, [profile?.uid]);
+
+  // Real-time enforcement: immediately block active browser session if revoked in User Access Tracking
+  React.useEffect(() => {
+    if (!currentSessionId) return;
+    const unsubSess = onSnapshot(
+      doc(db, 'user_access_logs', currentSessionId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as Partial<UserAccessLogRecord>;
+        if (data.status === 'REVOKED') {
+          setSessionRevokedReason('REVOKED');
+        }
+      },
+      () => {}
+    );
+    return () => unsubSess();
+  }, [currentSessionId]);
+
+  // Automatically update department filter once an onboarding user is assigned a real department
+  React.useEffect(() => {
+    if (!profile) return;
+    if (selectedDepartment === 'UNASSIGNED' && profile.departmentId !== 'UNASSIGNED') {
+      const isCross = ['SUPER_ADMIN', 'HR_ADMIN', 'EXECUTIVE_USER', 'AUDITOR'].includes(profile.roleTemplate);
+      setSelectedDepartment(isCross ? 'ALL' : profile.departmentId);
+    }
+  }, [profile?.departmentId, profile?.roleTemplate, selectedDepartment]);
+
   // Record a single User Access session upon verified active sign-in (quota-efficient: 1 write per login)
   React.useEffect(() => {
-    if (!profile || profile.status !== 'ACTIVE') {
+    if (!profile || profile.status !== 'ACTIVE' || sessionRevokedReason) {
       activeSessionRef.current = null;
       setCurrentSessionId(null);
       return;
@@ -387,7 +450,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [profile?.uid, profile?.status]);
+  }, [profile?.uid, profile?.status, sessionRevokedReason]);
 
   // Real-time permission-scoped Firestore subscriptions
   React.useEffect(() => {
@@ -588,7 +651,39 @@ export default function App() {
     return <LoginPage lang={lang} onToggleLang={toggleLanguage} theme={theme} onToggleTheme={toggleTheme} errorMsg={authError} />;
   }
 
-  if (profile.status === 'DISABLED' || profile.status === 'SUSPENDED') {
+  if (sessionRevokedReason) {
+    return (
+      <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="max-w-md w-full space-y-4">
+          <ErrorState
+            title={
+              sessionRevokedReason === 'TOKEN_ROTATED'
+                ? lang === 'lo'
+                  ? 'ກະລຸນາເຂົ້າສູ່ລະບົບໃໝ່ (Token ຖືກຣີເຊັດ)'
+                  : 'Re-Authentication Required'
+                : lang === 'lo'
+                ? 'Session ຖືກຍົກເລີກໂດຍຜູ້ດູແລລະບົບ'
+                : 'Session Revoked by Administrator'
+            }
+            message={
+              sessionRevokedReason === 'TOKEN_ROTATED'
+                ? lang === 'lo'
+                  ? 'ຜູ້ດູແລລະບົບໄດ້ຣີເຊັດ Token ຄວາມປອດໄພສຳລັບບັນຊີຂອງທ່ານ. ກະລຸນາອອກຈາກລະບົບ ແລະ ເຂົ້າສູ່ລະບົບໃໝ່.'
+                  : 'An administrator rotated the security token for your account. Please sign out and sign in again.'
+                : lang === 'lo'
+                ? 'Session ນີ້ຖືກຍົກເລີກຈາກໜ້າຕິດຕາມຜູ້ເຂົ້າໃຊ້ລະບົບ. ກະລຸນາອອກຈາກລະບົບ ແລະ ເຂົ້າໃໝ່.'
+                : 'Your active session was revoked by a system administrator. Please sign out and sign in again.'
+            }
+          />
+          <Button variant="outline" onClick={handleSignOut}>
+            {t('auth.signOut')}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (profile.status === 'DISABLED' || profile.status === 'SUSPENDED' || profile.status === 'INVITED') {
     return (
       <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 flex items-center justify-center p-6">
         <div className="max-w-md w-full space-y-4">
@@ -598,6 +693,10 @@ export default function App() {
                 ? lang === 'lo'
                   ? 'ບັນຊີຖືກພັກການໃຊ້ງານຊົ່ວຄາວ'
                   : 'Account Suspended'
+                : profile.status === 'INVITED'
+                ? lang === 'lo'
+                  ? 'ບັນຊີລໍຖ້າການເປີດໃຊ້ງານຈາກຜູ້ດູແລ'
+                  : 'Account Pending Activation'
                 : lang === 'lo'
                 ? 'ບັນຊີຖືກລະງັບການໃຊ້ງານ'
                 : 'Account Disabled'
@@ -656,6 +755,25 @@ export default function App() {
       onMarkNotificationRead={(id) => void updateScopedDoc('notifications', id, { isRead: true })}
       onSignOut={handleSignOut}
     >
+      {profile.departmentId === 'UNASSIGNED' && (
+        <div className="mb-4 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-4 py-3 text-xs text-amber-900 dark:text-amber-100 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <strong className="font-semibold">
+              {lang === 'lo'
+                ? 'ບັນຊີພະນັກງານໃໝ່ (ໂໝດອ່ານຢ່າງດຽວ)'
+                : 'New Employee Onboarding (Read-Only Mode)'}
+            </strong>{' '}
+            <span>
+              {lang === 'lo'
+                ? '— ກະລຸນາລໍຖ້າຜູ້ດູແລລະບົບຈັດສັນພະແນກໃຫ້ບັນຊີຂອງທ່ານ ກ່ອນຈະສາມາດສົ່ງຄຳຮ້ອງ ຫຼື ແກ້ໄຂຂໍ້ມູນໄດ້.'
+                : '— Awaiting administrator department assignment before submitting requests or modifying records.'}
+            </span>
+          </div>
+          <span className="font-mono-tabular text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-200/70 dark:bg-amber-900/70">
+            DEPT: UNASSIGNED · READ-ONLY
+          </span>
+        </div>
+      )}
       <Suspense fallback={<LoadingSkeleton rows={6} />}>
         {activeModule === 'hub' && (
           <UnifiedModuleHub
@@ -886,6 +1004,8 @@ export default function App() {
             employees={employees}
             transfers={transfers}
             leaveRequests={leaveRequests}
+            leaveTypes={leaveTypes}
+            leaveBalances={leaveBalances}
             payrollRecords={payrollRecords}
             kpiEvaluations={kpiEvaluations}
             businessTrips={businessTrips}

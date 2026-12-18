@@ -1,32 +1,29 @@
-# Smart-HR-Time Flow V3.1 — Remediation Walkthrough
+# Smart-HR-Time Flow V3.1.1 — Security Hardened Walkthrough
 
 # Security Summary
 
-During the upgrade of Smart-HR-Time Flow from V3.0 to V3.1 for Lao State Enterprise Holding (LHSE), the following security controls were engineered and verified end-to-end across the Express backend, React frontend, and Cloud Firestore Security Rules:
+During the upgrade of Smart-HR-Time Flow from V3.1.0 to **V3.1.1 Security Hardened** for Lao State Enterprise Holding (LHSE · ລັດວິສາຫະກິດຖືຮຸ້ນລາວ) on Firebase AI Studio Starter Tier (`algebraic-lambda-2szp9`), all remaining authentication, workflow, API header, storage, and atomic transaction gaps were resolved while preserving all bilingual Lao/English UI modules and the LHSE No-Overtime policy:
 
-- **Server-Authoritative Authentication & Zero Header Trust**: Eliminated all reliance on client-spoofable headers (`x-lhse-role`, `x-lhse-dept`, `x-lhse-status`) in `server/middleware/auth.ts`. Caller identity, role template, department scopes, sensitive-data clearance, and account status (`ACTIVE`, `DISABLED`, `SUSPENDED`, `INVITED`) are resolved strictly from verified Firebase ID tokens and authoritative `users/{uid}` Firestore records. Non-active accounts are blocked immediately with HTTP `403`.
-- **13-Role Default-Deny RBAC & Department Isolation**: Preserved all 13 LHSE enterprise roles (`SUPER_ADMIN` through `EMPLOYEE_USER`) and enforced `authorizeModule`, `authorizeAction`, and `authorizeDepartment` across backend operational routes and deployed `firestore.rules`.
-- **Biometric Gateway SSRF Protection**: Implemented `server/security/gatewaySsrfGuard.ts` enforcing a strict `LHSE_GATEWAY_ALLOWLIST`, IPv4/IPv6 private/loopback/link-local/metadata IP rejection, DNS-rebinding validation, `redirect: 'error'`, timeout limits, a 1 MB response cap, and security audit logging.
-- **QR Attendance Anti-Replay & Cryptographic Integrity**: Implemented `server/security/qrSessionStore.ts` with 32-byte cryptographic nonces, HMAC-SHA256 signatures, TTL expiration, dedicated rate limiting, atomic one-time consumption (`409 QR_REPLAY_DETECTED`), immutable Firestore `qr_sessions` transition rules, and automatic kiosk QR rotation.
-- **Server-Authoritative GPS Geofence (LHSE 10m Policy)**: Implemented `server/security/gpsGeofenceGuard.ts` validating coordinates on the server against authoritative LHSE HQ coordinates (`17.967233, 102.615733`, `10m` max radius) and Hongsa (`HGS-FA`, `300m`). Client-supplied geofence coordinates/radii are ignored, and low-accuracy (`>100m`) or `(0,0)` readings are flagged suspicious.
-- **LHSE No-Overtime Policy & Non-Destructive Archival**: Removed all active overtime menus, forms, approvals, notifications, reports, and payroll overtime calculations (`approvedOtLak = 0`, `overtimeMultiplier = 0`). Historical `overtime_requests` remain read-only in Firestore (`allow create, update, delete: if false`).
-- **Server-Side Workflow Engine & Firestore Hardening**: Implemented `server/services/workflowEngine.ts` + `POST /api/v1/workflows/transition` covering all 11 lifecycle actions (`SUBMIT`, `REVIEW`, `APPROVE`, `REJECT`, `RETURN`, `RESUBMIT`, `CANCEL`, `DELEGATE`, `ESCALATE`, `COMPLETE`, `ARCHIVE`) with maker-checker self-approval prevention, duplicate approval blocking, parallel quorum, time-bounded delegation checks, and terminal-state locks in both Express and deployed `firestore.rules`.
+- **Read-Only Onboarding & Real-Time Revocation Without IAM**: Unknown verified Google logins auto-onboard strictly as read-only `'UNASSIGNED'` `EMPLOYEE_USER` profiles (`departmentScopes: []`, `canViewSensitive: false`) across `src/services/firestoreService.ts`, `server/middleware/auth.ts`, `src/features/admin/SystemAdminModule.tsx`, and `firestore.rules`. Server Firestore REST profile caching was tightened to `5,000 ms`, paired with real-time client `onSnapshot` listeners in `src/App.tsx` on `users/{uid}` (account status & `tokenVersion`) and `user_access_logs/{sessionId}` for instant suspension and session revocation.
+- **Hardened Firestore Rules & Department-Scoped Storage Rules**: Updated and deployed `firestore.rules` with `isAssignedActiveUser()`, `isExecutiveUser()` inbox parity, `'UNASSIGNED'` onboarding clamps on self-creation, delegation self-target guards (`delegatorUid != delegateUid`), maker-checker & terminal state locks, and numeric `leave_balances` bounds. Hardened `storage.rules` to restrict reads/writes to `/lhse/{departmentId}/{domain}/{fileName}` with official department/domain allowlists, safe filenames, allowed MIME/10 MB upload limits, and strict `ownerUid`/`departmentId` metadata bindings.
+- **Strict Content Security Policy & Scoped API Protections**: Enabled explicit Helmet CSP headers in `server.ts` compatible with AI Studio preview (`frame-ancestors`, `xFrameOptions: false`), Firebase Auth popups, Google Fonts, and Google Maps; narrowed the `16 MB` JSON parser limit strictly to `/api/v1/imports/parse` (`2 MB` global default); added stackless `/api` error handling; and enforced `authorizeAction('CREATE')` on `/api/v1/attendance/qr-verify` and `/api/v1/attendance/gps-verify`.
+- **Unified Approval Inbox Fix & Atomic Leave Transactions**: Fixed `src/features/portal/UnifiedPortalAndInbox.tsx` to send the exact Zod schema (`module`, `recordId`, `departmentId`, `currentStatus`, `creatorUid`, `action`) to `/api/v1/workflows/transition` and routed `LEAVE` decisions in both Unified Inbox and `AttendanceTimeModule.tsx` through `src/utils/leaveTransaction.ts` (`approveOrRejectLeaveAtomic`), executing a server workflow check followed by an atomic Firestore `runTransaction` deducting `leave_balances` and updating `leave_requests`. Attendance verification flows now propagate `serverTimestampUtc` and disable mutating controls for `'UNASSIGNED'` users.
 
 ## PoC Verification
 
-All automated security, policy, build, lint, and runtime verification checks executed cleanly:
+All automated security, regression, typecheck, lint, build, and runtime smoke checks executed and passed after the final code modifications:
 
-1. **Baseline Backup Verification**:
-   - Archive: `backups/v3.0-baseline-20261217/smart-hr-time-flow-v3.0-baseline.tar.gz` (178 entries, `.env` secrets excluded)
-   - `sha256sum -c backups/v3.0-baseline-20261217/SHA256SUMS.txt` → **OK** (`1535ef22436bcbfe118c3153c18b58d26e770044eacd4f882e1300539466bb08`)
-2. **Firestore Security Rules Lint & Live Deployment**:
+1. **Firestore Security Rules Lint & Live Deployment**:
    - `npx eslint firestore.rules` → Exit `0` (**0 errors, 0 warnings**)
-   - `DeployRules` RPC on `algebraic-lambda-2szp9` → **Succeeded**
-3. **Automated Security & Unit Test Suite (`npm test`)**:
-   - **5/5** test files passed, **73/73** tests passed (`tests/security/v31Remediation.test.ts`: 18/18, `tests/security/restrictedAndAuth.test.ts`: 7/7, `tests/unit/enterprise.test.ts`: 41/41, `tests/unit/leavePolicyMatrix.test.ts`: 5/5, `tests/unit/executiveExcelExport.test.ts`: 2/2).
-4. **TypeScript & Production Build**:
-   - `tsc --noEmit` (`lint_applet`) → **0 errors**
-   - `vite build` (`compile_applet`) → **Succeeded**
-5. **Live Runtime Smoke Checks (Port 3000)**:
-   - `GET /api/v1/health` → `{"status":"OK","service":"smart-hr-time-flow-api","version":"3.1.0","timezone":"Asia/Vientiane","noOvertimePolicy":true}`
+   - `rpc_action` (`fax.DeployRules` on `algebraic-lambda-2szp9`) → **Succeeded**
+2. **Automated Security & Unit Test Suite (`npm test`)**:
+   - **7/7** test files passed, **86/86** tests passed (`tests/security/v31Remediation.test.ts`: 22/22, `tests/security/restrictedAndAuth.test.ts`: 7/7, `tests/unit/enterprise.test.ts`: 41/41, `tests/unit/leavePolicyMatrix.test.ts`: 5/5, `tests/unit/governanceModules.test.ts`: 5/5, `tests/unit/kpiReportAnalytics.test.ts`: 4/4, `tests/unit/executiveExcelExport.test.ts`: 2/2).
+3. **TypeScript & Production Bundle Verification**:
+   - `npx tsc --noEmit` (`lint_applet`) → **0 errors**
+   - `vite build` (`compile_applet`) → **Succeeded** (`2,826` modules transformed; `dist/index.html` verified free of inline scripts)
+4. **Live Server Runtime & Header Smoke Checks (`127.0.0.1:3000`)**:
+   - `GET /api/v1/health` → `{"status":"OK","service":"smart-hr-time-flow-api","version":"3.1.1","timezone":"Asia/Vientiane","noOvertimePolicy":true}`
    - Unauthenticated `POST /api/v1/workflows/transition` → `HTTP 401`
+   - `GET /` response headers confirmed active `Content-Security-Policy` (`frame-ancestors 'self' https://aistudio.google.com https://*.googleusercontent.com https://*.run.app`), `Cross-Origin-Opener-Policy: same-origin-allow-popups`, `Referrer-Policy: strict-origin-when-cross-origin`, and no blocking `X-Frame-Options: SAMEORIGIN`.
+5. **Release Status**:
+   - Marked **Staging Ready — Pending Staging UAT Sign-Off** (`DEPLOYMENT_GUIDE.md` & `KNOWN_ISSUES.md`).

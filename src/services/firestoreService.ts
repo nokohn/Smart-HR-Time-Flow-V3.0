@@ -231,18 +231,21 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
   let profile: UserProfile;
   if (!snap.exists()) {
     const roleTemplate: RoleTemplate = isBootstrapAdmin ? 'SUPER_ADMIN' : 'EMPLOYEE_USER';
+    const readOnlyOnboardingModules: MainModuleId[] = ['hub', 'dashboard', 'hrm', 'documents', 'portal'];
     profile = {
       uid: currentUser.uid,
       organizationId: 'LHSE',
-      departmentId: isBootstrapAdmin ? 'BOD' : 'ADM-FIN',
+      departmentId: isBootstrapAdmin ? 'BOD' : 'UNASSIGNED',
       category: isBootstrapAdmin ? 'ADMIN' : 'USER',
       roleTemplate,
       displayName: currentUser.displayName || currentUser.email || 'LHSE User',
       email: currentUser.email || '',
       departmentScopes: isBootstrapAdmin
         ? ['ADM-FIN', 'B-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD']
-        : ['ADM-FIN'],
-      allowedModules: ROLE_MODULE_MATRIX[roleTemplate],
+        : [],
+      allowedModules: isBootstrapAdmin
+        ? ROLE_MODULE_MATRIX[roleTemplate]
+        : readOnlyOnboardingModules,
       canViewSensitive: isBootstrapAdmin,
       status: 'ACTIVE',
       tokenVersion: 1,
@@ -258,21 +261,30 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
     }
   } else {
     profile = snap.data() as UserProfile;
-    const roleDefaults = ROLE_MODULE_MATRIX[profile.roleTemplate] || [];
-    const autoSyncModules: MainModuleId[] = [
-      'audit',
-      'user-access',
-      'security-system',
-      'system-settings'
-    ];
-    const missingDefaults = autoSyncModules.filter(
-      (m) => roleDefaults.includes(m) && !profile.allowedModules.includes(m)
-    );
-    if (missingDefaults.length > 0) {
+    if (profile.departmentId === 'UNASSIGNED' && profile.roleTemplate === 'EMPLOYEE_USER') {
       profile = {
         ...profile,
-        allowedModules: [...profile.allowedModules, ...missingDefaults]
+        departmentScopes: [],
+        canViewSensitive: false,
+        allowedModules: ['hub', 'dashboard', 'hrm', 'documents', 'portal']
       };
+    } else {
+      const roleDefaults = ROLE_MODULE_MATRIX[profile.roleTemplate] || [];
+      const autoSyncModules: MainModuleId[] = [
+        'audit',
+        'user-access',
+        'security-system',
+        'system-settings'
+      ];
+      const missingDefaults = autoSyncModules.filter(
+        (m) => roleDefaults.includes(m) && !profile.allowedModules.includes(m)
+      );
+      if (missingDefaults.length > 0) {
+        profile = {
+          ...profile,
+          allowedModules: [...profile.allowedModules, ...missingDefaults]
+        };
+      }
     }
   }
 

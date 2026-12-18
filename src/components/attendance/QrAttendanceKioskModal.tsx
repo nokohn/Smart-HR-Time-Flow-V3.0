@@ -115,6 +115,7 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
   onNotify
 }) => {
   const isLo = lang === 'lo';
+  const isReadOnlyUnassigned = profile.departmentId === 'UNASSIGNED' && profile.roleTemplate === 'EMPLOYEE_USER';
 
   const [modeTab, setModeTab] = React.useState<KioskModeTab>('SCAN_KIOSK');
   const [eventType, setEventType] = React.useState<QrKioskEventType>('CHECK_IN');
@@ -341,8 +342,18 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
     async (
       targetEmp: EmployeeRecord | undefined,
       qrSessionId: string,
-      overrideOfficeCode?: string
+      overrideOfficeCode?: string,
+      serverTimestampUtc?: string
     ) => {
+      if (isReadOnlyUnassigned) {
+        onNotify(
+          'error',
+          isLo
+            ? 'ບັນຊີລໍຖ້າກຳນົດພະແນກ (Read-Only): ບໍ່ສາມາດບັນທຶກການລົງເວລາໄດ້ຈົນກວ່າຈະໄດ້ຮັບພະແນກ'
+            : 'Read-only onboarding account: administrator must assign a department before recording attendance'
+        );
+        return;
+      }
       const empId = targetEmp?.id || selfEmployee?.id || profile.uid;
       const empName =
         (isLo ? targetEmp?.fullNameLo : targetEmp?.fullNameEn || targetEmp?.fullNameLo) ||
@@ -351,7 +362,8 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
         profile.email;
       const empCode = targetEmp?.employeeCode || selfEmployee?.employeeCode || profile.uid.slice(0, 8).toUpperCase();
       const officeCode = overrideOfficeCode || activeGeofence.officeCode || 'VTE-HQ';
-      const workDate = new Date().toISOString().slice(0, 10);
+      const nowIso = serverTimestampUtc || new Date().toISOString();
+      const workDate = nowIso.slice(0, 10);
       const { idempotencyKey, docId } = buildQrKioskAttendanceIds(empId, workDate, eventType, officeCode);
 
       // Check existing local & server events to avoid immutable Firestore doc collisions
@@ -378,7 +390,6 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
         );
       }
 
-      const nowIso = new Date().toISOString();
       if (alreadyRecorded) {
         recordedIdsRef.current.add(docId);
         playSmartNoticeSound('info');
@@ -450,6 +461,7 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
       }
     },
     [
+      isReadOnlyUnassigned,
       selfEmployee,
       profile,
       isLo,
@@ -477,7 +489,7 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
 
         if (parsed.kind === 'OFFICE_QR') {
           // Verify HMAC cryptographic signature & expiry on backend
-          const res = await apiFetch<{ valid: boolean; error?: string }>('/api/v1/attendance/qr-verify', profile, {
+          const res = await apiFetch<{ valid: boolean; error?: string; serverTimestampUtc?: string }>('/api/v1/attendance/qr-verify', profile, {
             method: 'POST',
             body: JSON.stringify({
               id: parsed.id,
@@ -495,11 +507,16 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
               subtitle: res.error || (isLo ? 'ກະລຸນາສະແກນລະຫັດ QR ໃໝ່' : 'Please scan a fresh office QR code'),
               officeCode: parsed.officeCode || activeGeofence.officeCode,
               eventType,
-              timestampIso: new Date().toISOString()
+              timestampIso: res.serverTimestampUtc || new Date().toISOString()
             });
             return;
           }
-          await recordKioskAttendance(selfEmployee, parsed.id, parsed.officeCode || activeGeofence.officeCode);
+          await recordKioskAttendance(
+            selfEmployee,
+            parsed.id,
+            parsed.officeCode || activeGeofence.officeCode,
+            res.serverTimestampUtc
+          );
           if (canManageHr) {
             void issueOfficeQrSession();
           }

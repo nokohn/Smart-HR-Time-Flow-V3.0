@@ -53,7 +53,7 @@ apiV1Router.get('/health', (_req: Request, res: Response) => {
   res.json({
     status: 'OK',
     service: 'smart-hr-time-flow-api',
-    version: '3.1.0',
+    version: '3.1.1',
     timezone: 'Asia/Vientiane',
     noOvertimePolicy: true,
     timestampUtc: new Date().toISOString()
@@ -183,6 +183,7 @@ apiV1Router.post(
   '/attendance/qr-verify',
   qrVerifyLimiter,
   authorizeModule('hrm'),
+  authorizeAction('CREATE'),
   (req: AuthenticatedRequest, res: Response) => {
     const ctx = req.authContext!;
     const parsed = qrVerifySchema.safeParse(req.body);
@@ -222,6 +223,7 @@ const gpsCheckSchema = z.object({
 apiV1Router.post(
   '/attendance/gps-verify',
   authorizeModule('hrm'),
+  authorizeAction('CREATE'),
   (req: AuthenticatedRequest, res: Response) => {
     const ctx = req.authContext!;
     const parsed = gpsCheckSchema.safeParse(req.body);
