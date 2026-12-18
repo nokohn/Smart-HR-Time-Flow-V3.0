@@ -769,6 +769,67 @@
       },
       "required": ["id", "organizationId", "departmentId", "nameLo", "nameEn", "metrics", "totalWeightPercent", "status", "createdAt", "createdBy", "version"]
     },
+    "EmployeeKpiTarget": {
+      "title": "EmployeeKpiTarget",
+      "description": "Per-employee quarterly quantitative KPI targets (sum to 100%) and weighted quarterly milestones (sum to 100%)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "linkedUserId": { "type": "string", "maxLength": 128 },
+        "fiscalYear": { "type": "number" },
+        "quarter": { "type": "string", "enum": ["Q1", "Q2", "Q3", "Q4"] },
+        "cycleLabel": { "type": "string", "maxLength": 32 },
+        "targets": { "type": "array" },
+        "totalTargetWeightPercent": { "type": "number" },
+        "milestones": { "type": "array" },
+        "totalMilestoneWeightPercent": { "type": "number" },
+        "overallAttainmentPercent": { "type": "number" },
+        "milestoneProgressPercent": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["DRAFT", "ASSIGNED", "IN_PROGRESS", "COMPLETED", "ARCHIVED"] },
+        "assignedBy": { "type": "string", "maxLength": 128 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "fiscalYear", "quarter", "cycleLabel", "targets", "totalTargetWeightPercent", "milestones", "totalMilestoneWeightPercent", "overallAttainmentPercent", "milestoneProgressPercent", "status", "assignedBy", "createdAt", "createdBy", "version"]
+    },
+    "KpiProgressCheckin": {
+      "title": "KpiProgressCheckin",
+      "description": "Employee self-reported quarterly KPI attainment & milestone check-in awaiting strict HR/Manager approval",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "linkedUserId": { "type": "string", "maxLength": 128 },
+        "targetPlanId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fiscalYear": { "type": "number" },
+        "quarter": { "type": "string", "enum": ["Q1", "Q2", "Q3", "Q4"] },
+        "cycleLabel": { "type": "string", "maxLength": 32 },
+        "proposedTargets": { "type": "array" },
+        "proposedMilestones": { "type": "array" },
+        "proposedAttainmentPercent": { "type": "number" },
+        "proposedMilestoneProgressPercent": { "type": "number" },
+        "employeeNotes": { "type": "string", "maxLength": 500 },
+        "reviewerNotes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["SUBMITTED", "RETURNED", "APPROVED", "REJECTED", "CANCELLED"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "employeeId", "linkedUserId", "targetPlanId", "fiscalYear", "quarter", "cycleLabel", "proposedTargets", "proposedMilestones", "proposedAttainmentPercent", "proposedMilestoneProgressPercent", "employeeNotes", "status", "createdAt", "createdBy", "version"]
+    },
     "TrainingEnrollment": {
       "title": "TrainingEnrollment",
       "description": "Training course enrollment, cost tracking, and certificate expiry record",
@@ -1299,6 +1360,14 @@
     "/kpi_weight_configs/{configId}": {
       "schema": { "$ref": "#/entities/KpiWeightConfig" },
       "description": "Department-level customizable KPI percentage weighting configurations summing to 100%"
+    },
+    "/employee_kpi_targets/{targetId}": {
+      "schema": { "$ref": "#/entities/EmployeeKpiTarget" },
+      "description": "Employee-specific quarterly quantitative KPI targets and weighted quarterly milestones"
+    },
+    "/kpi_checkins/{checkinId}": {
+      "schema": { "$ref": "#/entities/KpiProgressCheckin" },
+      "description": "Approval-gated employee self-progress KPI check-in submissions before finalizing EmployeeKpiTarget actuals"
     },
     "/training_enrollments/{enrollmentId}": {
       "schema": { "$ref": "#/entities/TrainingEnrollment" },

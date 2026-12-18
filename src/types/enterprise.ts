@@ -124,6 +124,55 @@ export interface OrganizationalUnit {
   version: number;
 }
 
+export type KpiCheckinStatus = 'SUBMITTED' | 'RETURNED' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+
+export interface KpiCheckinTargetProposal {
+  targetId: string;
+  titleLo: string;
+  titleEn: string;
+  unit: string;
+  weightPercent: number;
+  targetNumeric: number;
+  previousActual: number;
+  proposedActual: number;
+}
+
+export interface KpiCheckinMilestoneProposal {
+  milestoneId: string;
+  titleLo: string;
+  titleEn: string;
+  quarterMonth: 1 | 2 | 3;
+  weightPercent: number;
+  previousCompletionPercent: number;
+  proposedCompletionPercent: number;
+  proposedStatus: KpiMilestoneStatus;
+}
+
+export interface KpiProgressCheckinRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  employeeId: string;
+  linkedUserId: string;
+  targetPlanId: string;
+  fiscalYear: number;
+  quarter: KpiQuarter;
+  cycleLabel: string;
+  proposedTargets: KpiCheckinTargetProposal[];
+  proposedMilestones: KpiCheckinMilestoneProposal[];
+  proposedAttainmentPercent: number;
+  proposedMilestoneProgressPercent: number;
+  employeeNotes: string;
+  reviewerNotes?: string;
+  status: KpiCheckinStatus;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
 export interface OfficeRecord {
   id: string;
   organizationId: string;
@@ -734,6 +783,67 @@ export interface KpiEvaluationRecord {
   createdAt: string;
   updatedAt?: string;
   createdBy: string;
+  version: number;
+}
+
+export type KpiQuarter = 'Q1' | 'Q2' | 'Q3' | 'Q4';
+
+export type EmployeeKpiTargetStatus =
+  | 'DRAFT'
+  | 'ASSIGNED'
+  | 'IN_PROGRESS'
+  | 'COMPLETED'
+  | 'ARCHIVED';
+
+export type KpiMilestoneStatus = 'PENDING' | 'IN_PROGRESS' | 'ACHIEVED' | 'MISSED';
+
+export interface QuantitativeKpiTargetItem {
+  id: string;
+  titleLo: string;
+  titleEn: string;
+  category: KpiMetricCategory;
+  baselineNumeric?: number;
+  targetNumeric: number;
+  actualNumeric?: number;
+  unit: string;
+  weightPercent: number;
+}
+
+export interface KpiMilestoneItem {
+  id: string;
+  titleLo: string;
+  titleEn: string;
+  quarterMonth: 1 | 2 | 3;
+  dueDate: string;
+  deliverableTarget: string;
+  weightPercent: number;
+  status: KpiMilestoneStatus;
+  completionPercent: number;
+}
+
+export interface EmployeeKpiTargetRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  employeeId: string;
+  linkedUserId?: string;
+  fiscalYear: number;
+  quarter: KpiQuarter;
+  cycleLabel: string;
+  targets: QuantitativeKpiTargetItem[];
+  totalTargetWeightPercent: number;
+  milestones: KpiMilestoneItem[];
+  totalMilestoneWeightPercent: number;
+  overallAttainmentPercent: number;
+  milestoneProgressPercent: number;
+  notes?: string;
+  status: EmployeeKpiTargetStatus;
+  assignedBy: string;
+  approvedBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  updatedBy?: string;
   version: number;
 }
 

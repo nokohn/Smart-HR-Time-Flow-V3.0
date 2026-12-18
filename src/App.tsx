@@ -34,6 +34,7 @@ import type {
   DeviceSyncLogRecord,
   DocumentRecord,
   EmployeeAppointment,
+  EmployeeKpiTargetRecord,
   EmployeeRecord,
   EmployeeSkillRecord,
   EmployeeStatusHistory,
@@ -46,6 +47,7 @@ import type {
   IntegrationEventRecord,
   JobPosition,
   KpiEvaluationRecord,
+  KpiProgressCheckinRecord,
   KpiWeightConfigRecord,
   LanguageCode,
   LeaveBalanceRecord,
@@ -155,6 +157,8 @@ export default function App() {
   const [payrollRecords, setPayrollRecords] = React.useState<PayrollRecordItem[]>([]);
   const [kpiEvaluations, setKpiEvaluations] = React.useState<KpiEvaluationRecord[]>([]);
   const [kpiWeightConfigs, setKpiWeightConfigs] = React.useState<KpiWeightConfigRecord[]>([]);
+  const [employeeKpiTargets, setEmployeeKpiTargets] = React.useState<EmployeeKpiTargetRecord[]>([]);
+  const [kpiCheckins, setKpiCheckins] = React.useState<KpiProgressCheckinRecord[]>([]);
   const [trainingEnrollments, setTrainingEnrollments] = React.useState<TrainingEnrollmentRecord[]>([]);
   const [employeeSkills, setEmployeeSkills] = React.useState<EmployeeSkillRecord[]>([]);
   const [benefitRequests, setBenefitRequests] = React.useState<BenefitRequestRecord[]>([]);
@@ -523,6 +527,28 @@ export default function App() {
           : [where('linkedUserId', '==', profile.uid)],
         setKpiEvaluations
       ),
+      subscribeScopedCollection<EmployeeKpiTargetRecord>(
+        'employee_kpi_targets',
+        isCross
+          ? selectedDepartment === 'ALL'
+            ? orgScope
+            : [where('departmentId', '==', selectedDepartment)]
+          : profile.category === 'ADMIN'
+          ? [where('departmentId', '==', profile.departmentId)]
+          : [where('linkedUserId', '==', profile.uid)],
+        setEmployeeKpiTargets
+      ),
+      subscribeScopedCollection<KpiProgressCheckinRecord>(
+        'kpi_checkins',
+        isCross
+          ? selectedDepartment === 'ALL'
+            ? orgScope
+            : [where('departmentId', '==', selectedDepartment)]
+          : profile.category === 'ADMIN'
+          ? [where('departmentId', '==', profile.departmentId)]
+          : [where('linkedUserId', '==', profile.uid)],
+        setKpiCheckins
+      ),
       subscribeScopedCollection<TrainingEnrollmentRecord>('training_enrollments', deptScope, setTrainingEnrollments),
       subscribeScopedCollection<EmployeeSkillRecord>(
         'employee_skills',
@@ -876,6 +902,8 @@ export default function App() {
             payrollRecords={payrollRecords}
             kpiEvaluations={kpiEvaluations}
             kpiWeightConfigs={kpiWeightConfigs}
+            employeeKpiTargets={employeeKpiTargets}
+            kpiCheckins={kpiCheckins}
             trainingEnrollments={trainingEnrollments}
             employeeSkills={employeeSkills}
             benefitRequests={benefitRequests}
@@ -1006,8 +1034,11 @@ export default function App() {
             leaveRequests={leaveRequests}
             leaveTypes={leaveTypes}
             leaveBalances={leaveBalances}
+            holidays={holidays}
             payrollRecords={payrollRecords}
             kpiEvaluations={kpiEvaluations}
+            employeeKpiTargets={employeeKpiTargets}
+            kpiCheckins={kpiCheckins}
             businessTrips={businessTrips}
             documents={documents}
             purchaseRequests={purchaseRequests}

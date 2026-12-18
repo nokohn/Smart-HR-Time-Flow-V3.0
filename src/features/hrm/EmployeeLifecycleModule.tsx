@@ -48,6 +48,7 @@ import type {
   AttendanceEventRecord,
   BenefitRequestRecord,
   EmployeeAppointment,
+  EmployeeKpiTargetRecord,
   EmployeeRecord,
   EmployeeSkillRecord,
   EmployeeStatusHistory,
@@ -88,6 +89,7 @@ export const EmployeeLifecycleModule: React.FC<{
   leaveRequests: LeaveRequestRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
+  employeeKpiTargets?: EmployeeKpiTargetRecord[];
   trainingEnrollments: TrainingEnrollmentRecord[];
   employeeSkills?: EmployeeSkillRecord[];
   benefitRequests: BenefitRequestRecord[];
@@ -107,6 +109,7 @@ export const EmployeeLifecycleModule: React.FC<{
   leaveRequests,
   payrollRecords,
   kpiEvaluations,
+  employeeKpiTargets = [],
   trainingEnrollments,
   employeeSkills = [],
   benefitRequests,
@@ -1162,17 +1165,67 @@ export const EmployeeLifecycleModule: React.FC<{
             )}
 
             {detailTab === 'kpi' && (
-              <div className="text-xs space-y-1.5">
-                {kpiEvaluations.filter((k) => k.employeeId === detailEmp.id).length === 0 ? (
-                  <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
-                ) : (
-                  kpiEvaluations.filter((k) => k.employeeId === detailEmp.id).map((k) => (
-                    <div key={k.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                      <span>{k.cycleLabel} · {isLo ? 'ຄະແນນ:' : 'Score:'} {k.weightedScore}</span>
-                      <StatusBadge status={k.status} />
-                    </div>
-                  ))
-                )}
+              <div className="text-xs space-y-3">
+                {(() => {
+                  const empTargets = employeeKpiTargets.filter(
+                    (kt) => kt.employeeId === detailEmp.id && kt.status !== 'ARCHIVED'
+                  );
+                  const empEvals = kpiEvaluations.filter((k) => k.employeeId === detailEmp.id);
+                  if (empTargets.length === 0 && empEvals.length === 0) {
+                    return <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>;
+                  }
+                  return (
+                    <>
+                      {empTargets.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="font-semibold text-[#0B2447] dark:text-slate-200">
+                            {isLo ? 'ເປົ້າໝາຍ KPI ເຊີງປະລິມານ & Milestone ປະຈຳໄຕມາດ' : 'Quarterly Quantitative KPI Targets & Milestones'}
+                          </div>
+                          {empTargets.map((plan) => (
+                            <div key={plan.id} className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2 bg-slate-50/60 dark:bg-slate-800/30">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono-tabular font-bold text-[#0755AD] dark:text-sky-400">
+                                    {plan.cycleLabel}
+                                  </span>
+                                  <span className="font-mono-tabular text-slate-600 dark:text-slate-400">
+                                    {isLo ? 'ບັນລຸ:' : 'Attainment:'} <strong>{plan.overallAttainmentPercent.toFixed(1)}%</strong> · Milestone: <strong>{plan.milestoneProgressPercent.toFixed(1)}%</strong>
+                                  </span>
+                                </div>
+                                <StatusBadge status={plan.status} />
+                              </div>
+                              <div className="space-y-1">
+                                {plan.targets.map((tgt) => (
+                                  <div key={tgt.id} className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-300">
+                                    <span className="truncate pr-2">
+                                      {isLo ? tgt.titleLo : tgt.titleEn || tgt.titleLo}
+                                    </span>
+                                    <span className="font-mono-tabular shrink-0">
+                                      {tgt.actualNumeric ?? 0} / {tgt.targetNumeric} {tgt.unit} ({tgt.weightPercent}%)
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {empEvals.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="font-semibold text-[#0B2447] dark:text-slate-200">
+                            {isLo ? 'ປະຫວັດການປະເມີນຜົນງານ' : 'KPI Evaluations'}
+                          </div>
+                          {empEvals.map((k) => (
+                            <div key={k.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
+                              <span>{k.cycleLabel} · {isLo ? 'ຄະແນນ:' : 'Score:'} {k.weightedScore}</span>
+                              <StatusBadge status={k.status} />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             )}
 

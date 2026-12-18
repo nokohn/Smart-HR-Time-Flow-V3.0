@@ -762,6 +762,90 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+
+    function isValidEmployeeKpiTarget(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'employeeId',
+          'fiscalYear', 'quarter', 'cycleLabel', 'targets', 'totalTargetWeightPercent',
+          'milestones', 'totalMilestoneWeightPercent', 'overallAttainmentPercent',
+          'milestoneProgressPercent', 'status', 'assignedBy',
+          'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'employeeId', 'linkedUserId',
+          'fiscalYear', 'quarter', 'cycleLabel', 'targets', 'totalTargetWeightPercent',
+          'milestones', 'totalMilestoneWeightPercent', 'overallAttainmentPercent',
+          'milestoneProgressPercent', 'notes', 'status', 'assignedBy', 'approvedBy',
+          'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'version'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.departmentId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 64 &&
+        data.fiscalYear is number && data.fiscalYear >= 2020 && data.fiscalYear <= 2100 &&
+        data.quarter in ['Q1', 'Q2', 'Q3', 'Q4'] &&
+        data.cycleLabel is string && data.cycleLabel.size() >= 4 && data.cycleLabel.size() <= 32 &&
+        data.targets is list && data.targets.size() >= 1 && data.targets.size() <= 12 &&
+        data.targets[0] is map &&
+        data.totalTargetWeightPercent is number && data.totalTargetWeightPercent == 100 &&
+        data.milestones is list && data.milestones.size() >= 1 && data.milestones.size() <= 12 &&
+        data.milestones[0] is map &&
+        data.totalMilestoneWeightPercent is number && data.totalMilestoneWeightPercent == 100 &&
+        data.overallAttainmentPercent is number && data.overallAttainmentPercent >= 0 && data.overallAttainmentPercent <= 200 &&
+        data.milestoneProgressPercent is number && data.milestoneProgressPercent >= 0 && data.milestoneProgressPercent <= 100 &&
+        data.status in ['DRAFT', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'ARCHIVED'] &&
+        data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128 &&
+        data.version is number && data.version >= 1 && data.version <= 1000000 &&
+        (!('linkedUserId' in data) || (data.linkedUserId is string && data.linkedUserId.size() <= 128)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 128)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    match /employee_kpi_targets/{targetId} {
+      allow get: if isActiveUser() && isValidId(targetId) && (
+        existing().linkedUserId == request.auth.uid ||
+        existing().createdBy == request.auth.uid ||
+        hasDepartmentScope(existing().departmentId)
+      );
+      allow list: if canListScopedResource() || (
+        isActiveUser() &&
+        resource.data.linkedUserId == request.auth.uid
+      );
+      allow create: if isAssignedActiveUser() &&
+        isValidId(targetId) &&
+        isValidEmployeeKpiTarget(incoming()) &&
+        incoming().id == targetId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().assignedBy == request.auth.uid &&
+        (isSuperAdmin() || isHrAdmin() || isDepartmentAdmin(incoming().departmentId));
+      allow update: if isAssignedActiveUser() &&
+        isValidId(targetId) &&
+        isValidEmployeeKpiTarget(incoming()) &&
+        existing().status != 'ARCHIVED' &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().fiscalYear == existing().fiscalYear &&
+        incoming().quarter == existing().quarter &&
+        incoming().cycleLabel == existing().cycleLabel &&
+        incoming().assignedBy == existing().assignedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        (isSuperAdmin() || isHrAdmin() || isDepartmentAdmin(existing().departmentId)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'linkedUserId', 'targets', 'totalTargetWeightPercent',
+          'milestones', 'totalMilestoneWeightPercent',
+          'overallAttainmentPercent', 'milestoneProgressPercent',
+          'notes', 'status', 'approvedBy', 'updatedAt', 'updatedBy', 'version'
+        ]);
+      allow delete: if false;
+    }
+
     match /training_enrollments/{enrollmentId} {
       allow get: if isActiveUser() && isValidId(enrollmentId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource();

@@ -1,12 +1,31 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Banknote, CheckCircle2, Clock, FileCheck, Inbox, Laptop, Send, UserCheck } from 'lucide-react';
+import {
+  Banknote,
+  CalendarCheck,
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  FileCheck,
+  Flag,
+  Inbox,
+  Laptop,
+  RotateCcw,
+  Send,
+  ShieldAlert,
+  Target,
+  UserCheck,
+  XCircle
+} from 'lucide-react';
 import { Button, DataTable, KpiCard, ModuleBanner, StatusBadge, Tabs, type ColumnDef } from '../../components/ui';
 import {
   ModuleBarChartCard,
   ModulePieChartCard,
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
+import { KpiCheckinModal } from './KpiCheckinModal';
+import { KpiCheckinReviewModal } from './KpiCheckinReviewModal';
+import { QuickLeaveRequestModal } from './QuickLeaveRequestModal';
 import { useToast } from '../../hooks/useToast';
 import { apiFetch, formatDepartmentCode, formatVientianeDate, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
 import {
@@ -27,9 +46,12 @@ import type {
   BusinessTripRecord,
   ContractRecord,
   DocumentRecord,
+  EmployeeKpiTargetRecord,
   EmployeeRecord,
   EmployeeTransfer,
+  HolidayRecord,
   KpiEvaluationRecord,
+  KpiProgressCheckinRecord,
   LanguageCode,
   LeaveBalanceRecord,
   LeaveRequestRecord,
@@ -64,8 +86,11 @@ export const UnifiedPortalAndInbox: React.FC<{
   leaveRequests: LeaveRequestRecord[];
   leaveTypes?: LeaveTypeRecord[];
   leaveBalances?: LeaveBalanceRecord[];
+  holidays?: HolidayRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
+  employeeKpiTargets?: EmployeeKpiTargetRecord[];
+  kpiCheckins?: KpiProgressCheckinRecord[];
   businessTrips: BusinessTripRecord[];
   documents: DocumentRecord[];
   purchaseRequests: PurchaseRequestRecord[];
@@ -84,8 +109,11 @@ export const UnifiedPortalAndInbox: React.FC<{
   leaveRequests,
   leaveTypes = [],
   leaveBalances = [],
+  holidays = [],
   payrollRecords,
   kpiEvaluations,
+  employeeKpiTargets = [],
+  kpiCheckins = [],
   businessTrips,
   documents,
   purchaseRequests,
@@ -99,12 +127,22 @@ export const UnifiedPortalAndInbox: React.FC<{
   const isLo = lang === 'lo';
   const [inboxTab, setInboxTab] = React.useState('pending');
 
+  // Self-service & review modals
+  const [leaveModalOpen, setLeaveModalOpen] = React.useState(false);
+  const [editingLeaveReq, setEditingLeaveReq] = React.useState<LeaveRequestRecord | null>(null);
+  const [checkinModalOpen, setCheckinModalOpen] = React.useState(false);
+  const [checkinInitialPlanId, setCheckinInitialPlanId] = React.useState<string | undefined>(undefined);
+  const [editingCheckin, setEditingCheckin] = React.useState<KpiProgressCheckinRecord | null>(null);
+  const [reviewingCheckin, setReviewingCheckin] = React.useState<KpiProgressCheckinRecord | null>(null);
+
   const isReadOnlyUnassigned = profile.departmentId === 'UNASSIGNED' && profile.roleTemplate === 'EMPLOYEE_USER';
   const isApprover =
     !isReadOnlyUnassigned &&
     (profile.category === 'ADMIN' ||
       profile.roleTemplate === 'EXECUTIVE_USER' ||
       profile.roleTemplate === 'FINANCE_REVIEWER');
+
+  const empMap = React.useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
 
   const unifiedItems = React.useMemo<UnifiedApprovalItem[]>(() => {
     const items: UnifiedApprovalItem[] = [];
@@ -134,6 +172,21 @@ export const UnifiedPortalAndInbox: React.FC<{
         createdAt: lr.createdAt
       })
     );
+    kpiCheckins.forEach((kc) => {
+      const emp = empMap.get(kc.employeeId);
+      const empName = emp ? (isLo ? emp.fullNameLo : emp.fullNameEn || emp.fullNameLo) : kc.employeeId;
+      items.push({
+        id: kc.id,
+        collection: 'kpi_checkins',
+        moduleKey: 'KPI',
+        moduleLabel: isLo ? 'ຄວາມຄືບໜ້າ KPI' : 'KPI Check-In',
+        title: `${kc.cycleLabel} · ${empName} · ${kc.proposedAttainmentPercent.toFixed(1)}% / ${kc.proposedMilestoneProgressPercent.toFixed(1)}%`,
+        departmentId: kc.departmentId,
+        status: kc.status,
+        createdBy: kc.createdBy,
+        createdAt: kc.createdAt
+      });
+    });
     documents.forEach((d) =>
       items.push({
         id: d.id,
@@ -176,7 +229,7 @@ export const UnifiedPortalAndInbox: React.FC<{
     return items
       .filter((item) => matchesDepartmentScope(item.departmentId, selectedDepartment))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [transfers, leaveRequests, documents, purchaseRequests, vehicleBookings, isLo, lang, selectedDepartment]);
+  }, [transfers, leaveRequests, kpiCheckins, empMap, documents, purchaseRequests, vehicleBookings, isLo, lang, selectedDepartment]);
 
   const pendingItems = unifiedItems.filter((i) =>
     ['SUBMITTED', 'REGISTERED', 'IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW', 'BUDGET_REVIEW', 'FLEET_REVIEW'].includes(i.status)
@@ -187,6 +240,16 @@ export const UnifiedPortalAndInbox: React.FC<{
   const handleDecision = async (item: UnifiedApprovalItem, decision: 'APPROVED' | 'REJECTED' | 'RETURNED') => {
     if (!isApprover) return;
     try {
+      if (item.moduleKey === 'KPI') {
+        const targetCheckin = kpiCheckins.find((kc) => kc.id === item.id);
+        if (!targetCheckin) {
+          pushToast('error', isLo ? 'ບໍ່ພົບຂໍ້ມູນລາຍງານຄວາມຄືບໜ້າ KPI' : 'KPI check-in record not found');
+          return;
+        }
+        setReviewingCheckin(targetCheckin);
+        return;
+      }
+
       if (item.moduleKey === 'LEAVE') {
         const leaveReq = leaveRequests.find((lr) => lr.id === item.id);
         if (!leaveReq) {
@@ -265,18 +328,46 @@ export const UnifiedPortalAndInbox: React.FC<{
       {
         key: 'act',
         header: t('common.actions'),
-        render: (r) =>
-          isApprover && pendingItems.some((p) => p.id === r.id) ? (
+        render: (r) => {
+          if (!isApprover || !pendingItems.some((p) => p.id === r.id)) {
+            if (r.moduleKey === 'KPI') {
+              const targetCheckin = kpiCheckins.find((kc) => kc.id === r.id);
+              if (targetCheckin) {
+                return (
+                  <Button size="sm" variant="ghost" onClick={() => setReviewingCheckin(targetCheckin)}>
+                    {isLo ? 'ເບິ່ງລາຍລະອຽດ' : 'Details'}
+                  </Button>
+                );
+              }
+            }
+            return '—';
+          }
+          if (r.createdBy === profile.uid) {
+            return (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                {isLo ? 'ສົ່ງເອງ (Maker-Checker)' : 'Self (Maker-Checker)'}
+              </span>
+            );
+          }
+          if (r.moduleKey === 'KPI') {
+            return (
+              <Button size="sm" onClick={() => handleDecision(r, 'APPROVED')}>
+                {isLo ? 'ກວດສອບ / ອະນຸມັດ' : 'Review & Decide'}
+              </Button>
+            );
+          }
+          return (
             <div className="flex gap-1">
               <Button size="sm" onClick={() => handleDecision(r, 'APPROVED')}>{t('common.approve')}</Button>
               <Button size="sm" variant="outline" onClick={() => handleDecision(r, 'RETURNED')}>{isLo ? 'ສົ່ງຄືນແກ້ໄຂ' : 'Return'}</Button>
               <Button size="sm" variant="ghost" onClick={() => handleDecision(r, 'REJECTED')}>{t('common.reject')}</Button>
             </div>
-          ) : (
-            '—'
-          )
+          );
+        }
       }
     ];
+
+    const reviewedEmp = reviewingCheckin ? empMap.get(reviewingCheckin.employeeId) : undefined;
 
     return (
       <div className="space-y-6">
@@ -328,6 +419,16 @@ export const UnifiedPortalAndInbox: React.FC<{
         />
 
         <DataTable data={displayed} columns={cols} keyExtractor={(r) => `${r.collection}-${r.id}`} />
+
+        <KpiCheckinReviewModal
+          open={Boolean(reviewingCheckin)}
+          onClose={() => setReviewingCheckin(null)}
+          checkin={reviewingCheckin}
+          employeeName={reviewedEmp ? (isLo ? reviewedEmp.fullNameLo : reviewedEmp.fullNameEn || reviewedEmp.fullNameLo) : undefined}
+          employeeCode={reviewedEmp?.employeeCode}
+          profile={profile}
+          lang={lang}
+        />
       </div>
     );
   }
@@ -339,6 +440,95 @@ export const UnifiedPortalAndInbox: React.FC<{
   const myAttendance = attendanceEvents.filter((a) => a.createdBy === profile.uid || (selfEmp && a.employeeId === selfEmp.id));
   const scopedContracts = filterRecordsByDepartment(contracts, selectedDepartment);
 
+  const myTargets = React.useMemo(
+    () =>
+      employeeKpiTargets
+        .filter((tItem) => tItem.status !== 'ARCHIVED' && ((selfEmp && tItem.employeeId === selfEmp.id) || tItem.linkedUserId === profile.uid))
+        .sort((a, b) => b.cycleLabel.localeCompare(a.cycleLabel)),
+    [employeeKpiTargets, selfEmp, profile.uid]
+  );
+
+  const myKpiCheckins = React.useMemo(
+    () =>
+      kpiCheckins
+        .filter((kc) => kc.createdBy === profile.uid || kc.linkedUserId === profile.uid || (selfEmp && kc.employeeId === selfEmp.id))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [kpiCheckins, profile.uid, selfEmp]
+  );
+
+  const myLeaveRequests = React.useMemo(
+    () =>
+      leaveRequests
+        .filter((lr) => lr.createdBy === profile.uid || (selfEmp && lr.employeeId === selfEmp.id))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [leaveRequests, profile.uid, selfEmp]
+  );
+
+  const currentYear = new Date().getUTCFullYear();
+  const activeLeaveTypes = React.useMemo(() => {
+    const approved = leaveTypes.filter((lt) => lt.status === 'ACTIVE' && lt.approvalStatus === 'APPROVED');
+    return approved.length > 0 ? approved : leaveTypes.filter((lt) => lt.status !== 'ARCHIVED');
+  }, [leaveTypes]);
+
+  const leaveTypeMap = React.useMemo(() => new Map(leaveTypes.map((lt) => [lt.id, lt])), [leaveTypes]);
+
+  const myLeaveBalanceSummary = React.useMemo(() => {
+    const empId = selfEmp?.id || profile.uid;
+    return activeLeaveTypes.slice(0, 4).map((lt) => {
+      const explicitBal = leaveBalances.find(
+        (b) => b.leaveTypeId === lt.id && b.year === currentYear && (b.employeeId === empId || b.createdBy === profile.uid)
+      );
+      if (explicitBal) {
+        return {
+          leaveType: lt,
+          entitlement: explicitBal.openingBalance,
+          used: explicitBal.used,
+          remaining: explicitBal.remaining
+        };
+      }
+      const usedApproved = myLeaveRequests
+        .filter((r) => r.status === 'APPROVED' && r.leaveTypeId === lt.id && (r.startDate || '').startsWith(String(currentYear)))
+        .reduce((acc, r) => acc + (r.daysRequested || 0), 0);
+      const remaining = Math.max(0, Math.round((lt.annualEntitlementDays - usedApproved) * 10) / 10);
+      return {
+        leaveType: lt,
+        entitlement: lt.annualEntitlementDays,
+        used: usedApproved,
+        remaining
+      };
+    });
+  }, [activeLeaveTypes, leaveBalances, myLeaveRequests, selfEmp?.id, profile.uid, currentYear]);
+
+  const handleCancelLeaveRequest = async (req: LeaveRequestRecord) => {
+    if (req.createdBy !== profile.uid || !['SUBMITTED', 'RETURNED'].includes(req.status)) return;
+    try {
+      await updateScopedDoc('leave_requests', req.id, {
+        status: 'CANCELLED',
+        updatedAt: new Date().toISOString(),
+        version: (req.version || 1) + 1
+      });
+      await writeAuditLog(profile, 'LEAVE_REQUEST_CANCELLED', 'LEAVE', req.id, 'SUCCESS', `${req.daysRequested}d cancelled by requester`, req.departmentId).catch(() => {});
+      pushToast('success', isLo ? 'ຍົກເລີກຄຳຮ້ອງລາພັກແລ້ວ' : 'Leave request cancelled');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ຍົກເລີກບໍ່ສຳເລັດ' : 'Failed to cancel leave request');
+    }
+  };
+
+  const handleCancelKpiCheckin = async (kc: KpiProgressCheckinRecord) => {
+    if (kc.createdBy !== profile.uid || !['SUBMITTED', 'RETURNED'].includes(kc.status)) return;
+    try {
+      await updateScopedDoc('kpi_checkins', kc.id, {
+        status: 'CANCELLED',
+        updatedAt: new Date().toISOString(),
+        version: (kc.version || 1) + 1
+      });
+      await writeAuditLog(profile, 'KPI_CHECKIN_CANCELLED', 'KPI_CHECKIN', kc.id, 'SUCCESS', `${kc.cycleLabel} cancelled by employee`, kc.departmentId).catch(() => {});
+      pushToast('success', isLo ? 'ຍົກເລີກລາຍງານຄວາມຄືບໜ້າ KPI ແລ້ວ' : 'KPI check-in cancelled');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : isLo ? 'ຍົກເລີກບໍ່ສຳເລັດ' : 'Failed to cancel KPI check-in');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <ModuleBanner
@@ -347,23 +537,384 @@ export const UnifiedPortalAndInbox: React.FC<{
         title={t('modules.portal')}
         subtitle={`${profile.displayName} · ${profile.email} · ${formatDepartmentCode(profile.departmentId)}`}
         rightContent={
-          <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => onNavigate('approvals')}>
-            <CheckCircle2 className="w-4 h-4" /> {isLo ? `ກ່ອງອະນຸມັດຂອງຂ້ອຍ (${mySubmitted.length})` : `My Approval Inbox (${mySubmitted.length})`}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="bg-white/95 dark:bg-slate-900"
+              disabled={isReadOnlyUnassigned || activeLeaveTypes.length === 0}
+              onClick={() => {
+                setEditingLeaveReq(null);
+                setLeaveModalOpen(true);
+              }}
+            >
+              <CalendarDays className="w-4 h-4" />
+              {isLo ? 'ຂໍລາພັກດ່ວນ' : 'Request Leave'}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="bg-white/95 dark:bg-slate-900"
+              disabled={isReadOnlyUnassigned || myTargets.length === 0}
+              onClick={() => {
+                setEditingCheckin(null);
+                setCheckinInitialPlanId(myTargets[0]?.id);
+                setCheckinModalOpen(true);
+              }}
+            >
+              <Target className="w-4 h-4" />
+              {isLo ? 'ອັບເດດຄວາມຄືບໜ້າ KPI' : 'KPI Self Check-In'}
+            </Button>
+            <Button size="sm" variant="outline" className="bg-white/90 dark:bg-slate-900" onClick={() => onNavigate('approvals')}>
+              <CheckCircle2 className="w-4 h-4" /> {isLo ? `ກ່ອງອະນຸມັດຂອງຂ້ອຍ (${mySubmitted.length})` : `My Inbox (${mySubmitted.length})`}
+            </Button>
+          </div>
         }
       />
+
+      {isReadOnlyUnassigned && (
+        <div className="p-3.5 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+          <ShieldAlert className="w-4 h-4 shrink-0" />
+          <span>
+            {isLo
+              ? 'ບັນຊີຂອງທ່ານຢູ່ໃນສະຖານະລໍຖ້າກຳນົດພະແນກ (UNASSIGNED · Read-Only). ກະລຸນາຕິດຕໍ່ HR ຫຼື Admin ເພື່ອກຳນົດພະແນກກ່ອນສົ່ງຄຳຮ້ອງລາພັກ ຫຼື ລາຍງານ KPI.'
+              : 'Your account is currently UNASSIGNED (Read-Only onboarding). Contact HR/Admin to assign your department before submitting leave requests or KPI check-ins.'}
+          </span>
+        </div>
+      )}
+
+      {/* Quick Actions Strip */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <h3 className="text-sm font-bold text-[#0B2447] dark:text-white">
+            {isLo ? 'ການດຳເນີນການດ່ວນສຳລັບພະນັກງານ' : 'Employee Self-Service Quick Actions'}
+          </h3>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            {isLo
+              ? 'ສົ່ງຄຳຮ້ອງລາພັກ ແລະ ລາຍງານຄວາມຄືບໜ້າ KPI ປະຈຳໄຕມາດ (ຕ້ອງຜ່ານການອະນຸມັດຈາກຫົວໜ້າພະແນກ/HR)'
+              : 'Submit leave requests and quarterly KPI progress check-ins with strict Manager/HR approval governance'}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={isReadOnlyUnassigned || activeLeaveTypes.length === 0}
+            onClick={() => {
+              setEditingLeaveReq(null);
+              setLeaveModalOpen(true);
+            }}
+          >
+            <CalendarDays className="w-4 h-4" />
+            {isLo ? 'ຍື່ນຂໍລາພັກໃໝ່' : 'Submit Leave Request'}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isReadOnlyUnassigned || myTargets.length === 0}
+            onClick={() => {
+              setEditingCheckin(null);
+              setCheckinInitialPlanId(myTargets[0]?.id);
+              setCheckinModalOpen(true);
+            }}
+          >
+            <Target className="w-4 h-4" />
+            {isLo ? 'ລາຍງານຄວາມຄືບໜ້າ KPI' : 'Log KPI Self Check-In'}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => onNavigate('approvals')}>
+            <Inbox className="w-4 h-4" />
+            {isLo ? 'ຕິດຕາມຄຳຮ້ອງທັງໝົດ' : 'View Approval Queue'}
+          </Button>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard title={isLo ? 'ບັນທຶກເຂົ້າ-ອອກວຽກຂອງຂ້ອຍ' : 'My Attendance Logs'} value={myAttendance.length} tone="success" icon={<Clock className="w-4 h-4" />} />
         <KpiCard title={isLo ? 'ຄຳຮ້ອງທີ່ຂ້ອຍສົ່ງ' : 'My Submitted Requests'} value={mySubmitted.length} tone="info" icon={<Send className="w-4 h-4" />} />
         <KpiCard
+          title={isLo ? 'ເປົ້າໝາຍ KPI ໄຕມາດຂອງຂ້ອຍ' : 'My Quarterly KPI Plans'}
+          value={myTargets.length}
+          subtitle={
+            myTargets[0]
+              ? `${myTargets[0].cycleLabel} · ${myTargets[0].overallAttainmentPercent.toFixed(1)}%`
+              : isLo
+              ? 'ຍັງບໍ່ມີເປົ້າໝາຍ'
+              : 'No active targets'
+          }
+          tone="teal"
+          icon={<Target className="w-4 h-4" />}
+        />
+        <KpiCard
           title={isLo ? 'ໃບເງິນເດືອນຂອງຂ້ອຍ' : 'My Payslips'}
           value={myPayslips.length}
           subtitle={myPayslips[0] ? formatCurrencyLak(myPayslips[0].netSalaryLak, lang) : '—'}
-          tone="teal"
+          tone="indigo"
           icon={<Banknote className="w-4 h-4" />}
         />
-        <KpiCard title={isLo ? 'ຊັບສິນທີ່ມອບໝາຍໃຫ້ຂ້ອຍ' : 'My Assigned Assets'} value={myAssets.length} tone="indigo" icon={<Laptop className="w-4 h-4" />} />
+      </div>
+
+      {/* Quarterly KPI Targets & Check-In History + Leave Balances & Requests */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        {/* Quarterly KPI Targets & Check-Ins Panel */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Target className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
+              <h3 className="text-sm font-bold text-[#0B2447] dark:text-slate-100">
+                {isLo ? 'ເປົ້າໝາຍ KPI ປະຈຳໄຕມາດ ແລະ ປະຫວັດລາຍງານຄວາມຄືບໜ້າ' : 'My Quarterly KPI Targets & Check-Ins'}
+              </h3>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isReadOnlyUnassigned || myTargets.length === 0}
+              onClick={() => {
+                setEditingCheckin(null);
+                setCheckinInitialPlanId(myTargets[0]?.id);
+                setCheckinModalOpen(true);
+              }}
+            >
+              <Send className="w-3.5 h-3.5" />
+              {isLo ? 'ລາຍງານໃໝ່' : 'New Check-In'}
+            </Button>
+          </div>
+
+          {myTargets.length === 0 ? (
+            <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800/40 text-xs text-slate-600 dark:text-slate-300">
+              {isLo
+                ? 'ຍັງບໍ່ມີແຜນເປົ້າໝາຍ KPI ປະຈຳໄຕມາດທີ່ HR ຫຼື ຫົວໜ້າພະແນກມອບໝາຍໃຫ້ບັນຊີນີ້.'
+                : 'No quarterly KPI target plans have been assigned to your profile yet.'}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {myTargets.map((plan) => (
+                <div
+                  key={plan.id}
+                  className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-tabular text-xs font-bold text-[#0755AD] dark:text-sky-400">
+                        {plan.cycleLabel}
+                      </span>
+                      <StatusBadge status={plan.status} />
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={isReadOnlyUnassigned}
+                      onClick={() => {
+                        setEditingCheckin(null);
+                        setCheckinInitialPlanId(plan.id);
+                        setCheckinModalOpen(true);
+                      }}
+                    >
+                      <Target className="w-3.5 h-3.5" />
+                      {isLo ? 'ອັບເດດຄວາມຄືບໜ້າ' : 'Log Check-In'}
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-300">
+                          {isLo ? 'ເປົ້າໝາຍຕົວເລກ' : 'Quantitative Attainment'} ({plan.targets.length})
+                        </span>
+                        <span className="font-mono-tabular font-bold text-[#0755AD] dark:text-sky-400">
+                          {plan.overallAttainmentPercent.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-[#0755AD] dark:bg-sky-500 rounded-full"
+                          style={{ width: `${Math.min(100, Math.max(0, plan.overallAttainmentPercent))}%` }}
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-300">
+                          {isLo ? 'ຄວາມຄືບໜ້າ Milestone' : 'Milestones'} ({plan.milestones.filter((m) => m.status === 'ACHIEVED').length}/{plan.milestones.length})
+                        </span>
+                        <span className="font-mono-tabular font-bold text-[#15966B] dark:text-emerald-400">
+                          {plan.milestoneProgressPercent.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-[#15966B] dark:bg-emerald-500 rounded-full"
+                          style={{ width: `${Math.min(100, Math.max(0, plan.milestoneProgressPercent))}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Check-in submission history */}
+          <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <Flag className="w-3.5 h-3.5 text-[#15966B]" />
+              <span>{isLo ? `ປະຫວັດການລາຍງານຄວາມຄືບໜ້າ (${myKpiCheckins.length})` : `My KPI Check-In History (${myKpiCheckins.length})`}</span>
+            </div>
+            {myKpiCheckins.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isLo ? 'ຍັງບໍ່ມີປະຫວັດການສົ່ງລາຍງານຄວາມຄືບໜ້າ KPI ເທື່ອ.' : 'No KPI self-progress check-ins submitted yet.'}
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {myKpiCheckins.slice(0, 5).map((kc) => (
+                  <div
+                    key={kc.id}
+                    className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-tabular font-bold text-slate-900 dark:text-slate-100">{kc.cycleLabel}</span>
+                        <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400">
+                          {kc.proposedAttainmentPercent.toFixed(1)}% / {kc.proposedMilestoneProgressPercent.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <StatusBadge status={kc.status} />
+                        <span className="text-[11px] font-mono-tabular text-slate-500">{formatVientianeDate(kc.createdAt)}</span>
+                      </div>
+                    </div>
+                    <p className="text-slate-700 dark:text-slate-300 line-clamp-2">{kc.employeeNotes}</p>
+                    {kc.reviewerNotes && (
+                      <div className="text-[11px] px-2.5 py-1.5 rounded bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
+                        <strong>{isLo ? 'ຄຳເຫັນຜູ້ກວດສອບ:' : 'Reviewer:'}</strong> {kc.reviewerNotes}
+                      </div>
+                    )}
+                    {kc.createdBy === profile.uid && (kc.status === 'RETURNED' || kc.status === 'SUBMITTED') && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {kc.status === 'RETURNED' && (
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              setEditingCheckin(kc);
+                              setCheckinInitialPlanId(kc.targetPlanId);
+                              setCheckinModalOpen(true);
+                            }}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            {isLo ? 'ແກ້ໄຂ ແລະ ສົ່ງຄືນ' : 'Revise & Resubmit'}
+                          </Button>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => handleCancelKpiCheckin(kc)}>
+                          <XCircle className="w-3.5 h-3.5" />
+                          {isLo ? 'ຍົກເລີກ' : 'Cancel'}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Leave Balances & Recent Requests Panel */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CalendarCheck className="w-4 h-4 text-[#0F766E] dark:text-emerald-400" />
+              <h3 className="text-sm font-bold text-[#0B2447] dark:text-slate-100">
+                {isLo ? `ສິດວັນລາພັກຄົງເຫຼືອ (${currentYear}) ແລະ ຄຳຮ້ອງຂອງຂ້ອຍ` : `My Leave Balances (${currentYear}) & Requests`}
+              </h3>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isReadOnlyUnassigned || activeLeaveTypes.length === 0}
+              onClick={() => {
+                setEditingLeaveReq(null);
+                setLeaveModalOpen(true);
+              }}
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              {isLo ? 'ຂໍລາພັກ' : 'New Request'}
+            </Button>
+          </div>
+
+          {myLeaveBalanceSummary.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {myLeaveBalanceSummary.map((item) => (
+                <div
+                  key={item.leaveType.id}
+                  className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-0.5"
+                >
+                  <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
+                    {isLo ? item.leaveType.nameLo : item.leaveType.nameEn || item.leaveType.nameLo}
+                  </div>
+                  <div className="text-base font-bold font-mono-tabular text-[#0F766E] dark:text-emerald-400">
+                    {formatDays(item.remaining, lang)}
+                  </div>
+                  <div className="text-[10px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                    {isLo ? 'ໃຊ້ແລ້ວ' : 'Used'} {item.used} / {item.entitlement}d
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-2 pt-1">
+            <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+              {isLo ? `ຄຳຮ້ອງຂໍລາພັກຂອງຂ້ອຍ (${myLeaveRequests.length})` : `My Recent Leave Requests (${myLeaveRequests.length})`}
+            </div>
+            {myLeaveRequests.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isLo ? 'ທ່ານຍັງບໍ່ໄດ້ສົ່ງຄຳຮ້ອງຂໍລາພັກເທື່ອ.' : 'You have not submitted any leave requests yet.'}
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {myLeaveRequests.slice(0, 6).map((lr) => {
+                  const lt = leaveTypeMap.get(lr.leaveTypeId);
+                  return (
+                    <div
+                      key={lr.id}
+                      className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {lt ? (isLo ? lt.nameLo : lt.nameEn || lt.nameLo) : lr.leaveTypeId} ·{' '}
+                          <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400">
+                            {formatDays(lr.daysRequested, lang)}
+                          </span>
+                        </div>
+                        <StatusBadge status={lr.status} />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+                        <span>{formatVientianeDate(lr.startDate)} → {formatVientianeDate(lr.endDate)}</span>
+                        <span>{lr.reason}</span>
+                      </div>
+                      {lr.createdBy === profile.uid && (lr.status === 'RETURNED' || lr.status === 'SUBMITTED') && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {lr.status === 'RETURNED' && (
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                setEditingLeaveReq(lr);
+                                setLeaveModalOpen(true);
+                              }}
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              {isLo ? 'ແກ້ໄຂ ແລະ ສົ່ງຄືນ' : 'Revise & Resubmit'}
+                            </Button>
+                          )}
+                          <Button size="sm" variant="ghost" onClick={() => handleCancelLeaveRequest(lr)}>
+                            <XCircle className="w-3.5 h-3.5" />
+                            {isLo ? 'ຍົກເລີກ' : 'Cancel'}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -377,8 +928,9 @@ export const UnifiedPortalAndInbox: React.FC<{
           data={[
             { name: isLo ? 'ເຂົ້າ-ອອກວຽກ' : 'Attendance', value: myAttendance.length },
             { name: isLo ? 'ຄຳຮ້ອງ' : 'Requests', value: mySubmitted.length },
+            { name: isLo ? 'ລາຍງານ KPI' : 'KPI Check-Ins', value: myKpiCheckins.length },
             { name: isLo ? 'ໃບເງິນເດືອນ' : 'Payslips', value: myPayslips.length },
-            { name: isLo ? 'ປະເມີນ KPI' : 'KPI', value: kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length },
+            { name: isLo ? 'ປະເມີນ KPI' : 'KPI Eval', value: kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length },
             { name: isLo ? 'ເດີນທາງວຽກ' : 'Travel', value: businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length },
             { name: isLo ? 'ຊັບສິນ' : 'Assets', value: myAssets.length }
           ].filter((d) => d.value > 0)}
@@ -461,17 +1013,47 @@ export const UnifiedPortalAndInbox: React.FC<{
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-3">
-          <h3 className="text-sm font-semibold">{isLo ? 'ສະຫຼຸບ KPI ແລະ ການເດີນທາງໄປວຽກຂອງຂ້ອຍ' : 'My KPI & Travel Summary'}</h3>
+          <h3 className="text-sm font-semibold">{isLo ? 'ສະຫຼຸບ KPI, ຊັບສິນ ແລະ ການເດີນທາງໄປວຽກ' : 'My KPI, Assets & Travel Summary'}</h3>
           <p className="text-xs text-slate-700 dark:text-slate-300">
             {isLo
-              ? `ການປະເມີນ KPI: ${kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length} · ການເດີນທາງໄປວຽກ: ${businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length}`
-              : `KPI Evaluations: ${kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length} · Business Trips: ${businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length}`}
+              ? `ການປະເມີນ KPI: ${kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length} · ການເດີນທາງໄປວຽກ: ${businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length} · ຊັບສິນມອບໝາຍ: ${myAssets.length}`
+              : `KPI Evaluations: ${kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length} · Business Trips: ${businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length} · Assigned Assets: ${myAssets.length}`}
           </p>
           <p className="text-xs text-slate-700 dark:text-slate-300">
             {isLo ? `ສັນຍາທີ່ມີຜົນບັງຄັບໃຊ້ໃນພະແນກ: ${scopedContracts.length}` : `Active Contracts in Department: ${scopedContracts.length}`}
           </p>
         </div>
       </div>
+
+      {/* Self-Service Modals */}
+      <QuickLeaveRequestModal
+        open={leaveModalOpen}
+        onClose={() => {
+          setLeaveModalOpen(false);
+          setEditingLeaveReq(null);
+        }}
+        profile={profile}
+        lang={lang}
+        selfEmp={selfEmp}
+        leaveTypes={leaveTypes}
+        leaveBalances={leaveBalances}
+        leaveRequests={leaveRequests}
+        holidays={holidays}
+        editingRequest={editingLeaveReq}
+      />
+
+      <KpiCheckinModal
+        open={checkinModalOpen}
+        onClose={() => {
+          setCheckinModalOpen(false);
+          setEditingCheckin(null);
+        }}
+        profile={profile}
+        lang={lang}
+        plans={myTargets}
+        initialPlanId={checkinInitialPlanId}
+        editingCheckin={editingCheckin}
+      />
     </div>
   );
 };

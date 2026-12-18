@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Award, Banknote, Briefcase, CalendarCheck, CheckCircle2, Clock, Download, FileCheck, GraduationCap, HeartHandshake, Plus, Printer, Receipt, ShieldAlert, Sliders, TrendingUp } from 'lucide-react';
+import { Award, Banknote, Briefcase, CalendarCheck, CheckCircle2, Clock, Download, Edit3, FileCheck, Flag, GraduationCap, HeartHandshake, Plus, Printer, Receipt, ShieldAlert, Sliders, Target, TrendingUp } from 'lucide-react';
 import {
   Button,
   DataTable,
@@ -20,6 +20,8 @@ import {
   aggregateSums
 } from '../../components/charts/ModuleAnalyticsSection';
 import { KpiWeightConfigModal } from './KpiWeightConfigModal';
+import { EmployeeKpiTargetModal } from './EmployeeKpiTargetModal';
+import { KpiCheckinReviewModal } from '../portal/KpiCheckinReviewModal';
 import { useToast } from '../../hooks/useToast';
 import {
   apiFetch,
@@ -43,12 +45,15 @@ import {
   resolveActiveKpiWeightConfig
 } from '../../utils/kpiWeightConfig';
 import { buildKpiEvaluationsCsvExport } from '../../utils/kpiExport';
+import { computeSingleTargetAttainment } from '../../utils/employeeKpiTargets';
 import type {
   BenefitRequestRecord,
   BusinessTripRecord,
+  EmployeeKpiTargetRecord,
   EmployeeRecord,
   EmploymentContract,
   KpiEvaluationRecord,
+  KpiProgressCheckinRecord,
   KpiWeightConfigRecord,
   LanguageCode,
   OrganizationalUnit,
@@ -70,6 +75,8 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
   kpiWeightConfigs?: KpiWeightConfigRecord[];
+  employeeKpiTargets?: EmployeeKpiTargetRecord[];
+  kpiCheckins?: KpiProgressCheckinRecord[];
   trainingEnrollments: TrainingEnrollmentRecord[];
   benefitRequests: BenefitRequestRecord[];
   businessTrips: BusinessTripRecord[];
@@ -85,6 +92,8 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   payrollRecords,
   kpiEvaluations,
   kpiWeightConfigs = [],
+  employeeKpiTargets = [],
+  kpiCheckins = [],
   trainingEnrollments,
   benefitRequests,
   businessTrips
@@ -95,7 +104,9 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
 
   const canManagePayroll = ['SUPER_ADMIN', 'PAYROLL_ADMIN'].includes(profile.roleTemplate);
   const canApprovePayroll = ['SUPER_ADMIN', 'PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(profile.roleTemplate);
-  const canManageHr = ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate);
+  const canManageHr =
+    profile.departmentId !== 'UNASSIGNED' &&
+    ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate);
 
   // Payroll Policy modal
   const [policyOpen, setPolicyOpen] = React.useState(false);
@@ -118,6 +129,14 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   const [kMetricScores, setKMetricScores] = React.useState<Record<string, string>>({});
   const [kpiCycleFilter, setKpiCycleFilter] = React.useState<string>('ALL');
   const [kpiStatusFilter, setKpiStatusFilter] = React.useState<string>('ALL');
+
+  // Quarterly Employee Quantitative KPI Targets & Milestone modal/filter state
+  const [targetModalOpen, setTargetModalOpen] = React.useState(false);
+  const [editingTargetRecord, setEditingTargetRecord] = React.useState<EmployeeKpiTargetRecord | null>(null);
+  const [targetModalEmpId, setTargetModalEmpId] = React.useState<string | undefined>(undefined);
+  const [targetCycleFilter, setTargetCycleFilter] = React.useState<string>('ALL');
+  const [targetStatusFilter, setTargetStatusFilter] = React.useState<string>('ALL');
+  const [reviewingCheckin, setReviewingCheckin] = React.useState<KpiProgressCheckinRecord | null>(null);
 
   // Training modal
   const [trnOpen, setTrnOpen] = React.useState(false);
@@ -252,6 +271,139 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       isLo
         ? `ສົ່ງອອກຂໍ້ມູນການປະເມີນ KPI ສຳເລັດ ${exported.exportedCount} ລາຍການ (${exported.filename})`
         : `Exported ${exported.exportedCount} KPI evaluations to ${exported.filename}`
+    );
+  };
+
+  const availableTargetCycles = React.useMemo(() => {
+    const unique = new Set<string>();
+    employeeKpiTargets.forEach((plan) => {
+      if (plan.cycleLabel && plan.cycleLabel.trim()) {
+        unique.add(plan.cycleLabel.trim());
+      }
+    });
+    return Array.from(unique).sort((a, b) => b.localeCompare(a));
+  }, [employeeKpiTargets]);
+
+  const filteredEmployeeKpiTargets = React.useMemo(() => {
+    return employeeKpiTargets
+      .filter((plan) => plan.status !== 'ARCHIVED')
+      .filter((plan) => {
+        if (selectedDepartment !== 'ALL' && plan.departmentId !== selectedDepartment) return false;
+        if (targetCycleFilter !== 'ALL' && plan.cycleLabel !== targetCycleFilter) return false;
+        if (targetStatusFilter !== 'ALL' && plan.status !== targetStatusFilter) return false;
+        return true;
+      })
+      .sort((a, b) => b.cycleLabel.localeCompare(a.cycleLabel));
+  }, [employeeKpiTargets, selectedDepartment, targetCycleFilter, targetStatusFilter]);
+
+  const scopedPendingKpiCheckins = React.useMemo(() => {
+    return kpiCheckins
+      .filter((kc) => kc.status === 'SUBMITTED')
+      .filter((kc) => selectedDepartment === 'ALL' || kc.departmentId === selectedDepartment)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [kpiCheckins, selectedDepartment]);
+
+  const matchingEvalTargetPlan = React.useMemo(() => {
+    const targetEmpId = selectedEvalEmployee?.id;
+    if (!targetEmpId) return undefined;
+    return employeeKpiTargets.find(
+      (p) =>
+        p.employeeId === targetEmpId &&
+        p.status !== 'ARCHIVED' &&
+        p.cycleLabel.toUpperCase() === kCycle.trim().toUpperCase()
+    );
+  }, [employeeKpiTargets, selectedEvalEmployee?.id, kCycle]);
+
+  const applyQuantitativePlanToEvaluation = (plan: EmployeeKpiTargetRecord) => {
+    const next: Record<string, string> = {};
+    activeEvalTemplate.metrics.forEach((m) => {
+      const catTargets = plan.targets.filter((t) => t.category === m.category);
+      if (catTargets.length > 0) {
+        const wSum = catTargets.reduce((acc, t) => acc + (t.weightPercent || 0), 0);
+        const weightedPct =
+          wSum > 0
+            ? catTargets.reduce(
+                (acc, t) => acc + Math.min(100, computeSingleTargetAttainment(t)) * (t.weightPercent || 0),
+                0
+              ) / wSum
+            : plan.overallAttainmentPercent;
+        next[m.id] = String(Math.round(Math.min(100, weightedPct) * 10) / 10);
+      } else {
+        next[m.id] = String(Math.round(Math.min(100, plan.overallAttainmentPercent) * 10) / 10);
+      }
+    });
+    setKMetricScores(next);
+    pushToast(
+      'info',
+      isLo
+        ? `ດຶງຄະແນນຜົນສຳເລັດຈາກເປົ້າໝາຍ ${plan.cycleLabel} ແລ້ວ`
+        : `Imported quantitative attainment from ${plan.cycleLabel} target plan`
+    );
+  };
+
+  const handleExportEmployeeTargetsCsv = async () => {
+    if (filteredEmployeeKpiTargets.length === 0) return;
+    const filename = `lhse-quarterly-kpi-targets-${new Date().toISOString().slice(0, 10)}.csv`;
+    const headers = [
+      'Cycle',
+      'EmployeeCode',
+      'EmployeeName',
+      'Department',
+      'Status',
+      'QuantitativeTargetsCount',
+      'TargetWeightTotalPct',
+      'WeightedAttainmentPct',
+      'MilestonesCount',
+      'MilestoneWeightTotalPct',
+      'MilestoneProgressPct',
+      'QuantitativeTargetsSummary',
+      'MilestonesSummary'
+    ];
+    const rows = filteredEmployeeKpiTargets.map((plan) => {
+      const emp = employees.find((e) => e.id === plan.employeeId);
+      const empName = isLo ? emp?.fullNameLo || plan.employeeId : emp?.fullNameEn || emp?.fullNameLo || plan.employeeId;
+      const targetSummary = plan.targets
+        .map((t) => `${isLo ? t.titleLo : t.titleEn}: ${t.actualNumeric ?? 0}/${t.targetNumeric} ${t.unit} (${t.weightPercent}%)`)
+        .join(' | ');
+      const milestoneSummary = plan.milestones
+        .map((m) => `M${m.quarterMonth} (${m.dueDate}): ${m.completionPercent}% [${m.weightPercent}%]`)
+        .join(' | ');
+      return [
+        plan.cycleLabel,
+        emp?.employeeCode || plan.employeeId,
+        empName,
+        formatDepartmentCode(plan.departmentId),
+        plan.status,
+        plan.targets.length,
+        plan.totalTargetWeightPercent,
+        plan.overallAttainmentPercent,
+        plan.milestones.length,
+        plan.totalMilestoneWeightPercent,
+        plan.milestoneProgressPercent,
+        targetSummary,
+        milestoneSummary
+      ];
+    });
+
+    exportRowsToCsv(filename, headers, rows);
+    try {
+      await writeAuditLog(
+        profile,
+        'EMPLOYEE_KPI_TARGETS_EXPORTED_CSV',
+        'EMPLOYEE_KPI_TARGET',
+        filename,
+        'SUCCESS',
+        `Exported ${filteredEmployeeKpiTargets.length} quarterly employee KPI target plans`,
+        selectedDepartment !== 'ALL' ? selectedDepartment : profile.departmentId
+      );
+    } catch {
+      // Non-blocking audit log fallback
+    }
+    pushToast(
+      'success',
+      isLo
+        ? `ສົ່ງອອກເປົ້າໝາຍ KPI ປະຈຳໄຕມາດ ${filteredEmployeeKpiTargets.length} ລາຍການແລ້ວ`
+        : `Exported ${filteredEmployeeKpiTargets.length} quarterly KPI target plans`
     );
   };
 
@@ -724,6 +876,19 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                     </Button>
                     <Button
                       size="sm"
+                      variant="outline"
+                      className="bg-white/95 dark:bg-slate-900 whitespace-nowrap"
+                      onClick={() => {
+                        setEditingTargetRecord(null);
+                        setTargetModalEmpId(employees[0]?.id);
+                        setTargetModalOpen(true);
+                      }}
+                    >
+                      <Target className="w-4 h-4" />
+                      {isLo ? 'ກຳນົດເປົ້າໝາຍ KPI ໄຕມາດ' : 'Assign Quarterly Targets'}
+                    </Button>
+                    <Button
+                      size="sm"
                       className="whitespace-nowrap"
                       onClick={() => {
                         setKEmpId(employees[0]?.id || '');
@@ -869,6 +1034,254 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                 );
               })}
             </div>
+          </div>
+
+          {/* Employee Self-Progress KPI Check-Ins Awaiting Approval */}
+          {scopedPendingKpiCheckins.length > 0 && (
+            <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/20 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-[#B45309] dark:text-amber-400 shrink-0" />
+                  <h3 className="text-sm font-bold text-amber-950 dark:text-amber-200">
+                    {isLo
+                      ? `ລາຍງານຄວາມຄືບໜ້າ KPI ຈາກພະນັກງານທີ່ລໍຖ້າອະນຸມັດ (${scopedPendingKpiCheckins.length})`
+                      : `Employee KPI Progress Check-Ins Awaiting Review (${scopedPendingKpiCheckins.length})`}
+                  </h3>
+                </div>
+                <span className="text-xs text-amber-800 dark:text-amber-300">
+                  {isLo ? 'ຕ້ອງຜ່ານການກວດສອບ Maker-Checker ກ່ອນປັບຄ່າເປົ້າໝາຍ' : 'Requires Maker-Checker approval before finalizing target scores'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {scopedPendingKpiCheckins.slice(0, 6).map((kc) => {
+                  const emp = employees.find((e) => e.id === kc.employeeId);
+                  const isOwn = kc.createdBy === profile.uid;
+                  return (
+                    <div
+                      key={kc.id}
+                      className="p-3 rounded-lg border border-amber-200 dark:border-amber-800/60 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {emp ? (isLo ? emp.fullNameLo : emp.fullNameEn || emp.fullNameLo) : kc.employeeId} ·{' '}
+                          <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400">{kc.cycleLabel}</span>
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-slate-600 dark:text-slate-400">
+                          {kc.proposedAttainmentPercent.toFixed(1)}% {isLo ? 'ບັນລຸ' : 'attained'} ·{' '}
+                          {kc.proposedMilestoneProgressPercent.toFixed(1)}% {isLo ? 'Milestone' : 'milestones'}
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate max-w-[320px]">
+                          {kc.employeeNotes}
+                        </div>
+                      </div>
+                      <div className="shrink-0">
+                        {canManageHr && !isOwn ? (
+                          <Button size="sm" onClick={() => setReviewingCheckin(kc)}>
+                            {isLo ? 'ກວດສອບ / ອະນຸມັດ' : 'Review & Decide'}
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="outline" onClick={() => setReviewingCheckin(kc)}>
+                            {isLo ? 'ເບິ່ງລາຍລະອຽດ' : 'View'}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Employee Quarterly Quantitative KPI Targets & Weighted Milestones Section */}
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <Target className="w-4 h-4 text-[#0F766E] dark:text-emerald-400 shrink-0" />
+                  <h3 className="text-sm font-bold text-[#0B2447] dark:text-white">
+                    {isLo
+                      ? 'ແຜນເປົ້າໝາຍ KPI ເຊີງປະລິມານ ແລະ ນ້ຳໜັກ Milestone ລາຍບຸກຄົນ (ປະຈຳໄຕມາດ)'
+                      : 'Quarterly Employee Quantitative KPI Targets & Weighted Milestones'}
+                  </h3>
+                  <span className="text-xs font-mono-tabular font-semibold text-slate-500 dark:text-slate-400">
+                    ({filteredEmployeeKpiTargets.length})
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  {isLo
+                    ? 'ກຳນົດເປົ້າໝາຍຕົວເລກ (100%) ພ້ອມນ້ຳໜັກ Milestone 3 ໄລຍະ (100%) ໃຫ້ພະນັກງານແຕ່ລະຄົນ ແລະ ເຊື່ອມໂຍງເຂົ້າການປະເມີນ'
+                    : 'Assign per-employee numeric targets (100% weight) and weighted quarterly milestones (100% weight) linked directly to evaluations'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={targetCycleFilter}
+                  onChange={(e) => setTargetCycleFilter(e.target.value)}
+                  aria-label={isLo ? 'ກອງຕາມໄຕມາດ' : 'Filter by quarter cycle'}
+                  className="h-8 px-2.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0755AD]/30"
+                >
+                  <option value="ALL">{isLo ? 'ທຸກໄຕມາດ' : 'All Quarters'}</option>
+                  {availableTargetCycles.map((cyc) => (
+                    <option key={cyc} value={cyc}>
+                      {cyc}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={targetStatusFilter}
+                  onChange={(e) => setTargetStatusFilter(e.target.value)}
+                  aria-label={isLo ? 'ກອງຕາມສະຖານະແຜນ' : 'Filter by target status'}
+                  className="h-8 px-2.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0755AD]/30"
+                >
+                  <option value="ALL">{isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}</option>
+                  {(['DRAFT', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED'] as const).map((st) => (
+                    <option key={st} value={st}>
+                      {translateStatus(st, lang)}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={filteredEmployeeKpiTargets.length === 0}
+                  onClick={handleExportEmployeeTargetsCsv}
+                  className="whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {isLo ? 'CSV ເປົ້າໝາຍ' : 'Export Targets'}
+                </Button>
+                {canManageHr && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setEditingTargetRecord(null);
+                      setTargetModalEmpId(employees[0]?.id);
+                      setTargetModalOpen(true);
+                    }}
+                    className="whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {isLo ? 'ມອບໝາຍເປົ້າໝາຍ' : 'Assign Targets'}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <DataTable
+              data={filteredEmployeeKpiTargets}
+              keyExtractor={(r) => r.id}
+              columns={[
+                {
+                  key: 'cycle',
+                  header: isLo ? 'ໄຕມາດ' : 'Quarter',
+                  render: (r) => <span className="font-mono-tabular font-bold text-[#0755AD] dark:text-sky-400">{r.cycleLabel}</span>
+                },
+                {
+                  key: 'emp',
+                  header: isLo ? 'ພະນັກງານ' : 'Employee',
+                  render: (r) => {
+                    const emp = employees.find((e) => e.id === r.employeeId);
+                    return (
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {emp ? (isLo ? emp.fullNameLo : emp.fullNameEn || emp.fullNameLo) : r.employeeId}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                          {emp?.employeeCode || r.employeeId} · {formatDepartmentCode(r.departmentId)}
+                        </div>
+                      </div>
+                    );
+                  }
+                },
+                {
+                  key: 'targets',
+                  header: isLo ? 'ເປົ້າໝາຍເຊີງປະລິມານ (100%)' : 'Quantitative Targets (100%)',
+                  render: (r) => (
+                    <div className="space-y-1 max-w-[260px]">
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 font-mono-tabular">
+                        {r.targets.length} {isLo ? 'ເປົ້າໝາຍ' : 'targets'} · {r.overallAttainmentPercent.toFixed(1)}% {isLo ? 'ບັນລຸ' : 'attained'}
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-[#0755AD] dark:bg-sky-500 rounded-full"
+                          style={{ width: `${Math.min(100, Math.max(0, r.overallAttainmentPercent))}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {r.targets
+                          .slice(0, 3)
+                          .map((t) => `${isLo ? t.titleLo : t.titleEn}: ${t.targetNumeric}${t.unit} (${t.weightPercent}%)`)
+                          .join(' · ')}
+                      </div>
+                    </div>
+                  )
+                },
+                {
+                  key: 'milestones',
+                  header: isLo ? 'ນ້ຳໜັກ Milestone (100%)' : 'Milestones (100%)',
+                  render: (r) => {
+                    const achievedCount = r.milestones.filter((m) => m.status === 'ACHIEVED').length;
+                    return (
+                      <div className="space-y-1 max-w-[220px]">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 font-mono-tabular">
+                          <Flag className="w-3 h-3 text-[#15966B]" />
+                          {achievedCount}/{r.milestones.length} · {r.milestoneProgressPercent.toFixed(1)}%
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-[#15966B] dark:bg-emerald-500 rounded-full"
+                            style={{ width: `${Math.min(100, Math.max(0, r.milestoneProgressPercent))}%` }}
+                          />
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {r.milestones.map((m) => `M${m.quarterMonth}:${m.weightPercent}%`).join(' · ')}
+                        </div>
+                      </div>
+                    );
+                  }
+                },
+                {
+                  key: 'status',
+                  header: t('common.status'),
+                  render: (r) => <StatusBadge status={r.status} />
+                },
+                {
+                  key: 'actions',
+                  header: t('common.actions'),
+                  render: (r) =>
+                    canManageHr ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setEditingTargetRecord(r);
+                            setTargetModalEmpId(r.employeeId);
+                            setTargetModalOpen(true);
+                          }}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          {isLo ? 'ແກ້ໄຂ/ອັບເດດ' : 'Edit'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setKEmpId(r.employeeId);
+                            setKCycleType('QUARTERLY');
+                            setKCycle(r.cycleLabel);
+                            setKpiOpen(true);
+                          }}
+                        >
+                          {isLo ? 'ປະເມີນ' : 'Evaluate'}
+                        </Button>
+                      </div>
+                    ) : (
+                      '—'
+                    )
+                }
+              ]}
+            />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1273,6 +1686,28 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
             )}
           </div>
 
+          {matchingEvalTargetPlan && (
+            <div className="p-3 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-emerald-900 dark:text-emerald-200">
+                <span className="font-semibold">
+                  {isLo ? `ພົບແຜນເປົ້າໝາຍປະຈຳໄຕມາດ ${matchingEvalTargetPlan.cycleLabel}:` : `Matched Quarterly Target Plan (${matchingEvalTargetPlan.cycleLabel}):`}
+                </span>{' '}
+                <span className="font-mono-tabular">
+                  {matchingEvalTargetPlan.targets.length} {isLo ? 'ເປົ້າໝາຍ' : 'targets'} · {matchingEvalTargetPlan.overallAttainmentPercent.toFixed(1)}% {isLo ? 'ບັນລຸ' : 'attained'} · Milestone {matchingEvalTargetPlan.milestoneProgressPercent.toFixed(1)}%
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => applyQuantitativePlanToEvaluation(matchingEvalTargetPlan)}
+              >
+                <Target className="w-3.5 h-3.5" />
+                {isLo ? 'ດຶງຜົນສຳເລັດຕາມເປົ້າໝາຍ' : 'Import Quantitative Attainment'}
+              </Button>
+            </div>
+          )}
+
           {/* Dynamic Weighted Metric Score Inputs */}
           <div className="space-y-2.5">
             {activeEvalTemplate.metrics.map((metric) => {
@@ -1350,6 +1785,39 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
         units={units}
         kpiWeightConfigs={kpiWeightConfigs}
         initialDepartmentId={weightModalDeptId}
+      />
+
+      <EmployeeKpiTargetModal
+        open={targetModalOpen}
+        onClose={() => {
+          setTargetModalOpen(false);
+          setEditingTargetRecord(null);
+        }}
+        profile={profile}
+        lang={lang}
+        employees={employees}
+        kpiWeightConfigs={kpiWeightConfigs}
+        existingTargets={employeeKpiTargets}
+        initialEmployeeId={targetModalEmpId}
+        editingRecord={editingTargetRecord}
+      />
+
+      <KpiCheckinReviewModal
+        open={Boolean(reviewingCheckin)}
+        onClose={() => setReviewingCheckin(null)}
+        checkin={reviewingCheckin}
+        employeeName={(() => {
+          if (!reviewingCheckin) return undefined;
+          const emp = employees.find((e) => e.id === reviewingCheckin.employeeId);
+          return emp ? (isLo ? emp.fullNameLo : emp.fullNameEn || emp.fullNameLo) : reviewingCheckin.employeeId;
+        })()}
+        employeeCode={
+          reviewingCheckin
+            ? employees.find((e) => e.id === reviewingCheckin.employeeId)?.employeeCode
+            : undefined
+        }
+        profile={profile}
+        lang={lang}
       />
 
       <Modal open={trnOpen} onClose={() => setTrnOpen(false)} title={isLo ? 'ສະເໜີຊື່ຝຶກອົບຮົມ' : 'Training Nomination'}>

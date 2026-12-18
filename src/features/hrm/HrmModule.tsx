@@ -26,6 +26,7 @@ import type {
   BusinessTripRecord,
   DeviceSyncLogRecord,
   EmployeeAppointment,
+  EmployeeKpiTargetRecord,
   EmployeeRecord,
   EmployeeSkillRecord,
   EmployeeStatusHistory,
@@ -37,6 +38,7 @@ import type {
   ImportJobRecord,
   JobPosition,
   KpiEvaluationRecord,
+  KpiProgressCheckinRecord,
   KpiWeightConfigRecord,
   LanguageCode,
   LeaveBalanceRecord,
@@ -82,6 +84,8 @@ export const HrmModule: React.FC<{
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
   kpiWeightConfigs: KpiWeightConfigRecord[];
+  employeeKpiTargets?: EmployeeKpiTargetRecord[];
+  kpiCheckins?: KpiProgressCheckinRecord[];
   trainingEnrollments: TrainingEnrollmentRecord[];
   employeeSkills?: EmployeeSkillRecord[];
   benefitRequests: BenefitRequestRecord[];
@@ -156,6 +160,7 @@ export const HrmModule: React.FC<{
         leaveRequests={leaveRequests}
         payrollRecords={payrollRecords}
         kpiEvaluations={kpiEvaluations}
+        employeeKpiTargets={props.employeeKpiTargets || []}
         trainingEnrollments={props.trainingEnrollments}
         employeeSkills={props.employeeSkills || []}
         benefitRequests={props.benefitRequests}
@@ -201,6 +206,8 @@ export const HrmModule: React.FC<{
         payrollRecords={payrollRecords}
         kpiEvaluations={kpiEvaluations}
         kpiWeightConfigs={props.kpiWeightConfigs}
+        employeeKpiTargets={props.employeeKpiTargets || []}
+        kpiCheckins={props.kpiCheckins || []}
         trainingEnrollments={props.trainingEnrollments}
         benefitRequests={props.benefitRequests}
         businessTrips={props.businessTrips}
