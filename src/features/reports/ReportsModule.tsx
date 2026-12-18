@@ -1,13 +1,14 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { BarChart3, Download, Printer, Users, FileText, ShoppingCart, Package, FileSignature } from 'lucide-react';
-import { Button, KpiCard, ModuleBanner } from '../../components/ui';
+import { BarChart3, Download, Printer, Users, FileText, ShoppingCart, Package, FileSignature, TrendingUp } from 'lucide-react';
+import { Button, KpiCard, ModuleBanner, Tabs } from '../../components/ui';
 import {
   ModuleBarChartCard,
   ModulePieChartCard,
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
 import { DepartmentSummaryPdfModal, LhseOfficialSeal } from './DepartmentSummaryPdfModal';
+import { KpiAnalyticsReportView } from './KpiAnalyticsReportView';
 import { exportRowsToCsv, formatDepartmentCode, writeAuditLog } from '../../services/firestoreService';
 import {
   categorizeEducationLevel,
@@ -87,6 +88,7 @@ export const ReportsModule: React.FC<{
 }) => {
   const { t } = useTranslation();
   const isLo = lang === 'lo';
+  const [activeTab, setActiveTab] = React.useState<'overview' | 'kpi-analytics'>('overview');
   const [pdfModalOpen, setPdfModalOpen] = React.useState(false);
   const [pdfDeptTarget, setPdfDeptTarget] = React.useState<string>(selectedDepartment);
 
@@ -249,6 +251,19 @@ export const ReportsModule: React.FC<{
         rightContent={
           <div className="flex flex-wrap items-center gap-2">
             <Button
+              variant={activeTab === 'kpi-analytics' ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() =>
+                setActiveTab((prev) => (prev === 'kpi-analytics' ? 'overview' : 'kpi-analytics'))
+              }
+              className="whitespace-nowrap shrink-0 bg-white/95 text-[#0B2447] hover:bg-white border-white/40"
+            >
+              <TrendingUp className="w-4 h-4 text-[#0755AD]" />
+              <span>
+                {isLo ? 'ວິເຄາະ KPI ປະຈຳໄຕມາດ' : 'KPI Quarterly Analytics'}
+              </span>
+            </Button>
+            <Button
               variant="primary"
               size="sm"
               onClick={() => openDepartmentSummaryPdf(selectedDepartment)}
@@ -264,7 +279,39 @@ export const ReportsModule: React.FC<{
         }
       />
 
-      {/* Official LHSE Department Summary PDF Center */}
+      <Tabs
+        activeId={activeTab}
+        onChange={(id) => setActiveTab(id as 'overview' | 'kpi-analytics')}
+        items={[
+          {
+            id: 'overview',
+            label: isLo
+              ? 'ສູນລາຍງານລວມ & PDF ທາງການ'
+              : 'Enterprise Reports & Official PDFs'
+          },
+          {
+            id: 'kpi-analytics',
+            label: isLo
+              ? `ວິເຄາະ KPI ຂັ້ນສູງ & ທ່າອ່ຽງປະຈຳໄຕມາດ (${scopedKpi.length})`
+              : `KPI Analytics & Quarterly Trends (${scopedKpi.length})`
+          }
+        ]}
+      />
+
+      {activeTab === 'kpi-analytics' ? (
+        <KpiAnalyticsReportView
+          profile={profile}
+          lang={lang}
+          selectedDepartment={selectedDepartment}
+          isCrossDept={isCrossDept}
+          authorizedUnits={authorizedUnits}
+          units={units}
+          employees={employees}
+          kpiEvaluations={kpiEvaluations}
+        />
+      ) : (
+        <>
+          {/* Official LHSE Department Summary PDF Center */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-3.5">
@@ -410,6 +457,8 @@ export const ReportsModule: React.FC<{
           </div>
         ))}
       </div>
+        </>
+      )}
 
       <DepartmentSummaryPdfModal
         open={pdfModalOpen}
