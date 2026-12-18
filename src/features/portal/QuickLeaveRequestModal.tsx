@@ -42,6 +42,8 @@ export const QuickLeaveRequestModal: React.FC<QuickLeaveRequestModalProps> = ({
 }) => {
   const { pushToast } = useToast();
   const isLo = lang === 'lo';
+  const isReadOnlyUnassigned =
+    profile.departmentId === 'UNASSIGNED' && profile.roleTemplate === 'EMPLOYEE_USER';
 
   const activeLeaveTypes = React.useMemo(() => {
     const approved = leaveTypes.filter((lt) => lt.status === 'ACTIVE' && lt.approvalStatus === 'APPROVED');
@@ -120,13 +122,35 @@ export const QuickLeaveRequestModal: React.FC<QuickLeaveRequestModalProps> = ({
     return Math.max(0, Math.round((selectedLeaveType.annualEntitlementDays - usedApproved) * 10) / 10);
   }, [selectedLeaveType, leaveBalances, leaveRequests, selfEmp?.id, profile.uid, currentYear]);
 
+  const isCrossYearRange = Boolean(
+    startDate && endDate && startDate.length >= 4 && endDate.length >= 4 && startDate.slice(0, 4) !== endDate.slice(0, 4)
+  );
+
   const exceedsBalance =
     estimatedRemaining !== null && duration.isValidRange && duration.requestedDays > estimatedRemaining;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isReadOnlyUnassigned) {
+      pushToast(
+        'error',
+        isLo
+          ? 'ບັນຊີລໍຖ້າກຳນົດພະແນກ (Read-Only): ກະລຸນາລໍຖ້າຜູ້ຄຸ້ມຄອງລະບົບອະນຸມັດພະແນກກ່ອນ'
+          : 'Read-only onboarding account: administrator must assign an LHSE department first'
+      );
+      return;
+    }
     if (!selectedLeaveType) {
       pushToast('error', isLo ? 'ກະລຸນາເລືອກປະເພດການລາພັກ' : 'Please select a leave type');
+      return;
+    }
+    if (isCrossYearRange) {
+      pushToast(
+        'error',
+        isLo
+          ? 'ບໍ່ສາມາດຍື່ນລາພັກຂ້າມປີປະຕິທິນໄດ້ — ກະລຸນາແຍກໃບຄຳຮ້ອງຕາມແຕ່ລະປີ'
+          : 'Cross-year leave requests are not allowed — please split into separate requests per calendar year'
+      );
       return;
     }
     if (!duration.isValidRange || duration.requestedDays <= 0) {
@@ -310,6 +334,17 @@ export const QuickLeaveRequestModal: React.FC<QuickLeaveRequestModalProps> = ({
             )}
           </div>
 
+          {isCrossYearRange && (
+            <div className="p-3 rounded-lg border border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/30 text-xs text-rose-900 dark:text-rose-200 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                {isLo
+                  ? 'ນະໂຍບາຍຍອດມື້ພັກປະຈຳປີ: ວັນທີເລີ່ມ ແລະ ວັນທີສິ້ນສຸດຕ້ອງຢູ່ພາຍໃນປີປະຕິທິນດຽວກັນ (ກະລຸນາແຍກເປັນ 2 ຄຳຮ້ອງ).'
+                  : 'Annual leave ledger policy: Start and end dates must fall within the same calendar year (please split into two requests).'}
+              </span>
+            </div>
+          )}
+
           {exceedsBalance && (
             <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -334,7 +369,10 @@ export const QuickLeaveRequestModal: React.FC<QuickLeaveRequestModalProps> = ({
             <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
               {isLo ? 'ຍົກເລີກ' : 'Cancel'}
             </Button>
-            <Button type="submit" disabled={submitting || !duration.isValidRange || duration.requestedDays <= 0}>
+            <Button
+              type="submit"
+              disabled={submitting || isReadOnlyUnassigned || isCrossYearRange || !duration.isValidRange || duration.requestedDays <= 0}
+            >
               <Send className="w-4 h-4" />
               {submitting
                 ? isLo

@@ -113,12 +113,27 @@ const STATUS_MAP: Record<string, { lo: string; en: string }> = {
   ON_TRACK: { lo: 'ຕາມແຜນງົບປະມານ', en: 'On Track' },
   NO_BUDGET: { lo: 'ຍັງບໍ່ມີງົບປະມານ', en: 'No Budget' },
   UNSPECIFIED: { lo: 'ບໍ່ລະບຸ', en: 'Unspecified' },
-  NONE: { lo: 'ບໍ່ມີ', en: 'None' }
+  NONE: { lo: 'ບໍ່ມີ', en: 'None' },
+
+  // V3.2 security, onboarding & KPI statuses
+  UNASSIGNED: { lo: 'ລໍຖ້າກຳນົດພະແນກ', en: 'Unassigned' },
+  PENDING_APPROVAL: { lo: 'ລໍຖ້າການອະນຸມັດ', en: 'Pending Approval' },
+  CONSUMED: { lo: 'ນຳໃຊ້ແລ້ວ', en: 'Consumed' },
+  HEALTHY: { lo: 'ປົກກະຕິ', en: 'Healthy' },
+  DEGRADED: { lo: 'ປະສິດທິພາບຫຼຸດລົງ', en: 'Degraded' },
+  ACCESS_DENIED: { lo: 'ບໍ່ມີສິດເຂົ້າເຖິງ', en: 'Access Denied' },
+  UNAVAILABLE: { lo: 'ບໍ່ສາມາດເຊື່ອມຕໍ່ໄດ້', en: 'Unavailable' },
+  EXCELLENT: { lo: 'ດີເລີດ', en: 'Excellent' },
+  ON_TARGET: { lo: 'ຕາມເປົ້າໝາຍ', en: 'On Target' },
+  NEEDS_ATTENTION: { lo: 'ຄວນປັບປຸງ', en: 'Needs Attention' },
+  CRITICAL: { lo: 'ຕ່ຳກວ່າເກນ', en: 'Critical' },
+  NO_DATA: { lo: 'ຍັງບໍ່ມີຂໍ້ມູນ', en: 'No Data' }
 };
 
 const ROLE_MAP: Record<string, { lo: string; en: string }> = {
   SUPER_ADMIN: { lo: 'ຜູ້ຄຸ້ມຄອງລະບົບສູງສຸດ', en: 'Super Admin' },
   HR_ADMIN: { lo: 'ຜູ້ບໍລິຫານຊັບພະຍາກອນມະນຸດ', en: 'HR Admin' },
+  DEPARTMENT_ADMIN: { lo: 'ຜູ້ຄຸ້ມຄອງພະແນກ', en: 'Department Admin' },
   PAYROLL_ADMIN: { lo: 'ຜູ້ຄຸ້ມຄອງເງິນເດືອນ', en: 'Payroll Admin' },
   FINANCE_REVIEWER: { lo: 'ຜູ້ກວດສອບການເງິນ', en: 'Finance Reviewer' },
   DEPARTMENT_MANAGER: { lo: 'ຫົວໜ້າພະແນກ', en: 'Department Manager' },
@@ -130,6 +145,7 @@ const ROLE_MAP: Record<string, { lo: string; en: string }> = {
   ASSET_ADMIN: { lo: 'ຜູ້ຄຸ້ມຄອງຊັບສິນ', en: 'Asset Admin' },
   FLEET_ADMIN: { lo: 'ຜູ້ຄຸ້ມຄອງພາຫະນະ', en: 'Fleet Admin' },
   AUDITOR: { lo: 'ຜູ້ກວດສອບພາຍໃນ', en: 'Auditor' },
+  EMPLOYEE_USER: { lo: 'ພະນັກງານທົ່ວໄປ', en: 'Employee' },
   EMPLOYEE: { lo: 'ພະນັກງານທົ່ວໄປ', en: 'Employee' }
 };
 

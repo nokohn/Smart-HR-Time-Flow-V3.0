@@ -39,6 +39,22 @@ export const REFERENCE_TARGETS = {
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const MAX_SHEETS = 25;
 const MAX_ROWS_PER_SHEET = 3000;
+const MAX_COLUMNS_PER_SHEET = 50;
+const MAX_TOTAL_CELLS = 100_000;
+const PARSE_TIMEOUT_MS = 15_000;
+
+/**
+ * Neutralizes spreadsheet formula injection prefixes (=, +, -, @, leading control tabs)
+ * on imported text fields so downstream CSV/Excel exports cannot execute formulas.
+ */
+export function sanitizeImportedTextField(raw: string): string {
+  const cleaned = raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+  if (!cleaned) return '';
+  if (/^[=+\-@\t\r]/.test(cleaned)) {
+    return `'${cleaned}`;
+  }
+  return cleaned;
+}
 
 function columnNumberToLetter(col: number): string {
   let temp = col;
@@ -212,11 +228,23 @@ export async function parseAndScrubWorkbookBuffer(
 
   const seenEmailInBatch = new Set<string>();
   const seenNameDeptInBatch = new Set<string>();
+  const parseDeadlineMs = Date.now() + PARSE_TIMEOUT_MS;
+  let totalProcessedCells = 0;
 
   for (const worksheet of workbook.worksheets) {
+    if (Date.now() > parseDeadlineMs) {
+      throw new Error('Workbook parsing exceeded maximum allowed processing time (15s)');
+    }
     const sheetName = normalizeLaoHeader(worksheet.name);
     if (worksheet.rowCount > MAX_ROWS_PER_SHEET) {
       throw new Error(`Worksheet "${sheetName}" exceeds maximum safe row limit (${MAX_ROWS_PER_SHEET})`);
+    }
+    if (worksheet.columnCount > MAX_COLUMNS_PER_SHEET) {
+      throw new Error(`Worksheet "${sheetName}" exceeds maximum safe column limit (${MAX_COLUMNS_PER_SHEET})`);
+    }
+    totalProcessedCells += worksheet.rowCount * Math.max(1, worksheet.columnCount);
+    if (totalProcessedCells > MAX_TOTAL_CELLS) {
+      throw new Error(`Workbook exceeds maximum safe cell budget (${MAX_TOTAL_CELLS.toLocaleString()} cells)`);
     }
 
     // Apply header inspection & restricted filtering to EVERY worksheet (including summary & combined!)
@@ -225,6 +253,7 @@ export async function parseAndScrubWorkbookBuffer(
     const classifiedCols: ClassifiedColumn[] = [];
 
     headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+      if (colNumber > MAX_COLUMNS_PER_SHEET) return;
       const colLetter = columnNumberToLetter(colNumber);
       const classified = classifyExcelHeader(colNumber, colLetter, extractSafeCellText(cell.value));
       classifiedCols.push(classified);
@@ -325,10 +354,10 @@ export async function parseAndScrubWorkbookBuffer(
         return extractSafeCellText(row.getCell(col.colIndex).value);
       };
 
-      const sourceRefNo = normalizeLaoHeader(getApproved('sourceRefNo'));
-      const fullNameLo = normalizeLaoHeader(getApproved('fullNameLo'));
+      const sourceRefNo = sanitizeImportedTextField(normalizeLaoHeader(getApproved('sourceRefNo')));
+      const fullNameLo = sanitizeImportedTextField(normalizeLaoHeader(getApproved('fullNameLo')));
       const emailRaw = getApproved('email').trim();
-      const jobPositionTitle = normalizeLaoHeader(getApproved('jobPositionTitle'));
+      const jobPositionTitle = sanitizeImportedTextField(normalizeLaoHeader(getApproved('jobPositionTitle')));
       const departmentRaw = getApproved('departmentRaw');
       const genderRaw = getApproved('gender');
       const birthDateRaw = getApproved('birthDate');

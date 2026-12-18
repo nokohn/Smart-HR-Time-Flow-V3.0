@@ -51,13 +51,42 @@ export function isAllowedEmploymentTransition(from: EmploymentStatus, to: Employ
 }
 
 /**
- * PHASE 06: Signed QR Attendance Sessions + Haversine Geofence + ZKTeco USB Log Parser
+ * PHASE 06 / V3.2 (V32-005): Signed QR Attendance Sessions + Haversine Geofence + ZKTeco USB Log Parser
+ * In production, QR_SESSION_SECRET (>= 32 chars) is mandatory so signatures remain verifiable
+ * across restarts and multi-instance deployments. Non-production runtimes use a random dev secret.
  */
-const QR_SIGNING_SECRET = process.env.QR_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const DEV_EPHEMERAL_QR_SECRET = crypto.randomBytes(32).toString('hex');
+
+export class QrSecretConfigurationError extends Error {
+  public readonly code = 'QR_SECRET_NOT_CONFIGURED';
+  constructor(message: string) {
+    super(message);
+    this.name = 'QrSecretConfigurationError';
+  }
+}
+
+export function isQrSigningSecretConfigured(): boolean {
+  const configured = (process.env.QR_SESSION_SECRET || '').trim();
+  return configured.length >= 32;
+}
+
+function resolveQrSigningSecret(): string {
+  const configured = (process.env.QR_SESSION_SECRET || '').trim();
+  if (configured.length >= 32) {
+    return configured;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new QrSecretConfigurationError(
+      'QR_SESSION_SECRET (>= 32 characters) must be configured in production before issuing or verifying QR sessions'
+    );
+  }
+  return DEV_EPHEMERAL_QR_SECRET;
+}
 
 export function signQrPayload(sessionId: string, departmentId: string, nonce: string, expiresAt: string): string {
+  const secret = resolveQrSigningSecret();
   return crypto
-    .createHmac('sha256', QR_SIGNING_SECRET)
+    .createHmac('sha256', secret)
     .update(`${sessionId}|${departmentId}|${nonce}|${expiresAt}`)
     .digest('hex');
 }

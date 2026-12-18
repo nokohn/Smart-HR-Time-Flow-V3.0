@@ -126,6 +126,7 @@ export const UnifiedPortalAndInbox: React.FC<{
   const { pushToast } = useToast();
   const isLo = lang === 'lo';
   const [inboxTab, setInboxTab] = React.useState('pending');
+  const [busyItemIds, setBusyItemIds] = React.useState<Record<string, boolean>>({});
 
   // Self-service & review modals
   const [leaveModalOpen, setLeaveModalOpen] = React.useState(false);
@@ -239,17 +240,20 @@ export const UnifiedPortalAndInbox: React.FC<{
 
   const handleDecision = async (item: UnifiedApprovalItem, decision: 'APPROVED' | 'REJECTED' | 'RETURNED') => {
     if (!isApprover) return;
-    try {
-      if (item.moduleKey === 'KPI') {
-        const targetCheckin = kpiCheckins.find((kc) => kc.id === item.id);
-        if (!targetCheckin) {
-          pushToast('error', isLo ? 'ບໍ່ພົບຂໍ້ມູນລາຍງານຄວາມຄືບໜ້າ KPI' : 'KPI check-in record not found');
-          return;
-        }
-        setReviewingCheckin(targetCheckin);
+    if (busyItemIds[item.id]) return;
+
+    if (item.moduleKey === 'KPI') {
+      const targetCheckin = kpiCheckins.find((kc) => kc.id === item.id);
+      if (!targetCheckin) {
+        pushToast('error', isLo ? 'ບໍ່ພົບຂໍ້ມູນລາຍງານຄວາມຄືບໜ້າ KPI' : 'KPI check-in record not found');
         return;
       }
+      setReviewingCheckin(targetCheckin);
+      return;
+    }
 
+    setBusyItemIds((prev) => ({ ...prev, [item.id]: true }));
+    try {
       if (item.moduleKey === 'LEAVE') {
         const leaveReq = leaveRequests.find((lr) => lr.id === item.id);
         if (!leaveReq) {
@@ -267,20 +271,23 @@ export const UnifiedPortalAndInbox: React.FC<{
         return;
       }
 
+      const idempotencyKey = `inbox-${item.moduleKey}-${item.id}-${decision}`;
       const payload = buildWorkflowTransitionPayload({
         moduleKey: item.moduleKey,
         recordId: item.id,
         departmentId: item.departmentId,
         currentStatus: item.status,
         creatorUid: item.createdBy,
-        decision
+        decision,
+        idempotencyKey
       });
 
-      const validation = await apiFetch<{ allowed: boolean; nextStatus?: string; error?: string; reason?: string; serverTimestampUtc?: string }>(
+      const validation = await apiFetch<{ allowed: boolean; nextStatus?: string; error?: string; reason?: string; code?: string; serverTimestampUtc?: string }>(
         '/api/v1/workflows/transition',
         profile,
         {
           method: 'POST',
+          headers: { 'Idempotency-Key': idempotencyKey },
           body: JSON.stringify(payload)
         }
       );
@@ -297,14 +304,34 @@ export const UnifiedPortalAndInbox: React.FC<{
       await writeAuditLog(profile, `INBOX_${nextStatus}`, item.moduleKey, item.id, 'SUCCESS', item.title, item.departmentId);
       pushToast('success', `${item.moduleLabel}: ${translateStatus(nextStatus, lang)}`);
     } catch (err) {
-      if (err instanceof LeaveTransactionError && err.code === 'INSUFFICIENT_LEAVE_BALANCE') {
-        pushToast(
-          'error',
-          isLo
-            ? `ວັນລາຄົງເຫຼືອບໍ່ພຽງພໍ (ເຫຼືອ ${err.availableDays ?? 0} ມື້ < ຂໍ ${err.requestedDays ?? 0} ມື້)`
-            : err.message
-        );
-        return;
+      if (err instanceof LeaveTransactionError) {
+        if (err.code === 'INSUFFICIENT_LEAVE_BALANCE') {
+          pushToast(
+            'error',
+            isLo
+              ? `ວັນລາຄົງເຫຼືອບໍ່ພຽງພໍ (ເຫຼືອ ${err.availableDays ?? 0} ມື້ < ຂໍ ${err.requestedDays ?? 0} ມື້)`
+              : err.message
+          );
+          return;
+        }
+        if (err.code === 'LEAVE_CROSS_YEAR_POLICY_REQUIRED') {
+          pushToast(
+            'error',
+            isLo
+              ? 'ຄຳຮ້ອງລາພັກຂ້າມປີປະຕິທິນ ຕ້ອງແຍກສົ່ງເປັນ 2 ຄຳຮ້ອງຕາມປີ'
+              : err.message
+          );
+          return;
+        }
+        if (err.code === 'VERSION_CONFLICT') {
+          pushToast(
+            'error',
+            isLo
+              ? 'ຂໍ້ມູນຖືກປັບປຸງໂດຍຜູ້ໃຊ້ອື່ນແລ້ວ — ກະລຸນາໂຫຼດຄືນໃໝ່'
+              : err.message
+          );
+          return;
+        }
       }
       pushToast(
         'error',
@@ -314,6 +341,12 @@ export const UnifiedPortalAndInbox: React.FC<{
           ? 'ການກວດສອບຂັ້ນຕອນອະນຸມັດບໍ່ຜ່ານ'
           : 'Workflow transition validation failed'
       );
+    } finally {
+      setBusyItemIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
     }
   };
 
@@ -356,11 +389,12 @@ export const UnifiedPortalAndInbox: React.FC<{
               </Button>
             );
           }
+          const isBusy = Boolean(busyItemIds[r.id]);
           return (
             <div className="flex gap-1">
-              <Button size="sm" onClick={() => handleDecision(r, 'APPROVED')}>{t('common.approve')}</Button>
-              <Button size="sm" variant="outline" onClick={() => handleDecision(r, 'RETURNED')}>{isLo ? 'ສົ່ງຄືນແກ້ໄຂ' : 'Return'}</Button>
-              <Button size="sm" variant="ghost" onClick={() => handleDecision(r, 'REJECTED')}>{t('common.reject')}</Button>
+              <Button size="sm" disabled={isBusy} onClick={() => handleDecision(r, 'APPROVED')}>{t('common.approve')}</Button>
+              <Button size="sm" variant="outline" disabled={isBusy} onClick={() => handleDecision(r, 'RETURNED')}>{isLo ? 'ສົ່ງຄືນແກ້ໄຂ' : 'Return'}</Button>
+              <Button size="sm" variant="ghost" disabled={isBusy} onClick={() => handleDecision(r, 'REJECTED')}>{t('common.reject')}</Button>
             </div>
           );
         }

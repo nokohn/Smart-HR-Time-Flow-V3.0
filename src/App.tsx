@@ -342,10 +342,21 @@ export default function App() {
       try {
         const conn = await testFirestoreConnection();
         if (!conn.connected) {
-          setAuthError(
-            conn.message ||
-              (i18n.language === 'en' ? 'Firestore connection unavailable' : 'ບໍ່ສາມາດເຊື່ອມຕໍ່ຖານຂໍ້ມູນໄດ້')
-          );
+          const isEn = i18n.language === 'en';
+          const statusMsg =
+            conn.status === 'ACCESS_DENIED'
+              ? isEn
+                ? 'Database access denied by Firestore security rules. Contact your LHSE Super Admin.'
+                : 'ລະບົບຄວາມປອດໄພ Firestore ປະຕິເສດການເຂົ້າເຖິງ — ກະລຸນາຕິດຕໍ່ Super Admin.'
+              : conn.status === 'NOT_CONFIGURED'
+              ? isEn
+                ? 'Firebase Firestore database is not configured for this environment.'
+                : 'ຍັງບໍ່ໄດ້ຕັ້ງຄ່າຖານຂໍ້ມູນ Firebase Firestore ສຳລັບລະບົບນີ້.'
+              : conn.message ||
+                (isEn
+                  ? 'Firestore database is currently unavailable. Please check your connection and retry.'
+                  : 'ບໍ່ສາມາດເຊື່ອມຕໍ່ຖານຂໍ້ມູນ Firestore ໄດ້ໃນຂະນະນີ້ — ກະລຸນາກວດສອບອິນເຕີເນັດແລ້ວລອງໃໝ່.');
+          setAuthError(statusMsg);
           setAuthReady(true);
           return;
         }
@@ -390,7 +401,7 @@ export default function App() {
           if (!prev) return live;
           const clampedModules =
             live.departmentId === 'UNASSIGNED' && live.roleTemplate === 'EMPLOYEE_USER'
-              ? (['hub', 'dashboard', 'hrm', 'documents', 'portal'] as MainModuleId[])
+              ? (['hub', 'portal'] as MainModuleId[])
               : live.allowedModules;
           return {
             ...live,
@@ -456,9 +467,73 @@ export default function App() {
     };
   }, [profile?.uid, profile?.status, sessionRevokedReason]);
 
+  // Immediately clear all sensitive in-memory enterprise data on sign-out, account suspension, or session revocation
+  const clearAllEnterpriseState = React.useCallback(() => {
+    setUnits([]);
+    setOffices([]);
+    setPositions([]);
+    setRelationships([]);
+    setEmployees([]);
+    setImportJobs([]);
+    setEmploymentContracts([]);
+    setTransfers([]);
+    setAppointments([]);
+    setStatusHistory([]);
+    setAttendanceEvents([]);
+    setCorrections([]);
+    setDevices([]);
+    setDeviceSyncLogs([]);
+    setGeofences([]);
+    setShifts([]);
+    setHolidays([]);
+    setLeaveTypes([]);
+    setLeaveRequests([]);
+    setLeaveBalances([]);
+    setPayrollPolicies([]);
+    setPayrollRecords([]);
+    setKpiEvaluations([]);
+    setKpiWeightConfigs([]);
+    setEmployeeKpiTargets([]);
+    setKpiCheckins([]);
+    setTrainingEnrollments([]);
+    setEmployeeSkills([]);
+    setBenefitRequests([]);
+    setBusinessTrips([]);
+    setDocuments([]);
+    setPurchaseRequests([]);
+    setDepartmentBudgets([]);
+    setSuppliers([]);
+    setContracts([]);
+    setAssets([]);
+    setVehicles([]);
+    setVehicleBookings([]);
+    setNotifications([]);
+    setUsers([]);
+    setAuditLogs([]);
+    setIntegrationEvents([]);
+    setSystemSettings([]);
+    setUserAccessLogs([]);
+  }, []);
+
   // Real-time permission-scoped Firestore subscriptions
   React.useEffect(() => {
-    if (!profile || profile.status !== 'ACTIVE') return;
+    if (!profile || profile.status !== 'ACTIVE' || sessionRevokedReason) {
+      clearAllEnterpriseState();
+      return;
+    }
+
+    // V3.2 UNASSIGNED onboarding isolation: never load organizational directories or department records before admin assignment
+    if (profile.departmentId === 'UNASSIGNED' && profile.roleTemplate === 'EMPLOYEE_USER') {
+      clearAllEnterpriseState();
+      const unsubOwnNotif = subscribeScopedCollection<NotificationRecord>(
+        'notifications',
+        [where('recipientUid', '==', profile.uid)],
+        setNotifications
+      );
+      return () => {
+        unsubOwnNotif();
+      };
+    }
 
     const orgScope = [where('organizationId', '==', 'LHSE')];
     const deptScope = buildDeptConstraints(profile, selectedDepartment);

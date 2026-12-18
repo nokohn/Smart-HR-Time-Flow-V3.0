@@ -9,9 +9,11 @@ import { recordSecurityEvent } from '../security/securityAuditTrail.ts';
 
 export { ROLE_MODULE_MATRIX, ROLE_ACTION_MATRIX };
 
-const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'nokohn@gmail.com';
+const DEFAULT_BOOTSTRAP_EMAIL = 'nokohn@gmail.com';
 const SAFE_UID_REGEX = /^[a-zA-Z0-9_\-]{1,128}$/;
 const PROFILE_CACHE_TTL_MS = 5_000;
+const NOT_FOUND_CACHE_TTL_MS = 3_000;
+const MAX_PROFILE_CACHE_SIZE = 1000;
 
 let firebaseProjectId = '';
 let firestoreDatabaseId = '(default)';
@@ -30,6 +32,13 @@ try {
   firebaseProjectId = '';
 }
 
+export function getServerFirebaseConfig(): { projectId: string; databaseId: string } {
+  return {
+    projectId: firebaseProjectId,
+    databaseId: firestoreDatabaseId
+  };
+}
+
 function getFirebaseAdminAuth() {
   if (!firebaseProjectId) return null;
   const app = getApps().length ? getApp() : initializeApp({ projectId: firebaseProjectId });
@@ -45,7 +54,15 @@ export interface TrustedUserRecord {
   departmentScopes: string[];
   canViewSensitive: boolean;
   status: AccountStatus;
+  tokenVersion?: number;
 }
+
+export type ProfileLookupResult =
+  | { status: 'FOUND'; profile: TrustedUserRecord }
+  | { status: 'CONFIRMED_NOT_FOUND' }
+  | { status: 'UNAVAILABLE'; reason: string }
+  | { status: 'FORBIDDEN'; reason: string }
+  | { status: 'INVALID'; reason: string };
 
 export interface AuthenticatedContext {
   uid: string;
@@ -56,33 +73,71 @@ export interface AuthenticatedContext {
   departmentScopes: string[];
   canViewSensitive: boolean;
   status: AccountStatus;
+  tokenVersion?: number;
   token: DecodedIdToken;
+  /** Verified raw Firebase ID token kept in memory for downstream rules-enforced Firestore REST calls. Never logged. */
+  idToken?: string;
 }
 
 export interface AuthenticatedRequest extends Request {
   authContext?: AuthenticatedContext;
+  correlationId?: string;
 }
 
 interface CachedProfileEntry {
-  profile: TrustedUserRecord | null;
+  result: ProfileLookupResult;
   expiresAtMs: number;
 }
 
 const profileCache = new Map<string, CachedProfileEntry>();
 
 type TokenVerifierFn = (idToken: string) => Promise<DecodedIdToken>;
-type ProfileResolverFn = (decoded: DecodedIdToken, idToken: string) => Promise<TrustedUserRecord | null>;
+type ProfileResolverFn = (
+  decoded: DecodedIdToken,
+  idToken: string
+) => Promise<TrustedUserRecord | ProfileLookupResult | null>;
 
 let customTokenVerifier: TokenVerifierFn | null = null;
 let customProfileResolver: ProfileResolverFn | null = null;
+
+function isTestRuntime(): boolean {
+  return process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+}
 
 export function setAuthTestHooks(hooks: {
   verifyToken?: TokenVerifierFn | null;
   resolveProfile?: ProfileResolverFn | null;
 }): void {
+  if (!isTestRuntime()) {
+    throw new Error('SECURITY_VIOLATION: setAuthTestHooks is prohibited outside automated test runtimes');
+  }
   customTokenVerifier = hooks.verifyToken ?? null;
   customProfileResolver = hooks.resolveProfile ?? null;
   profileCache.clear();
+}
+
+export function invalidateUserProfileCache(uid?: string): void {
+  if (!uid) {
+    profileCache.clear();
+    return;
+  }
+  const prefix = `${uid}:`;
+  for (const key of profileCache.keys()) {
+    if (key.startsWith(prefix)) {
+      profileCache.delete(key);
+    }
+  }
+}
+
+function setCachedLookup(cacheKey: string, result: ProfileLookupResult, ttlMs: number): void {
+  if (profileCache.size >= MAX_PROFILE_CACHE_SIZE) {
+    const oldestKey = profileCache.keys().next().value;
+    if (oldestKey) profileCache.delete(oldestKey);
+  }
+  profileCache.set(cacheKey, {
+    result,
+    expiresAtMs: Date.now() + ttlMs
+  });
 }
 
 function extractFirestoreString(fields: Record<string, unknown> | undefined, key: string): string | undefined {
@@ -93,6 +148,18 @@ function extractFirestoreString(fields: Record<string, unknown> | undefined, key
 function extractFirestoreBool(fields: Record<string, unknown> | undefined, key: string): boolean | undefined {
   const field = fields?.[key] as { booleanValue?: boolean } | undefined;
   return typeof field?.booleanValue === 'boolean' ? field.booleanValue : undefined;
+}
+
+function extractFirestoreNumber(fields: Record<string, unknown> | undefined, key: string): number | undefined {
+  const field = fields?.[key] as { integerValue?: string; doubleValue?: number } | undefined;
+  if (typeof field?.integerValue === 'string' && field.integerValue.trim() !== '') {
+    const parsed = Number(field.integerValue);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  if (typeof field?.doubleValue === 'number' && Number.isFinite(field.doubleValue)) {
+    return field.doubleValue;
+  }
+  return undefined;
 }
 
 function extractFirestoreStringArray(fields: Record<string, unknown> | undefined, key: string): string[] {
@@ -107,38 +174,71 @@ function extractFirestoreStringArray(fields: Record<string, unknown> | undefined
     .slice(0, 32);
 }
 
-function normalizeRoleTemplate(raw?: string): RoleTemplate {
+function normalizeRoleTemplate(raw?: string): RoleTemplate | null {
   if (raw && Object.prototype.hasOwnProperty.call(ROLE_MODULE_MATRIX, raw)) {
     return raw as RoleTemplate;
   }
-  return 'EMPLOYEE_USER';
+  return null;
 }
 
-function normalizeAccountStatus(raw?: string): AccountStatus {
+function normalizeAccountStatus(raw?: string): AccountStatus | null {
   if (raw === 'ACTIVE' || raw === 'DISABLED' || raw === 'SUSPENDED' || raw === 'INVITED') {
     return raw;
   }
-  return 'DISABLED'; // Default-deny unknown status
+  return null;
+}
+
+function isProfileLookupResult(value: unknown): value is ProfileLookupResult {
+  if (!value || typeof value !== 'object') return false;
+  const status = (value as { status?: unknown }).status;
+  return (
+    status === 'FOUND' ||
+    status === 'CONFIRMED_NOT_FOUND' ||
+    status === 'UNAVAILABLE' ||
+    status === 'FORBIDDEN' ||
+    status === 'INVALID'
+  );
+}
+
+function isBootstrapAdminAllowed(email?: string, emailVerified?: boolean): boolean {
+  if (!email || !emailVerified) return false;
+  const configuredEmail = (process.env.LHSE_BOOTSTRAP_SUPER_ADMIN_EMAIL || DEFAULT_BOOTSTRAP_EMAIL).trim().toLowerCase();
+  if (!configuredEmail || email.trim().toLowerCase() !== configuredEmail) {
+    return false;
+  }
+  if (process.env.LHSE_DISABLE_BOOTSTRAP_ADMIN === 'true') {
+    return false;
+  }
+  // In production, bootstrap fallback requires explicit opt-in flag; in non-production dev/preview, allowed only when user doc is confirmed 404.
+  if (process.env.NODE_ENV === 'production') {
+    return process.env.LHSE_ALLOW_BOOTSTRAP_ADMIN === 'true';
+  }
+  return true;
 }
 
 /**
  * Fetches the authoritative users/{uid} profile directly from Cloud Firestore REST API
  * using the caller's verified Firebase ID token.
- * - Never trusts x-lhse-role, x-lhse-dept, or x-lhse-status HTTP headers.
- * - Enforces firestore.rules ownership check on users/{uid} (no Admin IAM required on Starter Tier).
+ * V3.2 Fail-Closed Guarantee:
+ * - Strictly differentiates CONFIRMED_NOT_FOUND (HTTP 404) from UNAVAILABLE, FORBIDDEN, and INVALID.
+ * - Never falls back to elevated roles or default onboarding when Firestore is unreachable or returns errors.
  */
-async function fetchTrustedUserProfileFromFirestore(
+export async function fetchTrustedUserProfileFromFirestore(
   decoded: DecodedIdToken,
-  idToken: string
-): Promise<TrustedUserRecord | null> {
-  if (!firebaseProjectId || !SAFE_UID_REGEX.test(decoded.uid)) {
-    return null;
+  idToken: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<ProfileLookupResult> {
+  if (!firebaseProjectId) {
+    return { status: 'UNAVAILABLE', reason: 'FIREBASE_PROJECT_NOT_CONFIGURED' };
+  }
+  if (!SAFE_UID_REGEX.test(decoded.uid)) {
+    return { status: 'INVALID', reason: 'INVALID_UID_FORMAT' };
   }
 
   const cacheKey = `${decoded.uid}:${decoded.iat || 0}`;
   const cached = profileCache.get(cacheKey);
   if (cached && cached.expiresAtMs > Date.now()) {
-    return cached.profile;
+    return cached.result;
   }
 
   const encodedDb = encodeURIComponent(firestoreDatabaseId);
@@ -146,34 +246,57 @@ async function fetchTrustedUserProfileFromFirestore(
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodedDb}/documents/users/${encodedUid}`;
 
   try {
-    const resp = await fetch(url, {
+    const resp = await fetchImpl(url, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${idToken}`,
         Accept: 'application/json'
       },
       redirect: 'error',
-      signal: AbortSignal.timeout(3000)
+      signal: AbortSignal.timeout(3500)
     });
 
     if (resp.status === 404) {
-      profileCache.set(cacheKey, { profile: null, expiresAtMs: Date.now() + 5_000 });
-      return null;
+      const notFound: ProfileLookupResult = { status: 'CONFIRMED_NOT_FOUND' };
+      setCachedLookup(cacheKey, notFound, NOT_FOUND_CACHE_TTL_MS);
+      return notFound;
+    }
+
+    if (resp.status === 401 || resp.status === 403) {
+      return { status: 'FORBIDDEN', reason: `FIRESTORE_HTTP_${resp.status}` };
     }
 
     if (!resp.ok) {
-      return null;
+      return { status: 'UNAVAILABLE', reason: `FIRESTORE_HTTP_${resp.status}` };
     }
 
-    const docJson = (await resp.json()) as { fields?: Record<string, unknown> };
-    const fields = docJson.fields;
-    if (!fields) return null;
+    let docJson: { fields?: Record<string, unknown> };
+    try {
+      docJson = (await resp.json()) as { fields?: Record<string, unknown> };
+    } catch {
+      return { status: 'INVALID', reason: 'MALFORMED_FIRESTORE_JSON' };
+    }
+
+    const fields = docJson?.fields;
+    if (!fields || typeof fields !== 'object') {
+      return { status: 'INVALID', reason: 'MISSING_PROFILE_FIELDS' };
+    }
+
+    const docUid = extractFirestoreString(fields, 'uid');
+    if (docUid && docUid !== decoded.uid) {
+      return { status: 'INVALID', reason: 'PROFILE_UID_MISMATCH' };
+    }
 
     const roleTemplate = normalizeRoleTemplate(extractFirestoreString(fields, 'roleTemplate'));
+    const status = normalizeAccountStatus(extractFirestoreString(fields, 'status'));
+    if (!roleTemplate || !status) {
+      return { status: 'INVALID', reason: 'UNKNOWN_ROLE_OR_STATUS' };
+    }
+
     const departmentId = extractFirestoreString(fields, 'departmentId') || 'UNASSIGNED';
     const scopes = extractFirestoreStringArray(fields, 'departmentScopes');
-    const status = normalizeAccountStatus(extractFirestoreString(fields, 'status'));
     const explicitSensitive = extractFirestoreBool(fields, 'canViewSensitive');
+    const tokenVersion = extractFirestoreNumber(fields, 'tokenVersion') ?? 1;
 
     const sensitiveEligibleRole =
       roleTemplate === 'SUPER_ADMIN' ||
@@ -187,21 +310,24 @@ async function fetchTrustedUserProfileFromFirestore(
       departmentId,
       departmentScopes:
         departmentId === 'UNASSIGNED'
-          ? scopes
+          ? []
           : scopes.length > 0
           ? scopes
           : [departmentId],
       canViewSensitive: Boolean(explicitSensitive) && sensitiveEligibleRole,
-      status
+      status,
+      tokenVersion
     };
 
-    profileCache.set(cacheKey, {
-      profile,
-      expiresAtMs: Date.now() + PROFILE_CACHE_TTL_MS
-    });
-    return profile;
-  } catch {
-    return null;
+    const found: ProfileLookupResult = { status: 'FOUND', profile };
+    setCachedLookup(cacheKey, found, PROFILE_CACHE_TTL_MS);
+    return found;
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+    return {
+      status: 'UNAVAILABLE',
+      reason: isTimeout ? 'FIRESTORE_LOOKUP_TIMEOUT' : 'FIRESTORE_LOOKUP_NETWORK_ERROR'
+    };
   }
 }
 
@@ -209,114 +335,198 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     recordSecurityEvent({
+      correlationId: req.correlationId,
       category: 'AUTH',
       action: 'AUTH_MISSING_BEARER',
       outcome: 'DENIED',
+      reasonCode: 'MISSING_BEARER',
       detail: `Missing Bearer token on ${req.method} ${req.path}`
     });
-    res.status(401).json({ error: 'Authentication required: missing Bearer token' });
+    res.status(401).json({ error: 'Authentication required: missing Bearer token', code: 'MISSING_BEARER' });
     return;
   }
 
   const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken) {
-    res.status(401).json({ error: 'Authentication required: empty Bearer token' });
+    res.status(401).json({ error: 'Authentication required: empty Bearer token', code: 'EMPTY_BEARER' });
     return;
   }
 
   // Log & strictly ignore any legacy spoofed authorization headers
   if (req.headers['x-lhse-role'] || req.headers['x-lhse-dept'] || req.headers['x-lhse-status']) {
     recordSecurityEvent({
+      correlationId: req.correlationId,
       category: 'AUTH',
       action: 'UNTRUSTED_AUTH_HEADERS_IGNORED',
       outcome: 'BLOCKED',
+      reasonCode: 'SPOOFED_HEADERS_IGNORED',
       detail: `Ignored untrusted x-lhse-* headers on ${req.method} ${req.path}`
     });
   }
 
   let decoded: DecodedIdToken;
   try {
-    if (customTokenVerifier) {
+    if (customTokenVerifier && isTestRuntime()) {
       decoded = await customTokenVerifier(idToken);
     } else {
       const adminAuth = getFirebaseAdminAuth();
       if (!adminAuth) {
-        res.status(503).json({ error: 'NOT_CONFIGURED: Firebase projectId unavailable' });
+        res.status(503).json({ error: 'NOT_CONFIGURED: Firebase projectId unavailable', code: 'NOT_CONFIGURED' });
         return;
       }
       decoded = await adminAuth.verifyIdToken(idToken);
     }
   } catch {
     recordSecurityEvent({
+      correlationId: req.correlationId,
       category: 'AUTH',
       action: 'AUTH_INVALID_OR_EXPIRED_TOKEN',
       outcome: 'DENIED',
+      reasonCode: 'INVALID_TOKEN',
       detail: `Invalid or expired Firebase ID token on ${req.method} ${req.path}`
     });
-    res.status(401).json({ error: 'Invalid or expired Firebase ID token' });
+    res.status(401).json({ error: 'Invalid or expired Firebase ID token', code: 'INVALID_TOKEN' });
     return;
+  }
+
+  // Defensive issuer / audience validation
+  if (firebaseProjectId) {
+    const expectedIss = `https://securetoken.google.com/${firebaseProjectId}`;
+    if ((decoded.aud && decoded.aud !== firebaseProjectId) || (decoded.iss && decoded.iss !== expectedIss)) {
+      recordSecurityEvent({
+        correlationId: req.correlationId,
+        category: 'AUTH',
+        action: 'AUTH_TOKEN_ISSUER_AUDIENCE_MISMATCH',
+        outcome: 'DENIED',
+        reasonCode: 'TOKEN_ISS_AUD_MISMATCH',
+        actorUid: decoded.uid,
+        detail: 'ID token audience or issuer does not match configured Firebase project'
+      });
+      res.status(401).json({ error: 'Invalid Firebase ID token audience or issuer', code: 'TOKEN_ISS_AUD_MISMATCH' });
+      return;
+    }
   }
 
   if (!decoded.email_verified) {
     recordSecurityEvent({
+      correlationId: req.correlationId,
       category: 'AUTH',
       action: 'AUTH_UNVERIFIED_EMAIL',
       outcome: 'DENIED',
+      reasonCode: 'UNVERIFIED_EMAIL',
       actorUid: decoded.uid,
       detail: 'Unverified email attempted enterprise API access'
     });
-    res.status(403).json({ error: 'Email verification required before accessing enterprise API' });
+    res.status(403).json({ error: 'Email verification required before accessing enterprise API', code: 'UNVERIFIED_EMAIL' });
     return;
   }
 
   // Enforce exp claim check defensively even when verifier mocks are injected
   if (typeof decoded.exp === 'number' && decoded.exp * 1000 < Date.now()) {
     recordSecurityEvent({
+      correlationId: req.correlationId,
       category: 'AUTH',
       action: 'AUTH_TOKEN_EXPIRED',
       outcome: 'DENIED',
+      reasonCode: 'TOKEN_EXPIRED',
       actorUid: decoded.uid,
       detail: 'Expired ID token rejected'
     });
-    res.status(401).json({ error: 'Invalid or expired Firebase ID token' });
+    res.status(401).json({ error: 'Invalid or expired Firebase ID token', code: 'TOKEN_EXPIRED' });
     return;
   }
 
-  const isBootAdmin = decoded.email === BOOTSTRAP_SUPER_ADMIN_EMAIL && Boolean(decoded.email_verified);
-  const trustedProfile = customProfileResolver
-    ? await customProfileResolver(decoded, idToken)
-    : await fetchTrustedUserProfileFromFirestore(decoded, idToken);
+  let lookup: ProfileLookupResult;
+  if (customProfileResolver && isTestRuntime()) {
+    const resolved = await customProfileResolver(decoded, idToken);
+    if (resolved === null) {
+      lookup = { status: 'CONFIRMED_NOT_FOUND' };
+    } else if (isProfileLookupResult(resolved)) {
+      lookup = resolved;
+    } else {
+      lookup = { status: 'FOUND', profile: resolved };
+    }
+  } else {
+    lookup = await fetchTrustedUserProfileFromFirestore(decoded, idToken);
+  }
 
-  if (trustedProfile) {
+  // V3.2 Fail-Closed: Never fall back on UNAVAILABLE, FORBIDDEN, or INVALID lookups
+  if (lookup.status === 'UNAVAILABLE') {
+    recordSecurityEvent({
+      correlationId: req.correlationId,
+      category: 'AUTH',
+      action: 'AUTH_PROFILE_LOOKUP_UNAVAILABLE',
+      outcome: 'FAILED',
+      reasonCode: lookup.reason,
+      actorUid: decoded.uid,
+      detail: `Fail-closed: unable to verify user profile (${lookup.reason})`
+    });
+    res.status(503).json({
+      error: 'Unable to verify enterprise account profile at this time. Please retry.',
+      code: 'AUTH_PROFILE_UNAVAILABLE'
+    });
+    return;
+  }
+
+  if (lookup.status === 'FORBIDDEN' || lookup.status === 'INVALID') {
+    recordSecurityEvent({
+      correlationId: req.correlationId,
+      category: 'AUTH',
+      action: `AUTH_PROFILE_${lookup.status}`,
+      outcome: 'DENIED',
+      reasonCode: lookup.reason,
+      actorUid: decoded.uid,
+      detail: `Fail-closed: user profile rejected (${lookup.reason})`
+    });
+    res.status(403).json({
+      error: 'Enterprise account profile could not be authorized',
+      code: `AUTH_PROFILE_${lookup.status}`
+    });
+    return;
+  }
+
+  if (lookup.status === 'FOUND') {
+    const trustedProfile = lookup.profile;
     if (trustedProfile.status === 'DISABLED' || trustedProfile.status === 'SUSPENDED') {
       recordSecurityEvent({
+        correlationId: req.correlationId,
         category: 'AUTH',
         action: `AUTH_ACCOUNT_${trustedProfile.status}`,
         outcome: 'DENIED',
+        reasonCode: `ACCOUNT_${trustedProfile.status}`,
         actorUid: decoded.uid,
         departmentId: trustedProfile.departmentId,
         detail: `Account status ${trustedProfile.status} blocked from API`
       });
-      res.status(403).json({ error: `Account ${trustedProfile.status.toLowerCase()} by administrator` });
+      res.status(403).json({
+        error: `Account ${trustedProfile.status.toLowerCase()} by administrator`,
+        code: `ACCOUNT_${trustedProfile.status}`
+      });
       return;
     }
     if (trustedProfile.status === 'INVITED') {
       recordSecurityEvent({
+        correlationId: req.correlationId,
         category: 'AUTH',
         action: 'AUTH_ACCOUNT_INVITED_PENDING',
         outcome: 'DENIED',
+        reasonCode: 'ACCOUNT_INVITED',
         actorUid: decoded.uid,
         departmentId: trustedProfile.departmentId,
         detail: 'Unactivated invited account blocked from API'
       });
-      res.status(403).json({ error: 'Account activation pending administrator approval' });
+      res.status(403).json({
+        error: 'Account activation pending administrator approval',
+        code: 'ACCOUNT_INVITED'
+      });
       return;
     }
 
-    const effectiveRole: RoleTemplate =
-      isBootAdmin && trustedProfile.roleTemplate === 'SUPER_ADMIN'
-        ? 'SUPER_ADMIN'
-        : normalizeRoleTemplate(trustedProfile.roleTemplate);
+    const effectiveRole = normalizeRoleTemplate(trustedProfile.roleTemplate);
+    if (!effectiveRole) {
+      res.status(403).json({ error: 'Invalid role template', code: 'INVALID_ROLE' });
+      return;
+    }
 
     req.authContext = {
       uid: decoded.uid,
@@ -324,45 +534,80 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
       emailVerified: Boolean(decoded.email_verified),
       roleTemplate: effectiveRole,
       departmentId: trustedProfile.departmentId,
-      departmentScopes: trustedProfile.departmentScopes,
+      departmentScopes: trustedProfile.departmentId === 'UNASSIGNED' ? [] : trustedProfile.departmentScopes,
       canViewSensitive:
         effectiveRole === 'SUPER_ADMIN' ||
         (trustedProfile.canViewSensitive &&
           ['HR_ADMIN', 'PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(effectiveRole)),
       status: 'ACTIVE',
-      token: decoded
+      tokenVersion: trustedProfile.tokenVersion ?? 1,
+      token: decoded,
+      idToken
     };
     next();
     return;
   }
 
-  // Fallback ONLY when Firestore user document does not exist yet:
-  // - Bootstrap verified admin gets SUPER_ADMIN
-  // - All other verified users strictly receive least-privilege EMPLOYEE_USER (never elevated via headers)
-  const fallbackRole: RoleTemplate = isBootAdmin ? 'SUPER_ADMIN' : 'EMPLOYEE_USER';
+  // CONFIRMED_NOT_FOUND (verified HTTP 404 on users/{uid}):
+  // Controlled one-time bootstrap ONLY when explicitly allowed; otherwise strictly UNASSIGNED read-only EMPLOYEE_USER.
+  const canBootstrap = isBootstrapAdminAllowed(decoded.email, Boolean(decoded.email_verified));
+  if (canBootstrap) {
+    recordSecurityEvent({
+      correlationId: req.correlationId,
+      category: 'AUTH',
+      action: 'AUTH_BOOTSTRAP_ADMIN_SESSION',
+      outcome: 'ALLOWED',
+      reasonCode: 'CONTROLLED_BOOTSTRAP',
+      actorUid: decoded.uid,
+      departmentId: 'BOD',
+      detail: 'Controlled one-time bootstrap SUPER_ADMIN session initialized for confirmed-missing profile'
+    });
+    req.authContext = {
+      uid: decoded.uid,
+      email: decoded.email || '',
+      emailVerified: Boolean(decoded.email_verified),
+      roleTemplate: 'SUPER_ADMIN',
+      departmentId: 'BOD',
+      departmentScopes: ['ADM-FIN', 'B-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD'],
+      canViewSensitive: true,
+      status: 'ACTIVE',
+      tokenVersion: 1,
+      token: decoded,
+      idToken
+    };
+    next();
+    return;
+  }
+
+  recordSecurityEvent({
+    correlationId: req.correlationId,
+    category: 'AUTH',
+    action: 'AUTH_UNASSIGNED_ONBOARDING_SESSION',
+    outcome: 'ALLOWED',
+    reasonCode: 'CONFIRMED_NOT_FOUND_ONBOARDING',
+    actorUid: decoded.uid,
+    departmentId: 'UNASSIGNED',
+    detail: 'Confirmed-missing user profile constrained to UNASSIGNED read-only onboarding scope'
+  });
+
   req.authContext = {
     uid: decoded.uid,
     email: decoded.email || '',
     emailVerified: Boolean(decoded.email_verified),
-    roleTemplate: fallbackRole,
-    departmentId: isBootAdmin ? 'BOD' : 'UNASSIGNED',
-    departmentScopes: isBootAdmin ? ['ADM-FIN', 'B-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD'] : [],
-    canViewSensitive: isBootAdmin,
+    roleTemplate: 'EMPLOYEE_USER',
+    departmentId: 'UNASSIGNED',
+    departmentScopes: [],
+    canViewSensitive: false,
     status: 'ACTIVE',
-    token: decoded
+    tokenVersion: 1,
+    token: decoded,
+    idToken
   };
   next();
 }
 
-const READ_ONLY_UNASSIGNED_MODULES: ReadonlyArray<MainModuleId> = [
-  'hub',
-  'dashboard',
-  'hrm',
-  'documents',
-  'portal'
-];
-
-const READ_ONLY_UNASSIGNED_ACTIONS: ReadonlyArray<PermissionAction> = ['VIEW', 'DOWNLOAD'];
+const READ_ONLY_UNASSIGNED_MODULES: ReadonlyArray<MainModuleId> = ['hub', 'portal'];
+const READ_ONLY_UNASSIGNED_ACTIONS: ReadonlyArray<PermissionAction> = ['VIEW'];
 
 export function isReadOnlyUnassigned(ctx: AuthenticatedContext): boolean {
   return ctx.departmentId === 'UNASSIGNED' && ctx.roleTemplate === 'EMPLOYEE_USER';
@@ -372,32 +617,39 @@ export function authorizeModule(moduleId: MainModuleId) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     const ctx = req.authContext;
     if (!ctx) {
-      res.status(401).json({ error: 'Unauthenticated' });
+      res.status(401).json({ error: 'Unauthenticated', code: 'UNAUTHENTICATED' });
       return;
     }
     if (isReadOnlyUnassigned(ctx) && !READ_ONLY_UNASSIGNED_MODULES.includes(moduleId)) {
       recordSecurityEvent({
+        correlationId: req.correlationId,
         category: 'RBAC',
         action: 'UNASSIGNED_READ_ONLY_MODULE_BLOCKED',
         outcome: 'DENIED',
+        reasonCode: 'UNASSIGNED_ONBOARDING_ONLY',
         actorUid: ctx.uid,
         departmentId: ctx.departmentId,
         detail: `Unassigned read-only user denied access to module ${moduleId}`
       });
-      res.status(403).json({ error: 'Read-only onboarding account awaiting administrator department assignment' });
+      res.status(403).json({
+        error: 'Read-only onboarding account awaiting administrator department assignment',
+        code: 'UNASSIGNED_ONBOARDING_ONLY'
+      });
       return;
     }
     const allowed = ROLE_MODULE_MATRIX[ctx.roleTemplate] || [];
     if (!allowed.includes(moduleId)) {
       recordSecurityEvent({
+        correlationId: req.correlationId,
         category: 'RBAC',
         action: 'MODULE_ACCESS_DENIED',
         outcome: 'DENIED',
+        reasonCode: 'MODULE_DENIED',
         actorUid: ctx.uid,
         departmentId: ctx.departmentId,
         detail: `Role ${ctx.roleTemplate} denied access to module ${moduleId}`
       });
-      res.status(403).json({ error: `Access denied to module: ${moduleId}` });
+      res.status(403).json({ error: `Access denied to module: ${moduleId}`, code: 'MODULE_DENIED' });
       return;
     }
     next();
@@ -408,34 +660,39 @@ export function authorizeAction(action: PermissionAction) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     const ctx = req.authContext;
     if (!ctx) {
-      res.status(401).json({ error: 'Unauthenticated' });
+      res.status(401).json({ error: 'Unauthenticated', code: 'UNAUTHENTICATED' });
       return;
     }
     if (isReadOnlyUnassigned(ctx) && !READ_ONLY_UNASSIGNED_ACTIONS.includes(action)) {
       recordSecurityEvent({
+        correlationId: req.correlationId,
         category: 'RBAC',
         action: 'UNASSIGNED_READ_ONLY_ACTION_BLOCKED',
         outcome: 'DENIED',
+        reasonCode: 'UNASSIGNED_MUTATION_DENIED',
         actorUid: ctx.uid,
         departmentId: ctx.departmentId,
         detail: `Unassigned read-only user denied mutating action ${action}`
       });
       res.status(403).json({
-        error: 'Read-only onboarding account: administrator must assign an LHSE department before submitting or editing records'
+        error: 'Read-only onboarding account: administrator must assign an LHSE department before submitting or editing records',
+        code: 'UNASSIGNED_MUTATION_DENIED'
       });
       return;
     }
     const allowed = ROLE_ACTION_MATRIX[ctx.roleTemplate] || [];
     if (!allowed.includes(action)) {
       recordSecurityEvent({
+        correlationId: req.correlationId,
         category: 'RBAC',
         action: 'ACTION_DENIED',
         outcome: 'DENIED',
+        reasonCode: 'ACTION_DENIED',
         actorUid: ctx.uid,
         departmentId: ctx.departmentId,
         detail: `Role ${ctx.roleTemplate} denied action ${action}`
       });
-      res.status(403).json({ error: `Action denied: ${action}` });
+      res.status(403).json({ error: `Action denied: ${action}`, code: 'ACTION_DENIED' });
       return;
     }
     next();

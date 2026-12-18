@@ -170,6 +170,7 @@ export const AttendanceTimeModule: React.FC<{
   const [lHalfDay, setLHalfDay] = React.useState(false);
   const [lDaysReq, setLDaysReq] = React.useState('1');
   const [lReason, setLReason] = React.useState('');
+  const [busyLeaveIds, setBusyLeaveIds] = React.useState<Set<string>>(() => new Set());
 
   const selectedLeaveType = React.useMemo(
     () => leaveTypes.find((lt) => lt.id === lTypeId) || null,
@@ -896,6 +897,15 @@ export const AttendanceTimeModule: React.FC<{
       pushToast('error', isLo ? 'ວັນທີສິ້ນສຸດຕ້ອງບໍ່ນ້ອຍກວ່າວັນທີເລີ່ມ' : 'End date must be on or after start date');
       return;
     }
+    if (lStart && lEnd && lStart.slice(0, 4) !== lEnd.slice(0, 4)) {
+      pushToast(
+        'error',
+        isLo
+          ? 'ບໍ່ສາມາດຍື່ນລາພັກຂ້າມປີປະຕິທິນໄດ້ — ກະລຸນາແຍກໃບຄຳຮ້ອງຕາມແຕ່ລະປີ'
+          : 'Cross-year leave requests are not allowed — please split into separate requests per calendar year'
+      );
+      return;
+    }
     const parsedDays = Number(lDaysReq);
     if (!Number.isFinite(parsedDays) || parsedDays <= 0) {
       pushToast(
@@ -930,6 +940,12 @@ export const AttendanceTimeModule: React.FC<{
   };
 
   const handleApproveLeave = async (req: LeaveRequestRecord, decision: 'APPROVED' | 'REJECTED' | 'RETURNED') => {
+    if (busyLeaveIds.has(req.id)) return;
+    setBusyLeaveIds((prev) => {
+      const next = new Set(prev);
+      next.add(req.id);
+      return next;
+    });
     try {
       const { nextStatus } = await approveOrRejectLeaveAtomic({
         profile,
@@ -940,14 +956,50 @@ export const AttendanceTimeModule: React.FC<{
       });
       pushToast('success', isLo ? `ອັບເດດຄຳຮ້ອງລາພັກເປັນ: ${translateStatus(nextStatus, lang)}` : `Leave request ${nextStatus}`);
     } catch (err) {
-      if (err instanceof LeaveTransactionError && err.code === 'INSUFFICIENT_LEAVE_BALANCE') {
-        pushToast(
-          'error',
-          isLo
-            ? `ວັນລາຄົງເຫຼືອບໍ່ພຽງພໍ (ເຫຼືອ ${err.availableDays ?? 0} ມື້ < ຂໍ ${err.requestedDays ?? 0} ມື້)`
-            : err.message
-        );
-        return;
+      if (err instanceof LeaveTransactionError) {
+        if (err.code === 'INSUFFICIENT_LEAVE_BALANCE') {
+          pushToast(
+            'error',
+            isLo
+              ? `ວັນລາຄົງເຫຼືອບໍ່ພຽງພໍ (ເຫຼືອ ${err.availableDays ?? 0} ມື້ < ຂໍ ${err.requestedDays ?? 0} ມື້)`
+              : err.message
+          );
+          return;
+        }
+        if (err.code === 'LEAVE_CROSS_YEAR_POLICY_REQUIRED') {
+          pushToast(
+            'error',
+            isLo
+              ? 'ຄຳຮ້ອງລາພັກຂ້າມປີປະຕິທິນບໍ່ສາມາດອະນຸມັດໄດ້ — ກະລຸນາສົ່ງຄືນໃຫ້ແຍກໃບຄຳຮ້ອງຕາມປີ'
+              : 'Cross-year leave requests cannot be approved — please return for splitting by calendar year'
+          );
+          return;
+        }
+        if (err.code === 'VERSION_CONFLICT' || err.code === 'CLIENT_PAYLOAD_MISMATCH') {
+          pushToast(
+            'error',
+            isLo
+              ? 'ຂໍ້ມູນຄຳຮ້ອງຖືກປ່ຽນແປງຈາກຜູ້ອື່ນແລ້ວ — ກະລຸນາໂຫຼດຄືນແລ້ວລອງໃໝ່'
+              : 'Leave record was updated concurrently — please refresh and retry'
+          );
+          return;
+        }
+        if (err.code === 'MAKER_CHECKER_VIOLATION') {
+          pushToast(
+            'error',
+            isLo
+              ? 'ຫຼັກການ Maker-Checker: ບໍ່ສາມາດອະນຸມັດຄຳຮ້ອງລາພັກຂອງຕົນເອງໄດ້'
+              : 'Maker-checker violation: you cannot approve your own leave request'
+          );
+          return;
+        }
+        if (err.code === 'ALREADY_FINALIZED') {
+          pushToast(
+            'error',
+            isLo ? 'ຄຳຮ້ອງລາພັກນີ້ຖືກດຳເນີນການສຳເລັດແລ້ວ' : 'This leave request has already been finalized'
+          );
+          return;
+        }
       }
       pushToast(
         'error',
@@ -957,6 +1009,12 @@ export const AttendanceTimeModule: React.FC<{
           ? 'ການອະນຸມັດຄຳຮ້ອງລາພັກບໍ່ຜ່ານ'
           : 'Leave workflow approval failed'
       );
+    } finally {
+      setBusyLeaveIds((prev) => {
+        const next = new Set(prev);
+        next.delete(req.id);
+        return next;
+      });
     }
   };
 
@@ -1462,9 +1520,9 @@ export const AttendanceTimeModule: React.FC<{
                   render: (r) =>
                     canManageHr && r.createdBy !== profile.uid && ['SUBMITTED', 'DEPARTMENT_REVIEW', 'HR_REVIEW'].includes(r.status) ? (
                       <div className="flex gap-1">
-                        <Button size="sm" onClick={() => handleApproveLeave(r, 'APPROVED')}>{t('common.approve')}</Button>
-                        <Button size="sm" variant="outline" onClick={() => handleApproveLeave(r, 'RETURNED')}>{t('common.return')}</Button>
-                        <Button size="sm" variant="ghost" onClick={() => handleApproveLeave(r, 'REJECTED')}>{t('common.reject')}</Button>
+                        <Button size="sm" disabled={busyLeaveIds.has(r.id)} onClick={() => handleApproveLeave(r, 'APPROVED')}>{t('common.approve')}</Button>
+                        <Button size="sm" variant="outline" disabled={busyLeaveIds.has(r.id)} onClick={() => handleApproveLeave(r, 'RETURNED')}>{t('common.return')}</Button>
+                        <Button size="sm" variant="ghost" disabled={busyLeaveIds.has(r.id)} onClick={() => handleApproveLeave(r, 'REJECTED')}>{t('common.reject')}</Button>
                       </div>
                     ) : (
                       '—'
@@ -1621,6 +1679,10 @@ export const AttendanceTimeModule: React.FC<{
                   ? isLo
                     ? 'ວັນທີສິ້ນສຸດຕ້ອງ ≥ ວັນທີເລີ່ມ'
                     : 'End date must be ≥ start date'
+                  : lStart && lEnd && lStart.slice(0, 4) !== lEnd.slice(0, 4)
+                  ? isLo
+                    ? 'ບໍ່ອະນຸຍາດໃຫ້ລາພັກຂ້າມປີ — ກະລຸນາແຍກຄຳຮ້ອງຕາມປີ'
+                    : 'Cross-year leave not allowed — split per year'
                   : undefined
               }
               required

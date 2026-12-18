@@ -1,13 +1,18 @@
+import crypto from 'node:crypto';
+
 export type SecurityEventOutcome = 'ALLOWED' | 'DENIED' | 'BLOCKED' | 'FAILED';
 
 export interface SecurityAuditEvent {
   id: string;
+  correlationId: string;
   timestampUtc: string;
-  category: 'AUTH' | 'RBAC' | 'SSRF' | 'QR' | 'GPS' | 'WORKFLOW' | 'PAYROLL' | 'EXPORT' | 'POLICY';
+  category: 'AUTH' | 'RBAC' | 'SSRF' | 'QR' | 'GPS' | 'WORKFLOW' | 'PAYROLL' | 'EXPORT' | 'POLICY' | 'IMPORT';
   action: string;
   outcome: SecurityEventOutcome;
+  reasonCode?: string;
   actorUid?: string;
   departmentId?: string;
+  targetId?: string;
   detail: string;
 }
 
@@ -16,10 +21,12 @@ const auditRingBuffer: SecurityAuditEvent[] = [];
 
 const REDACT_PATTERNS: RegExp[] = [
   /Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi,
-  /(password|secret|token|authorization|apikey|api_key)\s*[:=]\s*\S+/gi
+  /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  /(password|secret|token|authorization|apikey|api_key|private_key)\s*[:=]\s*\S+/gi
 ];
 
-function sanitizeDetail(raw: string): string {
+export function sanitizeSecurityDetail(raw: string): string {
   let clean = raw || '';
   for (const pattern of REDACT_PATTERNS) {
     clean = clean.replace(pattern, '[REDACTED]');
@@ -28,17 +35,20 @@ function sanitizeDetail(raw: string): string {
 }
 
 export function recordSecurityEvent(
-  event: Omit<SecurityAuditEvent, 'id' | 'timestampUtc'>
+  event: Omit<SecurityAuditEvent, 'id' | 'timestampUtc' | 'correlationId'> & { correlationId?: string }
 ): SecurityAuditEvent {
   const entry: SecurityAuditEvent = {
-    id: `sec-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    id: `sec-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+    correlationId: event.correlationId || crypto.randomUUID(),
     timestampUtc: new Date().toISOString(),
     category: event.category,
     action: event.action,
     outcome: event.outcome,
+    reasonCode: event.reasonCode,
     actorUid: event.actorUid,
     departmentId: event.departmentId,
-    detail: sanitizeDetail(event.detail)
+    targetId: event.targetId,
+    detail: sanitizeSecurityDetail(event.detail)
   };
   auditRingBuffer.push(entry);
   if (auditRingBuffer.length > MAX_RETAINED_EVENTS) {

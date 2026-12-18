@@ -7,6 +7,7 @@ import {
   authorizeDepartment,
   authorizeField,
   authorizeModule,
+  getServerFirebaseConfig,
   type AuthenticatedRequest
 } from '../../middleware/auth.ts';
 import {
@@ -20,7 +21,9 @@ import {
   calculateWeightedKpiScore,
   evaluateDeviceSyncAttempt,
   hasVehicleBookingConflict,
+  isQrSigningSecretConfigured,
   parseZktecoUsbLog,
+  QrSecretConfigurationError,
   wouldCreateReportingCycle
 } from '../../services/domainEngines.ts';
 import {
@@ -29,15 +32,23 @@ import {
 } from '../../services/executiveExcelExport.ts';
 import { safeFetchGatewayBatch } from '../../security/gatewaySsrfGuard.ts';
 import {
-  issueAtomicQrSession,
-  verifyAndConsumeQrSession
+  issueDurableQrSession,
+  verifyAndConsumeDurableQrSession
 } from '../../security/qrSessionStore.ts';
 import { verifyServerGpsAttendance } from '../../security/gpsGeofenceGuard.ts';
 import {
   getRecentSecurityEvents,
   recordSecurityEvent
 } from '../../security/securityAuditTrail.ts';
-import { evaluateWorkflowTransition } from '../../services/workflowEngine.ts';
+import {
+  evaluateWorkflowTransition,
+  type ActiveDelegation
+} from '../../services/workflowEngine.ts';
+import {
+  commitWorkflowTransitionToFirestore,
+  loadAuthoritativeDelegation,
+  loadAuthoritativeWorkflowRecord
+} from '../../services/workflowRecordLoader.ts';
 
 export const apiV1Router = express.Router();
 
@@ -49,13 +60,62 @@ const qrVerifyLimiter = rateLimit({
   message: { valid: false, error: 'Too many QR verification attempts; retry shortly.' }
 });
 
+const exportLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many export requests; retry shortly.' }
+});
+
+// Bounded idempotency response cache for workflow transitions (5-minute window)
+const MAX_IDEMPOTENCY_ENTRIES = 1000;
+const IDEMPOTENCY_TTL_MS = 5 * 60_000;
+const workflowIdempotencyCache = new Map<string, { status: number; body: Record<string, unknown>; expiresAt: number }>();
+
+function pruneIdempotencyCache(nowMs: number): void {
+  for (const [k, entry] of workflowIdempotencyCache.entries()) {
+    if (entry.expiresAt <= nowMs) workflowIdempotencyCache.delete(k);
+  }
+  if (workflowIdempotencyCache.size > MAX_IDEMPOTENCY_ENTRIES) {
+    const overflow = workflowIdempotencyCache.size - MAX_IDEMPOTENCY_ENTRIES;
+    let removed = 0;
+    for (const k of workflowIdempotencyCache.keys()) {
+      workflowIdempotencyCache.delete(k);
+      removed += 1;
+      if (removed >= overflow) break;
+    }
+  }
+}
+
 apiV1Router.get('/health', (_req: Request, res: Response) => {
   res.json({
     status: 'OK',
     service: 'smart-hr-time-flow-api',
-    version: '3.1.1',
+    version: '3.2.0',
     timezone: 'Asia/Vientiane',
     noOvertimePolicy: true,
+    timestampUtc: new Date().toISOString()
+  });
+});
+
+apiV1Router.get('/ready', (_req: Request, res: Response) => {
+  const cfg = getServerFirebaseConfig();
+  const isProduction = process.env.NODE_ENV === 'production';
+  const qrSecretReady = !isProduction || isQrSigningSecretConfigured();
+  const firebaseReady = Boolean(cfg.projectId);
+  const ready = firebaseReady && qrSecretReady;
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'READY' : 'DEGRADED',
+    version: '3.2.0',
+    checks: {
+      firebaseConfig: firebaseReady ? 'OK' : 'MISSING',
+      qrSigningSecret: isQrSigningSecretConfigured()
+        ? 'CONFIGURED'
+        : isProduction
+        ? 'MISSING_REQUIRED'
+        : 'EPHEMERAL_DEV'
+    },
     timestampUtc: new Date().toISOString()
   });
 });
@@ -101,6 +161,7 @@ apiV1Router.post(
   authorizeModule('imports'),
   authorizeAction('CREATE'),
   async (req: AuthenticatedRequest, res: Response) => {
+    const ctx = req.authContext!;
     const parsed = parseExcelSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid workbook payload', issues: parsed.error.issues });
@@ -113,6 +174,26 @@ apiV1Router.post(
         parsed.data.fileName,
         parsed.data.existingEmployees || []
       );
+      // Enforce server-side department scope for non-cross-department roles (e.g. DEPARTMENT_ADMIN)
+      const isCrossDept = ['SUPER_ADMIN', 'HR_ADMIN'].includes(ctx.roleTemplate);
+      if (!isCrossDept) {
+        analysis.candidates = analysis.candidates.filter((c) => authorizeDepartment(c.departmentId, ctx));
+        analysis.totalCandidates = analysis.candidates.length;
+        analysis.validRows = analysis.candidates.filter(
+          (c) => c.validationStatus === 'VALID' || c.validationStatus === 'WARNING'
+        ).length;
+        analysis.invalidRows = analysis.candidates.filter((c) => c.validationStatus === 'INVALID').length;
+        analysis.duplicateRows = analysis.candidates.filter((c) => c.validationStatus === 'DUPLICATE').length;
+      }
+      recordSecurityEvent({
+        category: 'IMPORT',
+        action: 'EXCEL_IMPORT_PARSED',
+        outcome: 'ALLOWED',
+        actorUid: ctx.uid,
+        departmentId: ctx.departmentId,
+        correlationId: (req as Request & { correlationId?: string }).correlationId,
+        detail: `Parsed ${parsed.data.fileName}: ${analysis.totalCandidates} candidates, ${analysis.restrictedColumnsDetected.length} restricted columns scrubbed`
+      });
       res.json(analysis);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to parse workbook' });
@@ -150,8 +231,12 @@ apiV1Router.post(
   '/attendance/qr-sessions',
   authorizeModule('hrm'),
   authorizeAction('CREATE'),
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     const ctx = req.authContext!;
+    if (!['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(ctx.roleTemplate)) {
+      res.status(403).json({ error: 'Only HR/Department Admins may issue QR attendance sessions' });
+      return;
+    }
     const parsed = qrCreateSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid QR session request' });
@@ -161,13 +246,21 @@ apiV1Router.post(
       res.status(403).json({ error: 'Cross-department QR creation denied' });
       return;
     }
-    const session = issueAtomicQrSession({
-      departmentId: parsed.data.departmentId,
-      officeId: parsed.data.officeId || 'VTE-HQ',
-      ttlMinutes: parsed.data.ttlMinutes,
-      createdBy: ctx.uid
-    });
-    res.json(session);
+    try {
+      const session = await issueDurableQrSession({
+        departmentId: parsed.data.departmentId,
+        officeId: parsed.data.officeId || 'VTE-HQ',
+        ttlMinutes: parsed.data.ttlMinutes,
+        actor: ctx
+      });
+      res.json(session);
+    } catch (err) {
+      if (err instanceof QrSecretConfigurationError) {
+        res.status(503).json({ error: err.message, code: err.code });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to issue QR session' });
+    }
   }
 );
 
@@ -184,16 +277,16 @@ apiV1Router.post(
   qrVerifyLimiter,
   authorizeModule('hrm'),
   authorizeAction('CREATE'),
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     const ctx = req.authContext!;
     const parsed = qrVerifySchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ valid: false, error: 'Malformed QR token payload' });
       return;
     }
-    const result = verifyAndConsumeQrSession({
+    const result = await verifyAndConsumeDurableQrSession({
       ...parsed.data,
-      actorUid: ctx.uid
+      actor: ctx
     });
     if (!result.valid) {
       const status =
@@ -201,6 +294,8 @@ apiV1Router.post(
           ? 409
           : result.code === 'QR_EXPIRED'
           ? 400
+          : result.code === 'QR_SECRET_NOT_CONFIGURED' || result.code === 'QR_STORE_UNAVAILABLE'
+          ? 503
           : 403;
       res.status(status).json(result);
       return;
@@ -256,6 +351,11 @@ apiV1Router.post(
   authorizeModule('hrm'),
   authorizeAction('CREATE'),
   (req: AuthenticatedRequest, res: Response) => {
+    const ctx = req.authContext!;
+    if (!['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(ctx.roleTemplate)) {
+      res.status(403).json({ error: 'Only HR/Department Admins may parse biometric USB attendance batches' });
+      return;
+    }
     const parsed = usbParseSchema.safeParse(req.body);
     const text = parsed.success ? (parsed.data.rawText ?? parsed.data.content ?? '') : '';
     if (!parsed.success || !text.trim()) {
@@ -263,6 +363,15 @@ apiV1Router.post(
       return;
     }
     const events = parseZktecoUsbLog(text);
+    recordSecurityEvent({
+      category: 'IMPORT',
+      action: 'ZKTECO_USB_PARSED',
+      outcome: 'ALLOWED',
+      actorUid: ctx.uid,
+      departmentId: ctx.departmentId,
+      correlationId: (req as Request & { correlationId?: string }).correlationId,
+      detail: `Parsed ${events.length} ZKTeco USB attendance rows`
+    });
     res.json({ count: events.length, totalParsed: events.length, events, biometricTemplatesCollected: 0 });
   }
 );
@@ -432,6 +541,10 @@ const payrollCalcSchema = z.object({
 
 apiV1Router.post('/payroll/calculate', authorizeModule('hrm'), (req: AuthenticatedRequest, res: Response) => {
   const ctx = req.authContext!;
+  if (ctx.roleTemplate === 'AUDITOR') {
+    res.status(403).json({ error: 'Read-only AUDITOR role cannot execute payroll calculations' });
+    return;
+  }
   if (!authorizeField('SENSITIVE_SALARY', ctx)) {
     res.status(403).json({ error: 'Field-level authorization denied: VIEW_SENSITIVE required for payroll engine' });
     return;
@@ -475,7 +588,7 @@ apiV1Router.post('/payroll/calculate', authorizeModule('hrm'), (req: Authenticat
 });
 
 // =========================================================================
-// WORKFLOW TRANSITION ENGINE (SERVER-SIDE VALIDATION)
+// WORKFLOW TRANSITION ENGINE (V3.2 V32-001: SERVER-AUTHORITATIVE RECORD LOOKUP)
 // =========================================================================
 const workflowTransitionSchema = z.object({
   module: z.enum([
@@ -492,9 +605,7 @@ const workflowTransitionSchema = z.object({
     'ATTENDANCE_CORRECTION',
     'OVERTIME'
   ]),
-  recordId: z.string().min(1).max(128),
-  departmentId: z.string().min(2).max(64),
-  currentStatus: z.string().min(1).max(64),
+  recordId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_\-]+$/),
   action: z.enum([
     'SUBMIT',
     'REVIEW',
@@ -508,44 +619,253 @@ const workflowTransitionSchema = z.object({
     'COMPLETE',
     'ARCHIVE'
   ]),
-  creatorUid: z.string().min(1).max(128),
-  approvedByUids: z.array(z.string().max(128)).max(20).optional(),
-  requiredApprovers: z.number().int().min(1).max(5).optional(),
-  delegation: z
-    .object({
-      id: z.string(),
-      delegatorUid: z.string(),
-      delegateUid: z.string(),
-      departmentId: z.string(),
-      startsAt: z.string(),
-      endsAt: z.string(),
-      status: z.enum(['ACTIVE', 'REVOKED', 'EXPIRED'])
-    })
-    .nullable()
-    .optional(),
+  collection: z.string().min(2).max(64).optional(),
+  expectedVersion: z.number().int().min(1).max(1_000_000).optional(),
+  delegationId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_\-]+$/).optional(),
   delegateTargetUid: z.string().max(128).optional(),
   escalateToRole: z.string().max(64).optional(),
-  reason: z.string().max(500).optional()
+  reason: z.string().max(500).optional(),
+  idempotencyKey: z.string().min(4).max(160).optional(),
+  commit: z.boolean().optional(),
+  // Optional diagnostic hints from legacy callers — NEVER trusted; verified against persisted Firestore record!
+  departmentId: z.string().min(2).max(64).optional(),
+  currentStatus: z.string().min(1).max(64).optional(),
+  creatorUid: z.string().min(1).max(128).optional()
 });
+
+async function handleAuthoritativeWorkflowTransition(
+  req: AuthenticatedRequest,
+  res: Response,
+  forceCommit: boolean
+): Promise<void> {
+  const ctx = req.authContext!;
+  const correlationId = (req as Request & { correlationId?: string }).correlationId;
+  const parsed = workflowTransitionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ allowed: false, code: 'INVALID_REQUEST', error: 'Invalid workflow transition request', issues: parsed.error.issues });
+    return;
+  }
+
+  const data = parsed.data;
+
+  // Hard LHSE No-Overtime policy check before any DB lookup
+  if (data.module === 'OVERTIME') {
+    const denied = evaluateWorkflowTransition({
+      module: 'OVERTIME',
+      recordId: data.recordId,
+      departmentId: ctx.departmentId,
+      currentStatus: 'SUBMITTED',
+      action: data.action,
+      creatorUid: 'policy-blocked',
+      actor: ctx
+    });
+    res.status(403).json(denied);
+    return;
+  }
+
+  // Idempotency check (header or body)
+  const rawIdemKey =
+    (typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'].trim() : '') ||
+    (data.idempotencyKey || '').trim();
+  const idemCacheKey = rawIdemKey
+    ? `${ctx.uid}:${data.module}:${data.recordId}:${data.action}:${forceCommit || data.commit ? 'commit' : 'eval'}:${rawIdemKey}`
+    : '';
+  const nowMs = Date.now();
+  pruneIdempotencyCache(nowMs);
+  if (idemCacheKey) {
+    const cached = workflowIdempotencyCache.get(idemCacheKey);
+    if (cached && cached.expiresAt > nowMs) {
+      res.setHeader('X-Idempotent-Replay', 'true');
+      res.status(cached.status).json(cached.body);
+      return;
+    }
+  }
+
+  // Load authoritative persisted record from Firestore (never trust client-supplied status/creator/department!)
+  const recordLookup = await loadAuthoritativeWorkflowRecord(
+    data.module,
+    data.recordId,
+    ctx,
+    data.collection
+  );
+  if (recordLookup.status === 'NOT_FOUND') {
+    res.status(404).json({
+      allowed: false,
+      code: 'WORKFLOW_RECORD_NOT_FOUND',
+      error: `Persisted ${data.module} record (${data.recordId}) was not found`
+    });
+    return;
+  }
+  if (recordLookup.status === 'FORBIDDEN' || recordLookup.status === 'INVALID') {
+    res.status(403).json({
+      allowed: false,
+      code: recordLookup.status === 'FORBIDDEN' ? 'WORKFLOW_RECORD_FORBIDDEN' : 'WORKFLOW_RECORD_INVALID',
+      error: recordLookup.message
+    });
+    return;
+  }
+  if (recordLookup.status === 'UNAVAILABLE') {
+    res.status(503).json({
+      allowed: false,
+      code: 'WORKFLOW_STORE_UNAVAILABLE',
+      error: recordLookup.message
+    });
+    return;
+  }
+
+  const record = recordLookup.record;
+
+  // Detect and block tampered client hints that contradict the authoritative Firestore document
+  const tamperMismatches: string[] = [];
+  if (data.creatorUid && data.creatorUid !== record.creatorUid) {
+    tamperMismatches.push('creatorUid');
+  }
+  if (data.departmentId && data.departmentId !== record.departmentId) {
+    tamperMismatches.push('departmentId');
+  }
+  if (data.currentStatus && data.currentStatus !== record.currentStatus) {
+    tamperMismatches.push('currentStatus');
+  }
+  if (tamperMismatches.length > 0) {
+    recordSecurityEvent({
+      category: 'WORKFLOW',
+      action: 'WORKFLOW_CLIENT_TAMPER_DETECTED',
+      outcome: 'BLOCKED',
+      actorUid: ctx.uid,
+      departmentId: record.departmentId,
+      targetId: record.recordId,
+      reasonCode: 'CLIENT_PAYLOAD_MISMATCH',
+      correlationId,
+      detail: `Client supplied mismatched workflow fields (${tamperMismatches.join(', ')}) for ${data.module}/${record.recordId}`
+    });
+    res.status(409).json({
+      allowed: false,
+      code: 'CLIENT_PAYLOAD_MISMATCH',
+      error: `Workflow request payload does not match persisted record state (${tamperMismatches.join(', ')}); please refresh and retry`
+    });
+    return;
+  }
+
+  // Optimistic concurrency check on expectedVersion
+  if (data.expectedVersion !== undefined && data.expectedVersion !== record.version) {
+    res.status(409).json({
+      allowed: false,
+      code: 'VERSION_CONFLICT',
+      error: `Expected version ${data.expectedVersion}, but persisted record is at version ${record.version}`,
+      currentVersion: record.version
+    });
+    return;
+  }
+
+  // Load authoritative delegation record if delegationId was provided (never trust client delegation objects!)
+  let authoritativeDelegation: ActiveDelegation | null = null;
+  if (data.delegationId) {
+    const delLookup = await loadAuthoritativeDelegation(data.delegationId, ctx);
+    if (delLookup.status === 'UNAVAILABLE') {
+      res.status(503).json({
+        allowed: false,
+        code: 'DELEGATION_STORE_UNAVAILABLE',
+        error: delLookup.message
+      });
+      return;
+    }
+    if (delLookup.status === 'FOUND') {
+      authoritativeDelegation = delLookup.delegation;
+    }
+  }
+
+  const result = evaluateWorkflowTransition({
+    module: data.module,
+    recordId: record.recordId,
+    departmentId: record.departmentId,
+    currentStatus: record.currentStatus,
+    action: data.action,
+    creatorUid: record.creatorUid,
+    actor: ctx,
+    approvedByUids: record.approvedByUids,
+    requiredApprovers: record.requiredApprovers,
+    delegation: authoritativeDelegation,
+    delegateTargetUid: data.delegateTargetUid,
+    escalateToRole: data.escalateToRole,
+    reason: data.reason
+  });
+
+  if (!result.allowed) {
+    res.status(403).json(result);
+    return;
+  }
+
+  const shouldCommit = forceCommit || data.commit === true;
+  if (shouldCommit && result.nextStatus) {
+    const commitRes = await commitWorkflowTransitionToFirestore({
+      record,
+      module: data.module,
+      action: data.action,
+      nextStatus: result.nextStatus,
+      actor: ctx,
+      serverTimestampUtc: result.serverTimestampUtc,
+      reason: data.reason,
+      nextApprovedByUids: result.nextApprovedByUids
+    });
+    if (!commitRes.ok) {
+      res.status(commitRes.statusCode).json({
+        allowed: false,
+        code: commitRes.code,
+        error: commitRes.message
+      });
+      return;
+    }
+    const responseBody = {
+      ...result,
+      committed: true,
+      nextVersion: commitRes.nextVersion,
+      auditLogId: commitRes.auditLogId
+    };
+    if (idemCacheKey) {
+      workflowIdempotencyCache.set(idemCacheKey, {
+        status: 200,
+        body: responseBody,
+        expiresAt: nowMs + IDEMPOTENCY_TTL_MS
+      });
+    }
+    res.json(responseBody);
+    return;
+  }
+
+  const responseBody = {
+    ...result,
+    committed: false,
+    expectedNextVersion: record.version + 1,
+    authoritativeRecord: {
+      collection: record.collection,
+      version: record.version,
+      status: record.currentStatus,
+      departmentId: record.departmentId
+    }
+  };
+  if (idemCacheKey) {
+    workflowIdempotencyCache.set(idemCacheKey, {
+      status: 200,
+      body: responseBody,
+      expiresAt: nowMs + IDEMPOTENCY_TTL_MS
+    });
+  }
+  res.json(responseBody);
+}
 
 apiV1Router.post(
   '/workflows/transition',
   authorizeModule('approvals'),
-  (req: AuthenticatedRequest, res: Response) => {
-    const parsed = workflowTransitionSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ allowed: false, error: 'Invalid workflow transition request', issues: parsed.error.issues });
-      return;
-    }
-    const result = evaluateWorkflowTransition({
-      ...parsed.data,
-      actor: req.authContext!
-    });
-    if (!result.allowed) {
-      res.status(403).json(result);
-      return;
-    }
-    res.json(result);
+  async (req: AuthenticatedRequest, res: Response) => {
+    await handleAuthoritativeWorkflowTransition(req, res, false);
+  }
+);
+
+apiV1Router.post(
+  '/workflows/commit',
+  authorizeModule('approvals'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    await handleAuthoritativeWorkflowTransition(req, res, true);
   }
 );
 
@@ -703,6 +1023,7 @@ apiV1Router.post('/fleet/check-conflict', authorizeModule('fleet'), (req: Authen
 
 apiV1Router.post(
   '/exports/executive-dashboard',
+  exportLimiter,
   authorizeModule('dashboard'),
   authorizeAction('EXPORT'),
   async (req: AuthenticatedRequest, res: Response) => {
@@ -723,6 +1044,7 @@ apiV1Router.post(
         outcome: 'ALLOWED',
         actorUid: ctx.uid,
         departmentId: ctx.departmentId,
+        correlationId: (req as Request & { correlationId?: string }).correlationId,
         detail: `Exported executive dashboard workbook (sensitive=${canViewSensitive})`
       });
       const dateStr = new Date().toISOString().slice(0, 10);

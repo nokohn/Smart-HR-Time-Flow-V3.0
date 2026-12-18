@@ -1,6 +1,6 @@
 import { doc, runTransaction } from 'firebase/firestore';
 import { db } from '../firebase';
-import { apiFetch, createNotification, writeAuditLog } from '../services/firestoreService';
+import { apiFetch, createNotification } from '../services/firestoreService';
 import { computeEmployeeKpiProgress, MAX_KPI_MILESTONES, MAX_KPI_TARGET_ITEMS } from './employeeKpiTargets';
 import { buildWorkflowTransitionPayload } from './leaveTransaction';
 import type {
@@ -301,6 +301,16 @@ export async function approveOrRejectKpiCheckinAtomic(params: {
 }): Promise<{ nextStatus: KpiCheckinStatus }> {
   const { profile, checkin, decision, reviewerNotes } = params;
 
+  if (checkin.createdBy === profile.uid) {
+    throw new KpiCheckinTransactionError(
+      'SELF_APPROVAL_PROHIBITED',
+      'Maker-checker violation: employee cannot approve or review own KPI progress check-in'
+    );
+  }
+
+  const expectedVersion = checkin.version || 1;
+  const idempotencyKey = `kpic-${checkin.id}-v${expectedVersion}-${decision}`;
+
   const payload = buildWorkflowTransitionPayload({
     moduleKey: 'KPI',
     recordId: checkin.id,
@@ -308,6 +318,8 @@ export async function approveOrRejectKpiCheckinAtomic(params: {
     currentStatus: checkin.status,
     creatorUid: checkin.createdBy,
     decision,
+    expectedVersion,
+    idempotencyKey,
     reason: reviewerNotes
   });
 
@@ -319,6 +331,7 @@ export async function approveOrRejectKpiCheckinAtomic(params: {
     serverTimestampUtc?: string;
   }>('/api/v1/workflows/transition', profile, {
     method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(payload)
   });
 
@@ -345,6 +358,18 @@ export async function approveOrRejectKpiCheckinAtomic(params: {
       throw new KpiCheckinTransactionError(
         'KPI_CHECKIN_ALREADY_FINALIZED',
         `KPI progress check-in is already finalized (${freshCheckin.status})`
+      );
+    }
+    if (freshCheckin.createdBy === profile.uid) {
+      throw new KpiCheckinTransactionError(
+        'SELF_APPROVAL_PROHIBITED',
+        'Maker-checker violation: employee cannot approve own KPI progress check-in'
+      );
+    }
+    if ((freshCheckin.version || 1) !== expectedVersion) {
+      throw new KpiCheckinTransactionError(
+        'VERSION_CONFLICT',
+        'KPI progress check-in was modified concurrently; please refresh and retry'
       );
     }
 
@@ -378,29 +403,41 @@ export async function approveOrRejectKpiCheckinAtomic(params: {
       tx.update(planRef, updatedPlanFields);
     }
 
+    const nextVersion = (freshCheckin.version || 1) + 1;
     const checkinUpdate: Record<string, unknown> = {
       status: nextStatus,
       reviewedBy: profile.uid,
       reviewedAt: nowIso,
       updatedAt: nowIso,
-      version: (freshCheckin.version || 1) + 1
+      version: nextVersion
     };
     if (cleanReviewerNotes) {
       checkinUpdate.reviewerNotes = cleanReviewerNotes;
     }
 
     tx.update(checkinRef, checkinUpdate);
-  });
 
-  await writeAuditLog(
-    profile,
-    `KPI_CHECKIN_${nextStatus}`,
-    'KPI_CHECKIN',
-    checkin.id,
-    'SUCCESS',
-    `${checkin.cycleLabel} · ${checkin.proposedAttainmentPercent}% attainment / ${checkin.proposedMilestoneProgressPercent}% milestones`,
-    checkin.departmentId
-  ).catch(() => {});
+    // Atomic audit log write inside the same transaction
+    const auditId = `aud-kpic-${checkin.id}-v${nextVersion}-${Date.now()}`
+      .replace(/[^a-zA-Z0-9_\-]/g, '_')
+      .slice(0, 120);
+    const auditRef = doc(db, 'audit_logs', auditId);
+    tx.set(auditRef, {
+      id: auditId,
+      organizationId: 'LHSE',
+      departmentId: freshCheckin.departmentId,
+      actorUid: profile.uid,
+      actorEmail: profile.email,
+      actorRole: profile.roleTemplate,
+      action: `KPI_CHECKIN_${nextStatus}`,
+      resourceType: 'KPI_CHECKIN',
+      resourceId: checkin.id,
+      outcome: 'SUCCESS',
+      detail: `${freshCheckin.cycleLabel} · ${freshCheckin.proposedAttainmentPercent}% attainment / ${freshCheckin.proposedMilestoneProgressPercent}% milestones (v${nextVersion})`,
+      createdAt: nowIso,
+      createdBy: profile.uid
+    });
+  });
 
   if (checkin.linkedUserId) {
     await createNotification(

@@ -231,7 +231,7 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
   let profile: UserProfile;
   if (!snap.exists()) {
     const roleTemplate: RoleTemplate = isBootstrapAdmin ? 'SUPER_ADMIN' : 'EMPLOYEE_USER';
-    const readOnlyOnboardingModules: MainModuleId[] = ['hub', 'dashboard', 'hrm', 'documents', 'portal'];
+    const readOnlyOnboardingModules: MainModuleId[] = ['hub', 'portal'];
     profile = {
       uid: currentUser.uid,
       organizationId: 'LHSE',
@@ -266,7 +266,7 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
         ...profile,
         departmentScopes: [],
         canViewSensitive: false,
-        allowedModules: ['hub', 'dashboard', 'hrm', 'documents', 'portal']
+        allowedModules: ['hub', 'portal']
       };
     } else {
       const roleDefaults = ROLE_MODULE_MATRIX[profile.roleTemplate] || [];

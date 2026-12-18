@@ -72,7 +72,21 @@ export const KpiCheckinReviewModal: React.FC<KpiCheckinReviewModalProps> = ({
       onClose();
     } catch (err) {
       if (err instanceof KpiCheckinTransactionError) {
-        pushToast('error', err.message);
+        const msg =
+          err.code === 'VERSION_CONFLICT'
+            ? isLo
+              ? 'ຂໍ້ມູນຖືກອັບເດດຈາກຜູ້ອື່ນແລ້ວ — ກະລຸນາໂຫຼດຄືນແລ້ວລອງໃໝ່'
+              : 'Record was updated concurrently — please refresh and retry'
+            : err.code === 'MAKER_CHECKER_VIOLATION'
+            ? isLo
+              ? 'ຫຼັກການ Maker-Checker: ບໍ່ສາມາດອະນຸມັດລາຍງານ KPI ຂອງຕົນເອງໄດ້'
+              : 'Maker-checker violation: you cannot approve your own KPI check-in'
+            : err.code === 'ALREADY_FINALIZED'
+            ? isLo
+              ? 'ລາຍງານຄວາມຄືບໜ້າ KPI ນີ້ຖືກດຳເນີນການສຳເລັດແລ້ວ'
+              : 'This KPI check-in has already been finalized'
+            : err.message;
+        pushToast('error', msg);
       } else {
         pushToast(
           'error',

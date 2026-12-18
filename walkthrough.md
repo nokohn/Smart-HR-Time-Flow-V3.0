@@ -1,29 +1,35 @@
-# Smart-HR-Time Flow V3.1.1 — Security Hardened Walkthrough
+# Smart-HR-Time Flow V3.2.0 — Security & Production-Readiness Walkthrough
 
 # Security Summary
 
-During the upgrade of Smart-HR-Time Flow from V3.1.0 to **V3.1.1 Security Hardened** for Lao State Enterprise Holding (LHSE · ລັດວິສາຫະກິດຖືຮຸ້ນລາວ) on Firebase AI Studio Starter Tier (`algebraic-lambda-2szp9`), all remaining authentication, workflow, API header, storage, and atomic transaction gaps were resolved while preserving all bilingual Lao/English UI modules and the LHSE No-Overtime policy:
+During the controlled upgrade of Smart-HR-Time Flow from V3.1.1 to **V3.2.0** for Lao State Enterprise Holding (LHSE · ລັດວິສາຫະກິດຖືຮຸ້ນລາວ), all 8 critical, high, and medium architectural security gaps (`V32-001` through `V32-008`) were remediated without recreating the application or altering LHSE's 17 enterprise modules, 13 RBAC role templates, Lao/English bilingual UI, No-Overtime policy, or 96 employee records:
 
-- **Read-Only Onboarding & Real-Time Revocation Without IAM**: Unknown verified Google logins auto-onboard strictly as read-only `'UNASSIGNED'` `EMPLOYEE_USER` profiles (`departmentScopes: []`, `canViewSensitive: false`) across `src/services/firestoreService.ts`, `server/middleware/auth.ts`, `src/features/admin/SystemAdminModule.tsx`, and `firestore.rules`. Server Firestore REST profile caching was tightened to `5,000 ms`, paired with real-time client `onSnapshot` listeners in `src/App.tsx` on `users/{uid}` (account status & `tokenVersion`) and `user_access_logs/{sessionId}` for instant suspension and session revocation.
-- **Hardened Firestore Rules & Department-Scoped Storage Rules**: Updated and deployed `firestore.rules` with `isAssignedActiveUser()`, `isExecutiveUser()` inbox parity, `'UNASSIGNED'` onboarding clamps on self-creation, delegation self-target guards (`delegatorUid != delegateUid`), maker-checker & terminal state locks, and numeric `leave_balances` bounds. Hardened `storage.rules` to restrict reads/writes to `/lhse/{departmentId}/{domain}/{fileName}` with official department/domain allowlists, safe filenames, allowed MIME/10 MB upload limits, and strict `ownerUid`/`departmentId` metadata bindings.
-- **Strict Content Security Policy & Scoped API Protections**: Enabled explicit Helmet CSP headers in `server.ts` compatible with AI Studio preview (`frame-ancestors`, `xFrameOptions: false`), Firebase Auth popups, Google Fonts, and Google Maps; narrowed the `16 MB` JSON parser limit strictly to `/api/v1/imports/parse` (`2 MB` global default); added stackless `/api` error handling; and enforced `authorizeAction('CREATE')` on `/api/v1/attendance/qr-verify` and `/api/v1/attendance/gps-verify`.
-- **Unified Approval Inbox Fix & Atomic Leave Transactions**: Fixed `src/features/portal/UnifiedPortalAndInbox.tsx` to send the exact Zod schema (`module`, `recordId`, `departmentId`, `currentStatus`, `creatorUid`, `action`) to `/api/v1/workflows/transition` and routed `LEAVE` decisions in both Unified Inbox and `AttendanceTimeModule.tsx` through `src/utils/leaveTransaction.ts` (`approveOrRejectLeaveAtomic`), executing a server workflow check followed by an atomic Firestore `runTransaction` deducting `leave_balances` and updating `leave_requests`. Attendance verification flows now propagate `serverTimestampUtc` and disable mutating controls for `'UNASSIGNED'` users.
+- **Server-Authoritative Workflows & Atomic Commits (`V32-001`)**: Added `server/services/workflowRecordLoader.ts` so `POST /api/v1/workflows/transition` and `POST /api/v1/workflows/commit` fetch authoritative record state and active delegations directly from Firestore instead of trusting client payloads. Client payload mismatches return HTTP `409 CLIENT_PAYLOAD_MISMATCH`, stale versions return `409 VERSION_CONFLICT`, and commits apply `updateTime` preconditions with atomic `audit_logs` recording.
+- **Fail-Closed Authentication, Onboarding Isolation & Clean Logout (`V32-003`, `V32-007`)**: Refactored `server/middleware/auth.ts` to use a discriminated `ProfileLookupResult` (`FOUND` | `CONFIRMED_NOT_FOUND` | `UNAVAILABLE` | `FORBIDDEN` | `INVALID`) that fails closed with HTTP `503`/`403` on backend errors, disables production bootstrap admin unless `LHSE_ALLOW_BOOTSTRAP_ADMIN=true` and `404` is confirmed, and guards test hooks against production invocation. Restricted `UNASSIGNED` users to `['hub', 'portal']`, gated 15 org-wide Firestore directories behind `isAssignedActiveUser()`, added `clearAllEnterpriseState()` on logout/suspension/revocation in `src/App.tsx`, and added honest Firestore connection classification (`HEALTHY` | `ACCESS_DENIED` | `NOT_CONFIGURED` | `UNAVAILABLE`) with email PII stripped from logs.
+- **Fail-Closed Storage Rules & Hardened Firestore Rules (`V32-002`, `V32-004`)**: Rewrote `storage.rules` to require verified active custom claims (`lhseStatus == 'ACTIVE'`, valid role, assigned department), disabled directory listing and metadata overwrites, and removed legacy `resource == null`, missing-metadata, and hardcoded email bypasses. Extended `firestore.rules` with `isValidLeaveRequest`, `isValidLeaveBalance` (accounting invariant `opening + accrued - used == remaining` and `version` increment), `isValidAttendanceEvent`, `isValidQrSession`, and department immutability. Both rule files and 3 new composite indexes (`firestore.indexes.json`) remain **staged locally and NOT live-deployed** pending explicit LHSE approval.
+- **Atomic Leave & KPI Check-In Transactions (`V32-004`)**: Added `resolveLeaveYearStrict()` in `src/utils/leaveTransaction.ts` to reject cross-year leave spans (`LEAVE_CROSS_YEAR_POLICY_REQUIRED`), enforced balance invariants, version guards, maker-checker checks, and moved `audit_logs` inside Firestore `runTransaction` for both Leave (`leaveTransaction.ts`) and KPI Check-Ins (`kpiCheckins.ts`), paired with `busyItemIds` double-submit locking in `UnifiedPortalAndInbox.tsx`.
+- **Durable QR Attendance Replay Defense, Strict CORS/CSP & Hardened Excel Parsing (`V32-005`, `V32-006`, `V32-008`)**: Enforced `QR_SESSION_SECRET >= 32` chars in production (`503` fail-closed), added Firestore-backed `qr_sessions` consumption surviving restarts with department/shared `VTE-HQ` kiosk eligibility (`server/security/qrSessionStore.ts`), removed `*.run.app` wildcards from CORS and production CSP (`403 CORS_ORIGIN_DENIED` on disallowed `OPTIONS`), switched `npm start` to `node --experimental-strip-types server.ts`, added `/api/v1/ready`, JSON `404`, and `X-Correlation-Id`, and hardened `server/imports/excelParser.ts` with column/cell/timeout bounds and formula-injection neutralization.
 
 ## PoC Verification
 
-All automated security, regression, typecheck, lint, build, and runtime smoke checks executed and passed after the final code modifications:
+All automated security, regression, static lint, typecheck, production build, and live production server smoke checks executed and passed on `2026-12-18 (UTC)`:
 
-1. **Firestore Security Rules Lint & Live Deployment**:
-   - `npx eslint firestore.rules` → Exit `0` (**0 errors, 0 warnings**)
-   - `rpc_action` (`fax.DeployRules` on `algebraic-lambda-2szp9`) → **Succeeded**
-2. **Automated Security & Unit Test Suite (`npm test`)**:
-   - **7/7** test files passed, **86/86** tests passed (`tests/security/v31Remediation.test.ts`: 22/22, `tests/security/restrictedAndAuth.test.ts`: 7/7, `tests/unit/enterprise.test.ts`: 41/41, `tests/unit/leavePolicyMatrix.test.ts`: 5/5, `tests/unit/governanceModules.test.ts`: 5/5, `tests/unit/kpiReportAnalytics.test.ts`: 4/4, `tests/unit/executiveExcelExport.test.ts`: 2/2).
-3. **TypeScript & Production Bundle Verification**:
-   - `npx tsc --noEmit` (`lint_applet`) → **0 errors**
-   - `vite build` (`compile_applet`) → **Succeeded** (`2,826` modules transformed; `dist/index.html` verified free of inline scripts)
-4. **Live Server Runtime & Header Smoke Checks (`127.0.0.1:3000`)**:
-   - `GET /api/v1/health` → `{"status":"OK","service":"smart-hr-time-flow-api","version":"3.1.1","timezone":"Asia/Vientiane","noOvertimePolicy":true}`
-   - Unauthenticated `POST /api/v1/workflows/transition` → `HTTP 401`
-   - `GET /` response headers confirmed active `Content-Security-Policy` (`frame-ancestors 'self' https://aistudio.google.com https://*.googleusercontent.com https://*.run.app`), `Cross-Origin-Opener-Policy: same-origin-allow-popups`, `Referrer-Policy: strict-origin-when-cross-origin`, and no blocking `X-Frame-Options: SAMEORIGIN`.
-5. **Release Status**:
-   - Marked **Staging Ready — Pending Staging UAT Sign-Off** (`DEPLOYMENT_GUIDE.md` & `KNOWN_ISSUES.md`).
+1. **Firestore Security Rules Static Lint**:
+   - `npx eslint firestore.rules` -> Exit `0` (**0 errors, 0 warnings**).
+2. **TypeScript Compilation**:
+   - `npm run lint` (`tsc --noEmit`) -> Exit `0` (**0 errors**).
+3. **Automated Security & Unit Suite (`npm test`)**:
+   - **114 passed | 0 failed | 1 skipped** across 12 files in `12.81s`, including **15/15** V3.2 security hardening proofs (`tests/security/v32SecurityHardening.test.ts`) and **4/4** full **13-role RBAC matrix**, anti-header-spoofing, `SUSPENDED`/`INVITED` denial, Executive Excel formula-injection sanitization & payroll redaction, and bilingual Lao/English coverage proofs (`tests/security/rbac13RolesMatrix.test.ts`).
+4. **Production Frontend Build**:
+   - `npm run build` (`vite build`) -> Exit `0` (`2.84s`, 2,832 modules transformed).
+5. **Live Production Server Smoke Test (`NODE_ENV=production PORT=3199 node --experimental-strip-types server.ts`)**:
+   - `GET /api/v1/health` -> HTTP `200` (`version: "3.2.0"`, `noOvertimePolicy: true`)
+   - `GET /api/v1/ready` -> HTTP `200` (`status: "READY"`)
+   - `GET /api/unknown` -> HTTP `404` JSON (`code: "NOT_FOUND"` + `X-Correlation-Id`)
+   - `OPTIONS /api/v1/health` (`Origin: https://evil.run.app`) -> HTTP `403` (`code: "CORS_ORIGIN_DENIED"`)
+   - `GET /` -> HTTP `200` `text/html`
+6. **Honest `BLOCKED / NOT_TESTED` Disclosure**:
+   - **Firestore Local Emulator Suite** (`tests/security/firestoreRules.emulator.test.ts`): `BLOCKED` (`java: not found` in container; must execute in Java 17+ CI/staging).
+   - **Storage Custom Claims & Emulator**: `NOT_TESTED` (Starter Tier lacks IAM `setCustomUserClaims`; `storage.rules` fails closed by design).
+   - **Physical ZKTeco K50 Device Sync**: `NOT_TESTED` (no physical hardware in container).
+   - **Live Firebase Rules/Indexes Deployment**: **HOLD — AWAITING EXPLICIT LHSE APPROVAL**.
