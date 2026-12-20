@@ -2,6 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   UserCheck,
+  Contact,
   Bell,
   BellRing,
   Volume2,
@@ -31,6 +32,7 @@ import type {
   UserProfile
 } from '../types/enterprise';
 import { Drawer, SearchBox, StatusBadge } from '../components/ui';
+import { LhseLogo } from '../components/brand/LhseLogo';
 import { SmartNoticeAudioSettingsPanel } from '../components/ui/SmartNoticeAudioSettingsPanel';
 import { HRM_SUBMODULE_ICONS, MAIN_MODULE_ICONS } from '../config/moduleIcons';
 import { formatDepartmentCode, formatVientianeDateTime } from '../services/firestoreService';
@@ -53,6 +55,7 @@ import {
 export const HRM_SUBMODULES: Array<{ id: HrmSubmoduleId }> = [
   { id: 'hr-overview' },
   { id: 'employees' },
+  { id: 'personal-profile' },
   { id: 'employee-import' },
   { id: 'departments' },
   { id: 'org-chart' },
@@ -153,7 +156,9 @@ export const AppShell: React.FC<{
     });
   }, []);
 
-  const visibleModules = MODULE_IDS.filter((id) => id === 'hub' || profile.allowedModules.includes(id));
+  const visibleModules = MODULE_IDS.filter(
+    (id) => id === 'hub' || profile.allowedModules.includes(id)
+  );
   const systemUnreadCount = notifications.filter((n) => !n.isRead).length;
   const activityUnreadCount = smartFeed.filter((item) => !item.isRead).length;
   const unreadCount = systemUnreadCount + activityUnreadCount;
@@ -264,8 +269,8 @@ export const AppShell: React.FC<{
       >
         <div className="h-14 px-3 flex items-center justify-between border-b border-white/15">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#2196D3] to-[#0755AD] ring-1 ring-white/25 shadow-sm flex items-center justify-center shrink-0">
-              <Building2 className="w-4 h-4 text-white shrink-0" />
+            <div className="w-9 h-9 rounded-full bg-white ring-1 ring-white/40 shadow-sm flex items-center justify-center shrink-0 p-0.5">
+              <LhseLogo size={32} />
             </div>
             {!sidebarCollapsed && (
               <div className="min-w-0">
@@ -304,8 +309,8 @@ export const AppShell: React.FC<{
           <aside className="w-72 bg-gradient-to-b from-[#091D3A] via-[#0B2447] to-[#081A33] text-white flex flex-col h-full">
             <div className="h-14 px-4 flex items-center justify-between border-b border-white/10">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#2196D3] to-[#0755AD] ring-1 ring-white/25 flex items-center justify-center shrink-0">
-                  <Building2 className="w-4 h-4 text-white" />
+                <div className="w-9 h-9 rounded-full bg-white ring-1 ring-white/40 shadow-sm flex items-center justify-center shrink-0 p-0.5">
+                  <LhseLogo size={32} />
                 </div>
                 <span className="font-bold text-sm">{t('app.name')}</span>
               </div>
@@ -447,6 +452,21 @@ export const AppShell: React.FC<{
                       <span>{units.find((u) => u.departmentId === profile.departmentId)?.[lang === 'lo' ? 'nameLo' : 'nameEn'] || formatDepartmentCode(profile.departmentId)}</span>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      if (profile.allowedModules.includes('hrm')) {
+                        onNavigate('hrm', 'personal-profile');
+                      } else {
+                        onNavigate('personal-profile');
+                      }
+                    }}
+                    className="w-full text-left px-2.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                  >
+                    <Contact className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
+                    <span>{t('modules.personal-profile')}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {

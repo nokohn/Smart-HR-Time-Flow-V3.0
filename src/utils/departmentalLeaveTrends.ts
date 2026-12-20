@@ -11,7 +11,7 @@ import type {
 } from '../types/enterprise';
 
 export type LeaveTrendGranularity = 'MONTHLY' | 'QUARTERLY';
-export type LeaveTrendMetricMode = 'CUMULATIVE_RATE' | 'PERIOD_DAYS';
+export type LeaveTrendMetricMode = 'CUMULATIVE_RATE' | 'PERIOD_DAYS' | 'REQUEST_COUNT';
 export type LeavePaceTier = 'HIGH_USAGE' | 'ON_PACE' | 'UNDER_UTILIZED' | 'NO_DATA';
 
 export interface LeaveTrendDepartmentSeries {
@@ -22,12 +22,16 @@ export interface LeaveTrendDepartmentSeries {
   headcount: number;
   annualEntitledDays: number;
   ytdUsedDays: number;
+  periodTotalDays: number;
+  requestCount: number;
   pendingDays: number;
   remainingDays: number;
   ytdUtilizationPct: number;
   latestPeriodDays: number;
   previousPeriodDays: number;
   deltaDays: number;
+  peakPeriodLabel: string | null;
+  peakPeriodDays: number;
   paceTier: LeavePaceTier;
 }
 
@@ -37,6 +41,7 @@ export interface LeaveTrendPeriodPoint {
   fullLabel: string;
   orgRatePct: number;
   orgPeriodDays: number;
+  orgPeriodRequests: number;
   orgCumulativeDays: number;
   paceBenchmarkPct: number;
   [deptCode: string]: string | number;
@@ -45,6 +50,7 @@ export interface LeaveTrendPeriodPoint {
 export interface DepartmentalLeaveTrendResult {
   year: number;
   availableYears: number[];
+  leaveTypeId: string;
   granularity: LeaveTrendGranularity;
   metricMode: LeaveTrendMetricMode;
   points: LeaveTrendPeriodPoint[];
@@ -52,12 +58,22 @@ export interface DepartmentalLeaveTrendResult {
   summary: {
     orgYtdUtilizationPct: number;
     totalUsedDays: number;
+    totalPeriodDays: number;
+    totalRequests: number;
     totalEntitledDays: number;
     totalPendingDays: number;
+    avgDaysPerPeriod: number;
     peakPeriodLabel: string | null;
     peakPeriodDays: number;
+    latestActivePeriodLabel: string | null;
+    latestActivePeriodDays: number;
+    previousPeriodDays: number;
+    momDeltaDays: number | null;
+    momDeltaPct: number | null;
     highestDeptCode: string | null;
     highestDeptRatePct: number | null;
+    topVolumeDeptCode: string | null;
+    topVolumeDeptDays: number;
     highUsageDeptCount: number;
     underUtilizedDeptCount: number;
   };
@@ -137,6 +153,7 @@ export function buildDepartmentalLeaveTrends(params: {
   leaveBalances: ReadonlyArray<LeaveBalanceRecord>;
   selectedDepartment?: string;
   selectedYear?: number;
+  leaveTypeId?: string;
   granularity?: LeaveTrendGranularity;
   metricMode?: LeaveTrendMetricMode;
   includePending?: boolean;
@@ -150,12 +167,15 @@ export function buildDepartmentalLeaveTrends(params: {
     leaveRequests,
     leaveBalances,
     selectedDepartment = 'ALL',
+    leaveTypeId = 'ALL',
     granularity = 'MONTHLY',
     metricMode = 'CUMULATIVE_RATE',
     includePending = false,
     lang,
     fallbackYear = new Date().getFullYear()
   } = params;
+
+  const isLeaveTypeFiltered = Boolean(leaveTypeId && leaveTypeId !== 'ALL');
 
   // Discover available years from requests and balances
   const yearSet = new Set<number>();
@@ -224,7 +244,9 @@ export function buildDepartmentalLeaveTrends(params: {
   });
 
   // Compute default annual entitlement per employee from configured active leave types
-  const activeLeaveTypes = leaveTypes.filter((lt) => lt.status !== 'ARCHIVED');
+  const activeLeaveTypes = leaveTypes.filter(
+    (lt) => lt.status !== 'ARCHIVED' && (!isLeaveTypeFiltered || lt.id === leaveTypeId)
+  );
   const configuredPerEmployeeDays = activeLeaveTypes.reduce(
     (sum, lt) => sum + Math.max(0, Number(lt.annualEntitlementDays) || 0),
     0
@@ -238,6 +260,7 @@ export function buildDepartmentalLeaveTrends(params: {
 
   leaveBalances.forEach((bal) => {
     if (bal.year !== year) return;
+    if (isLeaveTypeFiltered && bal.leaveTypeId !== leaveTypeId) return;
     const key = normalizeDepartmentKey(bal.departmentId) || empDeptMap.get(bal.employeeId) || '';
     if (!key || !deptRegistry.has(key)) return;
     if (!activeEmpsByDept.has(key)) activeEmpsByDept.set(key, new Set());
@@ -252,19 +275,24 @@ export function buildDepartmentalLeaveTrends(params: {
     empUsedFromBalances.set(empKey, (empUsedFromBalances.get(empKey) || 0) + (Number(bal.used) || 0));
   });
 
-  // Bucket leave request days by department and month (1..12)
+  // Bucket leave request days and request counts by department and period (month 1..12 or quarter 1..4)
   const periodCount = granularity === 'QUARTERLY' ? 4 : 12;
   const approvedDaysByDeptPeriod = new Map<string, number[]>();
   const pendingDaysByDeptPeriod = new Map<string, number[]>();
+  const approvedReqsByDeptPeriod = new Map<string, number[]>();
+  const pendingReqsByDeptPeriod = new Map<string, number[]>();
   const approvedDaysByEmp = new Map<string, number>();
   const pendingDaysByDept = new Map<string, number>();
 
   deptRegistry.forEach((_meta, key) => {
     approvedDaysByDeptPeriod.set(key, Array(periodCount).fill(0));
     pendingDaysByDeptPeriod.set(key, Array(periodCount).fill(0));
+    approvedReqsByDeptPeriod.set(key, Array(periodCount).fill(0));
+    pendingReqsByDeptPeriod.set(key, Array(periodCount).fill(0));
   });
 
   leaveRequests.forEach((req) => {
+    if (isLeaveTypeFiltered && req.leaveTypeId !== leaveTypeId) return;
     const parsed = parseIsoYearMonth(req.startDate || req.createdAt);
     if (!parsed || parsed.year !== year) return;
     const key = normalizeDepartmentKey(req.departmentId) || empDeptMap.get(req.employeeId) || '';
@@ -280,20 +308,30 @@ export function buildDepartmentalLeaveTrends(params: {
 
     if (req.status === 'APPROVED') {
       approvedDaysByDeptPeriod.get(key)![bucketIdx] += days;
+      approvedReqsByDeptPeriod.get(key)![bucketIdx] += 1;
       const empKey = `${key}|${req.employeeId}`;
       approvedDaysByEmp.set(empKey, (approvedDaysByEmp.get(empKey) || 0) + days);
     } else if (PENDING_STATUSES.has(req.status)) {
       pendingDaysByDept.set(key, (pendingDaysByDept.get(key) || 0) + days);
       if (includePending) {
         pendingDaysByDeptPeriod.get(key)![bucketIdx] += days;
+        pendingReqsByDeptPeriod.get(key)![bucketIdx] += 1;
       }
     }
   });
+
+  const getPeriodFullLabel = (idx: number) =>
+    granularity === 'QUARTERLY'
+      ? lang === 'lo'
+        ? `ໄຕມາດ ${idx + 1} / ${year}`
+        : `Q${idx + 1} ${year}`
+      : `${lang === 'lo' ? MONTH_FULL_LO[idx] : MONTH_FULL_EN[idx]} ${year}`;
 
   // Compute entitlement pool and balance-reconciled YTD days per department
   const rawSeries: Array<
     Omit<LeaveTrendDepartmentSeries, 'color'> & {
       periodDays: number[];
+      periodRequests: number[];
       cumulativeDays: number[];
       cumulativeRates: number[];
     }
@@ -320,7 +358,13 @@ export function buildDepartmentalLeaveTrends(params: {
 
     const appBuckets = approvedDaysByDeptPeriod.get(key) || Array(periodCount).fill(0);
     const pendBuckets = pendingDaysByDeptPeriod.get(key) || Array(periodCount).fill(0);
+    const appReqBuckets = approvedReqsByDeptPeriod.get(key) || Array(periodCount).fill(0);
+    const pendReqBuckets = pendingReqsByDeptPeriod.get(key) || Array(periodCount).fill(0);
+
     const periodDays = appBuckets.map((val, idx) => round1(val + pendBuckets[idx]));
+    const periodRequests = appReqBuckets.map((val, idx) => val + pendReqBuckets[idx]);
+    const periodTotalDays = round1(periodDays.reduce((sum, v) => sum + v, 0));
+    const requestCount = periodRequests.reduce((sum, v) => sum + v, 0);
 
     // Distribute balance-only historical usage (without dated requests) into period 0 baseline so cumulative rate stays reconciled
     const cumulativeDays: number[] = [];
@@ -340,8 +384,16 @@ export function buildDepartmentalLeaveTrends(params: {
     const ytdUtilizationPct =
       annualEntitledDays > 0 ? round1((ytdUsedDays / annualEntitledDays) * 100) : 0;
 
-    // Identify latest non-zero period (or last period) for period-over-period delta
+    // Identify latest non-zero period (or last period) and peak period for this department
     let lastActiveIdx = periodCount - 1;
+    let deptPeakIdx = -1;
+    let deptPeakDays = 0;
+    for (let i = 0; i < periodCount; i++) {
+      if (periodDays[i] > deptPeakDays) {
+        deptPeakDays = periodDays[i];
+        deptPeakIdx = i;
+      }
+    }
     for (let i = periodCount - 1; i >= 0; i--) {
       if (periodDays[i] > 0) {
         lastActiveIdx = i;
@@ -359,14 +411,19 @@ export function buildDepartmentalLeaveTrends(params: {
       headcount,
       annualEntitledDays: round1(annualEntitledDays),
       ytdUsedDays,
+      periodTotalDays,
+      requestCount,
       pendingDays,
       remainingDays,
       ytdUtilizationPct,
       latestPeriodDays,
       previousPeriodDays,
       deltaDays,
+      peakPeriodLabel: deptPeakIdx >= 0 ? getPeriodFullLabel(deptPeakIdx) : null,
+      peakPeriodDays: round1(deptPeakDays),
       paceTier: classifyLeavePace(ytdUtilizationPct, annualEntitledDays, headcount),
       periodDays,
+      periodRequests,
       cumulativeDays,
       cumulativeRates
     });
@@ -388,23 +445,30 @@ export function buildDepartmentalLeaveTrends(params: {
     headcount: s.headcount,
     annualEntitledDays: s.annualEntitledDays,
     ytdUsedDays: s.ytdUsedDays,
+    periodTotalDays: s.periodTotalDays,
+    requestCount: s.requestCount,
     pendingDays: s.pendingDays,
     remainingDays: s.remainingDays,
     ytdUtilizationPct: s.ytdUtilizationPct,
     latestPeriodDays: s.latestPeriodDays,
     previousPeriodDays: s.previousPeriodDays,
     deltaDays: s.deltaDays,
+    peakPeriodLabel: s.peakPeriodLabel,
+    peakPeriodDays: s.peakPeriodDays,
     paceTier: s.paceTier
   }));
 
   const totalEntitledDays = round1(rawSeries.reduce((s, d) => s + d.annualEntitledDays, 0));
   const totalUsedDays = round1(rawSeries.reduce((s, d) => s + d.ytdUsedDays, 0));
+  const totalPeriodDays = round1(rawSeries.reduce((s, d) => s + d.periodTotalDays, 0));
+  const totalRequests = rawSeries.reduce((s, d) => s + d.requestCount, 0);
   const totalPendingDays = round1(rawSeries.reduce((s, d) => s + d.pendingDays, 0));
 
   // Build period-by-period chart points
   const points: LeaveTrendPeriodPoint[] = [];
   let peakPeriodLabel: string | null = null;
   let peakPeriodDays = 0;
+  let latestActiveIdx = -1;
 
   for (let i = 0; i < periodCount; i++) {
     const label =
@@ -413,20 +477,20 @@ export function buildDepartmentalLeaveTrends(params: {
         : lang === 'lo'
         ? MONTH_LABELS_LO[i]
         : MONTH_LABELS_EN[i];
-    const fullLabel =
-      granularity === 'QUARTERLY'
-        ? lang === 'lo'
-          ? `ໄຕມາດ ${i + 1} / ${year}`
-          : `Q${i + 1} ${year}`
-        : `${lang === 'lo' ? MONTH_FULL_LO[i] : MONTH_FULL_EN[i]} ${year}`;
+    const fullLabel = getPeriodFullLabel(i);
     const periodKey =
       granularity === 'QUARTERLY' ? `${year}-Q${i + 1}` : `${year}-${String(i + 1).padStart(2, '0')}`;
 
     const orgPeriodDays = round1(rawSeries.reduce((sum, d) => sum + d.periodDays[i], 0));
+    const orgPeriodRequests = rawSeries.reduce((sum, d) => sum + d.periodRequests[i], 0);
     const orgCumulativeDays = round1(rawSeries.reduce((sum, d) => sum + d.cumulativeDays[i], 0));
     const orgRatePct =
       totalEntitledDays > 0 ? round1((orgCumulativeDays / totalEntitledDays) * 100) : 0;
     const paceBenchmarkPct = round1(((i + 1) / periodCount) * 100);
+
+    if (orgPeriodDays > 0 || orgPeriodRequests > 0) {
+      latestActiveIdx = i;
+    }
 
     if (orgPeriodDays > peakPeriodDays) {
       peakPeriodDays = orgPeriodDays;
@@ -439,13 +503,20 @@ export function buildDepartmentalLeaveTrends(params: {
       fullLabel,
       orgRatePct,
       orgPeriodDays,
+      orgPeriodRequests,
       orgCumulativeDays,
       paceBenchmarkPct
     };
 
     rawSeries.forEach((d) => {
       pt[d.departmentCode] =
-        metricMode === 'CUMULATIVE_RATE' ? d.cumulativeRates[i] : d.periodDays[i];
+        metricMode === 'CUMULATIVE_RATE'
+          ? d.cumulativeRates[i]
+          : metricMode === 'REQUEST_COUNT'
+          ? d.periodRequests[i]
+          : d.periodDays[i];
+      pt[`days_${d.departmentCode}`] = d.periodDays[i];
+      pt[`req_${d.departmentCode}`] = d.periodRequests[i];
     });
 
     points.push(pt);
@@ -457,9 +528,29 @@ export function buildDepartmentalLeaveTrends(params: {
   const ratedDepts = departmentSeries.filter((d) => d.annualEntitledDays > 0 && d.headcount > 0);
   const highestDept = ratedDepts[0] || null;
 
+  const sortedByVolume = [...departmentSeries].sort(
+    (a, b) => b.periodTotalDays - a.periodTotalDays || b.requestCount - a.requestCount
+  );
+  const topVolumeDept = sortedByVolume[0] && sortedByVolume[0].periodTotalDays > 0 ? sortedByVolume[0] : null;
+
+  const activePeriodsCount = latestActiveIdx >= 0 ? latestActiveIdx + 1 : 0;
+  const avgDaysPerPeriod = activePeriodsCount > 0 ? round1(totalPeriodDays / activePeriodsCount) : 0;
+
+  const latestActivePoint = latestActiveIdx >= 0 ? points[latestActiveIdx] : null;
+  const previousPoint = latestActiveIdx > 0 ? points[latestActiveIdx - 1] : null;
+  const latestActivePeriodDays = latestActivePoint ? latestActivePoint.orgPeriodDays : 0;
+  const previousPeriodDays = previousPoint ? previousPoint.orgPeriodDays : 0;
+  const momDeltaDays =
+    latestActivePoint && previousPoint ? round1(latestActivePeriodDays - previousPeriodDays) : null;
+  const momDeltaPct =
+    momDeltaDays !== null && previousPeriodDays > 0
+      ? round1((momDeltaDays / previousPeriodDays) * 100)
+      : null;
+
   return {
     year,
     availableYears,
+    leaveTypeId: isLeaveTypeFiltered ? leaveTypeId : 'ALL',
     granularity,
     metricMode,
     points,
@@ -467,12 +558,22 @@ export function buildDepartmentalLeaveTrends(params: {
     summary: {
       orgYtdUtilizationPct,
       totalUsedDays,
+      totalPeriodDays,
+      totalRequests,
       totalEntitledDays,
       totalPendingDays,
+      avgDaysPerPeriod,
       peakPeriodLabel,
       peakPeriodDays,
+      latestActivePeriodLabel: latestActivePoint ? latestActivePoint.fullLabel : null,
+      latestActivePeriodDays,
+      previousPeriodDays,
+      momDeltaDays,
+      momDeltaPct,
       highestDeptCode: highestDept ? highestDept.departmentCode : null,
       highestDeptRatePct: highestDept ? highestDept.ytdUtilizationPct : null,
+      topVolumeDeptCode: topVolumeDept ? topVolumeDept.departmentCode : null,
+      topVolumeDeptDays: topVolumeDept ? topVolumeDept.periodTotalDays : 0,
       highUsageDeptCount: departmentSeries.filter((d) => d.paceTier === 'HIGH_USAGE').length,
       underUtilizedDeptCount: departmentSeries.filter((d) => d.paceTier === 'UNDER_UTILIZED').length
     }

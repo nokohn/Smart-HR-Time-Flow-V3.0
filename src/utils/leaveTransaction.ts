@@ -1,5 +1,3 @@
-import { doc, runTransaction } from 'firebase/firestore';
-import { db } from '../firebase';
 import { apiFetch } from '../services/firestoreService';
 import type {
   LeaveBalanceRecord,
@@ -24,7 +22,7 @@ export class LeaveTransactionError extends Error {
 
 export interface AtomicLeaveDeductionInput {
   request: LeaveRequestRecord;
-  existingBalance?: Partial<LeaveBalanceRecord> & { createdAt?: string } | null;
+  existingBalance?: (Partial<LeaveBalanceRecord> & { createdAt?: string; lastLeaveRequestId?: string }) | null;
   leaveType?: Partial<LeaveTypeRecord> | null;
   balanceDocId: string;
   actorUid: string;
@@ -34,13 +32,13 @@ export interface AtomicLeaveDeductionInput {
 
 export type AtomicLeaveBalancePayload = LeaveBalanceRecord & {
   createdAt: string;
+  lastLeaveRequestId: string;
 };
 
-const TERMINAL_LEAVE_STATUSES = new Set(['APPROVED', 'REJECTED', 'CANCELLED', 'ARCHIVED']);
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
- * V3.2 (V32-004): Strictly derive the leave balance fiscal year from request.startDate
+ * V3.2 / V3.2.1 (V321-002): Strictly derive the leave balance fiscal year from request.startDate
  * and reject cross-year leave spans so balances are never deducted from the wrong calendar year.
  */
 export function resolveLeaveYearStrict(startDate: string, endDate?: string): number {
@@ -148,6 +146,7 @@ export function computeAtomicLeaveBalanceUpdate(input: AtomicLeaveDeductionInput
     accrued,
     used: nextUsed,
     remaining: Math.max(0, nextRemaining),
+    lastLeaveRequestId: request.id,
     createdAt: existingBalance?.createdAt || nowIso,
     updatedAt: nowIso,
     createdBy: existingBalance?.createdBy || actorUid,
@@ -158,6 +157,7 @@ export function computeAtomicLeaveBalanceUpdate(input: AtomicLeaveDeductionInput
 export interface WorkflowTransitionPayload {
   module: string;
   recordId: string;
+  collection?: string;
   departmentId: string;
   currentStatus: string;
   creatorUid: string;
@@ -170,6 +170,7 @@ export interface WorkflowTransitionPayload {
 export function buildWorkflowTransitionPayload(params: {
   moduleKey: string;
   recordId: string;
+  collection?: string;
   departmentId: string;
   currentStatus: string;
   creatorUid: string;
@@ -187,6 +188,7 @@ export function buildWorkflowTransitionPayload(params: {
   return {
     module: params.moduleKey,
     recordId: params.recordId,
+    ...(params.collection ? { collection: params.collection } : {}),
     departmentId: params.departmentId,
     currentStatus: params.currentStatus,
     creatorUid: params.creatorUid,
@@ -197,6 +199,12 @@ export function buildWorkflowTransitionPayload(params: {
   };
 }
 
+/**
+ * V3.2.1 (V321-002): Authoritative single-step atomic leave decision via `POST /api/v1/workflows/commit`.
+ * The backend verifies maker-checker, version, same-year policy, and leave balance invariant,
+ * then commits leave_requests + leave_balances + audit_logs + workflow_idempotency in ONE Firestore `:commit`
+ * coupled with firestore.rules `getAfter()` verification.
+ */
 export async function approveOrRejectLeaveAtomic(params: {
   profile: UserProfile;
   request: LeaveRequestRecord;
@@ -204,24 +212,25 @@ export async function approveOrRejectLeaveAtomic(params: {
   leaveTypes: LeaveTypeRecord[];
   leaveBalances: LeaveBalanceRecord[];
   reason?: string;
-}): Promise<{ nextStatus: string }> {
-  const { profile, request, decision, leaveTypes, leaveBalances, reason } = params;
+}): Promise<{ nextStatus: string; nextVersion?: number; balanceDocId?: string; remainingDays?: number }> {
+  const { profile, request, decision, reason } = params;
 
   if (request.createdBy === profile.uid) {
     throw new LeaveTransactionError(
-      'SELF_APPROVAL_PROHIBITED',
+      'MAKER_CHECKER_VIOLATION',
       'Maker-checker violation: creator cannot approve or reject own leave request'
     );
   }
 
   // Strictly derive fiscal year from request.startDate and block cross-year spans before server call
-  const leaveYear = resolveLeaveYearStrict(request.startDate, request.endDate);
+  resolveLeaveYearStrict(request.startDate, request.endDate);
   const expectedVersion = request.version || 1;
   const idempotencyKey = `leave-${request.id}-v${expectedVersion}-${decision}`;
 
   const payload = buildWorkflowTransitionPayload({
     moduleKey: 'LEAVE',
     recordId: request.id,
+    collection: 'leave_requests',
     departmentId: request.departmentId,
     currentStatus: request.status,
     creatorUid: request.createdBy,
@@ -231,141 +240,56 @@ export async function approveOrRejectLeaveAtomic(params: {
     reason
   });
 
-  const validation = await apiFetch<{
-    allowed: boolean;
-    nextStatus?: string;
-    error?: string;
-    code?: string;
-    serverTimestampUtc?: string;
-  }>('/api/v1/workflows/transition', profile, {
-    method: 'POST',
-    headers: { 'Idempotency-Key': idempotencyKey },
-    body: JSON.stringify(payload)
-  });
-
-  if (!validation.allowed) {
-    throw new LeaveTransactionError(
-      validation.code || 'WORKFLOW_DENIED',
-      validation.error || 'Workflow transition denied'
-    );
-  }
-
-  const nextStatus = validation.nextStatus || decision;
-  const nowIso = validation.serverTimestampUtc || new Date().toISOString();
-
-  // V3.2 (V32-004): Strict same-year lookup only (never fall back to a previous year's balance!)
-  const existingBal = leaveBalances.find(
-    (b) => b.employeeId === request.employeeId && b.leaveTypeId === request.leaveTypeId && b.year === leaveYear
-  );
-
-  const canonicalBalId = `lb-${request.employeeId}-${request.leaveTypeId}-${leaveYear}`
-    .replace(/[^a-zA-Z0-9_\-]/g, '_')
-    .slice(0, 120);
-  const balanceDocId = existingBal?.id || canonicalBalId;
-  const leaveType = leaveTypes.find((lt) => lt.id === request.leaveTypeId) || null;
-  const cleanNotes = (reason || '').trim().slice(0, 500);
-
-  await runTransaction(db, async (tx) => {
-    const reqRef = doc(db, 'leave_requests', request.id);
-    const reqSnap = await tx.get(reqRef);
-    if (!reqSnap.exists()) {
-      throw new LeaveTransactionError('LEAVE_REQUEST_NOT_FOUND', 'Leave request record no longer exists');
-    }
-
-    const freshReq = reqSnap.data() as LeaveRequestRecord;
-    if (TERMINAL_LEAVE_STATUSES.has(freshReq.status)) {
-      throw new LeaveTransactionError(
-        'LEAVE_ALREADY_FINALIZED',
-        `Leave request is already finalized (${freshReq.status})`
-      );
-    }
-    if (freshReq.createdBy === profile.uid) {
-      throw new LeaveTransactionError(
-        'SELF_APPROVAL_PROHIBITED',
-        'Maker-checker violation: creator cannot approve own leave request'
-      );
-    }
-    if ((freshReq.version || 1) !== expectedVersion) {
-      throw new LeaveTransactionError(
-        'VERSION_CONFLICT',
-        'Leave request was modified by another user; please refresh and retry'
-      );
-    }
-
-    const freshYear = resolveLeaveYearStrict(freshReq.startDate, freshReq.endDate);
-    if (freshYear !== leaveYear) {
-      throw new LeaveTransactionError(
-        'LEAVE_BALANCE_YEAR_MISMATCH',
-        'Leave request date year changed during transaction'
-      );
-    }
-
-    const balRef = doc(db, 'leave_balances', balanceDocId);
-    let balSnap = null;
-    if (nextStatus === 'APPROVED') {
-      balSnap = await tx.get(balRef);
-    }
-
-    if (nextStatus === 'APPROVED') {
-      const balData = balSnap && balSnap.exists()
-        ? (balSnap.data() as Partial<LeaveBalanceRecord> & { createdAt?: string })
-        : null;
-      const nextBalPayload = computeAtomicLeaveBalanceUpdate({
-        request: freshReq,
-        existingBalance: balData,
-        leaveType,
-        balanceDocId,
-        actorUid: profile.uid,
-        year: leaveYear,
-        nowIso
-      });
-
-      if (balSnap && balSnap.exists()) {
-        tx.update(balRef, {
-          used: nextBalPayload.used,
-          remaining: nextBalPayload.remaining,
-          updatedAt: nextBalPayload.updatedAt,
-          version: nextBalPayload.version
-        });
-      } else {
-        tx.set(balRef, nextBalPayload);
-      }
-    }
-
-    const nextVersion = (freshReq.version || 1) + 1;
-    const reqUpdate: Record<string, unknown> = {
-      status: nextStatus,
-      approvedBy: profile.uid,
-      updatedAt: nowIso,
-      version: nextVersion
-    };
-    if (cleanNotes) {
-      reqUpdate.reviewerNotes = cleanNotes;
-    }
-
-    tx.update(reqRef, reqUpdate);
-
-    // Atomic audit log inside the exact same Firestore transaction
-    const auditId = `aud-lr-${request.id}-v${nextVersion}-${Date.now()}`
-      .replace(/[^a-zA-Z0-9_\-]/g, '_')
-      .slice(0, 120);
-    const auditRef = doc(db, 'audit_logs', auditId);
-    tx.set(auditRef, {
-      id: auditId,
-      organizationId: 'LHSE',
-      departmentId: freshReq.departmentId,
-      actorUid: profile.uid,
-      actorEmail: profile.email,
-      actorRole: profile.roleTemplate,
-      action: `LEAVE_${nextStatus}`,
-      resourceType: 'LEAVE_REQUEST',
-      resourceId: request.id,
-      outcome: 'SUCCESS',
-      detail: `${freshReq.daysRequested}d (${freshReq.startDate} -> ${freshReq.endDate}, FY${leaveYear}, v${nextVersion})`,
-      createdAt: nowIso,
-      createdBy: profile.uid
+  try {
+    const committed = await apiFetch<{
+      allowed: boolean;
+      committed?: boolean;
+      nextStatus?: string;
+      nextVersion?: number;
+      balanceDocId?: string;
+      remainingDays?: number;
+      error?: string;
+      code?: string;
+      availableDays?: number;
+      requestedDays?: number;
+    }>('/api/v1/workflows/commit', profile, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(payload)
     });
-  });
 
-  return { nextStatus };
+    if (!committed.allowed) {
+      throw new LeaveTransactionError(
+        committed.code || 'WORKFLOW_DENIED',
+        committed.error || 'Workflow commit denied',
+        committed.availableDays,
+        committed.requestedDays
+      );
+    }
+
+    return {
+      nextStatus: committed.nextStatus || decision,
+      nextVersion: committed.nextVersion,
+      balanceDocId: committed.balanceDocId,
+      remainingDays: committed.remainingDays
+    };
+  } catch (err) {
+    if (err instanceof LeaveTransactionError) {
+      throw err;
+    }
+    const msg = err instanceof Error ? err.message : 'Leave workflow commit failed';
+    if (msg.includes('INSUFFICIENT_LEAVE_BALANCE') || msg.toLowerCase().includes('insufficient leave balance')) {
+      throw new LeaveTransactionError('INSUFFICIENT_LEAVE_BALANCE', msg);
+    }
+    if (msg.includes('LEAVE_CROSS_YEAR_POLICY_REQUIRED') || msg.toLowerCase().includes('cross-year')) {
+      throw new LeaveTransactionError('LEAVE_CROSS_YEAR_POLICY_REQUIRED', msg);
+    }
+    if (msg.includes('VERSION_CONFLICT') || msg.includes('CLIENT_PAYLOAD_MISMATCH')) {
+      throw new LeaveTransactionError('VERSION_CONFLICT', msg);
+    }
+    if (msg.includes('MAKER_CHECKER_VIOLATION') || msg.includes('SELF_APPROVAL')) {
+      throw new LeaveTransactionError('MAKER_CHECKER_VIOLATION', msg);
+    }
+    throw new LeaveTransactionError('LEAVE_COMMIT_FAILED', msg);
+  }
 }

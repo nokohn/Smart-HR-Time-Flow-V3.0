@@ -9,11 +9,11 @@ import { recordSecurityEvent } from '../security/securityAuditTrail.ts';
 
 export { ROLE_MODULE_MATRIX, ROLE_ACTION_MATRIX };
 
-const DEFAULT_BOOTSTRAP_EMAIL = 'nokohn@gmail.com';
 const SAFE_UID_REGEX = /^[a-zA-Z0-9_\-]{1,128}$/;
-const PROFILE_CACHE_TTL_MS = 5_000;
-const NOT_FOUND_CACHE_TTL_MS = 3_000;
+const PROFILE_CACHE_TTL_MS = 3_000;
+const NOT_FOUND_CACHE_TTL_MS = 2_000;
 const MAX_PROFILE_CACHE_SIZE = 1000;
+const MUTATING_HTTP_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 let firebaseProjectId = '';
 let firestoreDatabaseId = '(default)';
@@ -91,10 +91,11 @@ interface CachedProfileEntry {
 
 const profileCache = new Map<string, CachedProfileEntry>();
 
-type TokenVerifierFn = (idToken: string) => Promise<DecodedIdToken>;
+type TokenVerifierFn = (idToken: string, checkRevoked?: boolean) => Promise<DecodedIdToken>;
 type ProfileResolverFn = (
   decoded: DecodedIdToken,
-  idToken: string
+  idToken: string,
+  options?: { bypassCache?: boolean }
 ) => Promise<TrustedUserRecord | ProfileLookupResult | null>;
 
 let customTokenVerifier: TokenVerifierFn | null = null;
@@ -200,33 +201,19 @@ function isProfileLookupResult(value: unknown): value is ProfileLookupResult {
   );
 }
 
-function isBootstrapAdminAllowed(email?: string, emailVerified?: boolean): boolean {
-  if (!email || !emailVerified) return false;
-  const configuredEmail = (process.env.LHSE_BOOTSTRAP_SUPER_ADMIN_EMAIL || DEFAULT_BOOTSTRAP_EMAIL).trim().toLowerCase();
-  if (!configuredEmail || email.trim().toLowerCase() !== configuredEmail) {
-    return false;
-  }
-  if (process.env.LHSE_DISABLE_BOOTSTRAP_ADMIN === 'true') {
-    return false;
-  }
-  // In production, bootstrap fallback requires explicit opt-in flag; in non-production dev/preview, allowed only when user doc is confirmed 404.
-  if (process.env.NODE_ENV === 'production') {
-    return process.env.LHSE_ALLOW_BOOTSTRAP_ADMIN === 'true';
-  }
-  return true;
-}
-
 /**
  * Fetches the authoritative users/{uid} profile directly from Cloud Firestore REST API
  * using the caller's verified Firebase ID token.
- * V3.2 Fail-Closed Guarantee:
+ * V3.2.1 Fail-Closed Guarantee:
  * - Strictly differentiates CONFIRMED_NOT_FOUND (HTTP 404) from UNAVAILABLE, FORBIDDEN, and INVALID.
- * - Never falls back to elevated roles or default onboarding when Firestore is unreachable or returns errors.
+ * - Never falls back to elevated roles or hardcoded bootstrap emails.
+ * - Supports mandatory cache bypass on mutating requests so suspended/revoked users are denied immediately.
  */
 export async function fetchTrustedUserProfileFromFirestore(
   decoded: DecodedIdToken,
   idToken: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  options?: { bypassCache?: boolean }
 ): Promise<ProfileLookupResult> {
   if (!firebaseProjectId) {
     return { status: 'UNAVAILABLE', reason: 'FIREBASE_PROJECT_NOT_CONFIGURED' };
@@ -236,9 +223,11 @@ export async function fetchTrustedUserProfileFromFirestore(
   }
 
   const cacheKey = `${decoded.uid}:${decoded.iat || 0}`;
-  const cached = profileCache.get(cacheKey);
-  if (cached && cached.expiresAtMs > Date.now()) {
-    return cached.result;
+  if (!options?.bypassCache) {
+    const cached = profileCache.get(cacheKey);
+    if (cached && cached.expiresAtMs > Date.now()) {
+      return cached.result;
+    }
   }
 
   const encodedDb = encodeURIComponent(firestoreDatabaseId);
@@ -364,28 +353,58 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
     });
   }
 
+  const checkRevoked = process.env.LHSE_ENABLE_ADMIN_REVOCATION_CHECK === 'true';
   let decoded: DecodedIdToken;
   try {
     if (customTokenVerifier && isTestRuntime()) {
-      decoded = await customTokenVerifier(idToken);
+      decoded = await customTokenVerifier(idToken, checkRevoked);
     } else {
       const adminAuth = getFirebaseAdminAuth();
       if (!adminAuth) {
         res.status(503).json({ error: 'NOT_CONFIGURED: Firebase projectId unavailable', code: 'NOT_CONFIGURED' });
         return;
       }
-      decoded = await adminAuth.verifyIdToken(idToken);
+      decoded = await adminAuth.verifyIdToken(idToken, checkRevoked);
     }
-  } catch {
+  } catch (err) {
+    const errCode = (err as { code?: string } | null)?.code || '';
+    const isRevoked = errCode === 'auth/id-token-revoked' || errCode === 'TOKEN_REVOKED';
+    const isRevocationUnavailable =
+      checkRevoked &&
+      (errCode === 'auth/insufficient-permission' ||
+        errCode === 'app/invalid-credential' ||
+        errCode === 'REVOCATION_CHECK_UNAVAILABLE');
     recordSecurityEvent({
       correlationId: req.correlationId,
       category: 'AUTH',
-      action: 'AUTH_INVALID_OR_EXPIRED_TOKEN',
-      outcome: 'DENIED',
-      reasonCode: 'INVALID_TOKEN',
-      detail: `Invalid or expired Firebase ID token on ${req.method} ${req.path}`
+      action: isRevoked
+        ? 'AUTH_TOKEN_REVOKED'
+        : isRevocationUnavailable
+        ? 'AUTH_REVOCATION_CHECK_UNAVAILABLE'
+        : 'AUTH_INVALID_OR_EXPIRED_TOKEN',
+      outcome: isRevocationUnavailable ? 'FAILED' : 'DENIED',
+      reasonCode: isRevoked
+        ? 'TOKEN_REVOKED'
+        : isRevocationUnavailable
+        ? 'REVOCATION_CHECK_UNAVAILABLE'
+        : 'INVALID_TOKEN',
+      detail: isRevoked
+        ? `Revoked Firebase ID token rejected on ${req.method} ${req.path}`
+        : isRevocationUnavailable
+        ? `Fail-closed: admin revocation lookup unavailable (${errCode}) on ${req.method} ${req.path}`
+        : `Invalid or expired Firebase ID token on ${req.method} ${req.path}`
     });
-    res.status(401).json({ error: 'Invalid or expired Firebase ID token', code: 'INVALID_TOKEN' });
+    if (isRevocationUnavailable) {
+      res.status(503).json({
+        error: 'Token revocation check is unavailable under current IAM configuration; request denied fail-closed',
+        code: 'REVOCATION_CHECK_UNAVAILABLE'
+      });
+      return;
+    }
+    res.status(401).json({
+      error: isRevoked ? 'Firebase ID token has been revoked; please sign in again' : 'Invalid or expired Firebase ID token',
+      code: isRevoked ? 'TOKEN_REVOKED' : 'INVALID_TOKEN'
+    });
     return;
   }
 
@@ -436,9 +455,10 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
     return;
   }
 
+  const bypassCache = MUTATING_HTTP_METHODS.has(req.method.toUpperCase());
   let lookup: ProfileLookupResult;
   if (customProfileResolver && isTestRuntime()) {
-    const resolved = await customProfileResolver(decoded, idToken);
+    const resolved = await customProfileResolver(decoded, idToken, { bypassCache });
     if (resolved === null) {
       lookup = { status: 'CONFIRMED_NOT_FOUND' };
     } else if (isProfileLookupResult(resolved)) {
@@ -447,7 +467,7 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
       lookup = { status: 'FOUND', profile: resolved };
     }
   } else {
-    lookup = await fetchTrustedUserProfileFromFirestore(decoded, idToken);
+    lookup = await fetchTrustedUserProfileFromFirestore(decoded, idToken, fetch, { bypassCache });
   }
 
   // V3.2 Fail-Closed: Never fall back on UNAVAILABLE, FORBIDDEN, or INVALID lookups
@@ -549,36 +569,9 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
   }
 
   // CONFIRMED_NOT_FOUND (verified HTTP 404 on users/{uid}):
-  // Controlled one-time bootstrap ONLY when explicitly allowed; otherwise strictly UNASSIGNED read-only EMPLOYEE_USER.
-  const canBootstrap = isBootstrapAdminAllowed(decoded.email, Boolean(decoded.email_verified));
-  if (canBootstrap) {
-    recordSecurityEvent({
-      correlationId: req.correlationId,
-      category: 'AUTH',
-      action: 'AUTH_BOOTSTRAP_ADMIN_SESSION',
-      outcome: 'ALLOWED',
-      reasonCode: 'CONTROLLED_BOOTSTRAP',
-      actorUid: decoded.uid,
-      departmentId: 'BOD',
-      detail: 'Controlled one-time bootstrap SUPER_ADMIN session initialized for confirmed-missing profile'
-    });
-    req.authContext = {
-      uid: decoded.uid,
-      email: decoded.email || '',
-      emailVerified: Boolean(decoded.email_verified),
-      roleTemplate: 'SUPER_ADMIN',
-      departmentId: 'BOD',
-      departmentScopes: ['ADM-FIN', 'B-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD'],
-      canViewSensitive: true,
-      status: 'ACTIVE',
-      tokenVersion: 1,
-      token: decoded,
-      idToken
-    };
-    next();
-    return;
-  }
-
+  // V3.2.1 (V321-001): No hardcoded email or runtime bootstrap SUPER_ADMIN escalation.
+  // Every confirmed-missing profile is strictly constrained to UNASSIGNED read-only EMPLOYEE_USER.
+  // Initial LHSE SUPER_ADMIN provisioning must be performed out-of-band via audited Admin SDK script / Firebase Console.
   recordSecurityEvent({
     correlationId: req.correlationId,
     category: 'AUTH',
@@ -606,7 +599,7 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
   next();
 }
 
-const READ_ONLY_UNASSIGNED_MODULES: ReadonlyArray<MainModuleId> = ['hub', 'portal'];
+const READ_ONLY_UNASSIGNED_MODULES: ReadonlyArray<MainModuleId> = ['hub', 'personal-profile', 'portal'];
 const READ_ONLY_UNASSIGNED_ACTIONS: ReadonlyArray<PermissionAction> = ['VIEW'];
 
 export function isReadOnlyUnassigned(ctx: AuthenticatedContext): boolean {

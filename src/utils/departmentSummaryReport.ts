@@ -19,6 +19,7 @@ import {
   translateRole
 } from './laoLabels';
 import { formatDepartmentCode, formatVientianeDateTime } from '../services/firestoreService';
+import { getLhseLogoSvgString } from './lhseLogoSvg';
 import type {
   AssetRecord,
   AttendanceEventRecord,
@@ -682,6 +683,13 @@ export function buildDepartmentSummaryReportData(
  */
 export function getLhseOfficialSealSvg(sizePx = 86, variant: 'header' | 'stamp' = 'header'): string {
   const isStamp = variant === 'stamp';
+  if (!isStamp) {
+    return getLhseLogoSvgString({
+      sizePx,
+      idPrefix: 'lhseRptHdr',
+      ariaLabel: 'Official LHSE Seal'
+    });
+  }
   const primary = isStamp ? '#0B2447' : '#0B2447';
   const accent = isStamp ? '#0755AD' : '#B4831D';
   const fillBg = isStamp ? 'none' : '#F8FAFC';
@@ -1694,13 +1702,14 @@ export function printHtmlDocument(html: string): Promise<void> {
       const iframe = document.createElement('iframe');
       iframe.setAttribute('aria-hidden', 'true');
       iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
+      iframe.style.left = '-10000px';
+      iframe.style.top = '0';
+      iframe.style.width = '210mm';
+      iframe.style.height = '297mm';
       iframe.style.border = '0';
-      iframe.style.opacity = '0';
+      iframe.style.visibility = 'hidden';
       iframe.style.pointerEvents = 'none';
+      iframe.style.background = '#ffffff';
 
       let cleaned = false;
       const cleanup = () => {
@@ -1708,57 +1717,72 @@ export function printHtmlDocument(html: string): Promise<void> {
         cleaned = true;
         window.setTimeout(() => {
           iframe.remove();
-        }, 1200);
+        }, 1500);
       };
 
-      iframe.onload = () => {
-        const win = iframe.contentWindow;
-        if (!win) {
-          cleanup();
-          reject(new Error('Unable to access print frame window.'));
-          return;
-        }
+      document.body.appendChild(iframe);
+      const doc = iframe.contentDocument;
+      const win = iframe.contentWindow;
+      if (!doc || !win) {
+        cleanup();
+        reject(new Error('Unable to initialize print frame document.'));
+        return;
+      }
 
-        const triggerPrint = () => {
+      doc.open();
+      doc.write(html);
+      doc.close();
+
+      const waitResources = async () => {
+        const docFonts = (doc as Document & { fonts?: { ready?: Promise<unknown> } }).fonts;
+        if (docFonts?.ready) {
+          await Promise.race([
+            docFonts.ready.catch(() => {}),
+            new Promise((r) => window.setTimeout(r, 900))
+          ]);
+        }
+        const imgs = Array.from(doc.querySelectorAll('img'));
+        if (imgs.length > 0) {
+          await Promise.race([
+            Promise.all(
+              imgs.map(
+                (img) =>
+                  new Promise<void>((resImg) => {
+                    if (img.complete) {
+                      resImg();
+                      return;
+                    }
+                    img.addEventListener('load', () => resImg(), { once: true });
+                    img.addEventListener('error', () => resImg(), { once: true });
+                  })
+              )
+            ),
+            new Promise((r) => window.setTimeout(r, 1000))
+          ]);
+        }
+        await new Promise((r) => window.setTimeout(r, 120));
+      };
+
+      void waitResources()
+        .then(() => {
           try {
             win.focus();
             win.onafterprint = () => {
               cleanup();
             };
             win.print();
-            // Fallback cleanup if onafterprint does not fire in headless/sandbox browsers
-            window.setTimeout(cleanup, 15000);
+            // Keep iframe alive long enough for user to interact with the print dialog
+            window.setTimeout(cleanup, 60000);
             resolve();
           } catch (err) {
             cleanup();
             reject(err instanceof Error ? err : new Error('Failed to open print dialog.'));
           }
-        };
-
-        // Wait briefly for web fonts (Phetsarath) inside the iframe to settle
-        const docFonts = (win.document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts;
-        if (docFonts?.ready) {
-          Promise.race([
-            docFonts.ready,
-            new Promise((r) => window.setTimeout(r, 900))
-          ])
-            .then(() => window.setTimeout(triggerPrint, 80))
-            .catch(() => window.setTimeout(triggerPrint, 80));
-        } else {
-          window.setTimeout(triggerPrint, 250);
-        }
-      };
-
-      document.body.appendChild(iframe);
-      const doc = iframe.contentDocument;
-      if (!doc) {
-        cleanup();
-        reject(new Error('Unable to initialize print frame document.'));
-        return;
-      }
-      doc.open();
-      doc.write(html);
-      doc.close();
+        })
+        .catch((err) => {
+          cleanup();
+          reject(err instanceof Error ? err : new Error('Print resource load error.'));
+        });
     } catch (err) {
       reject(err instanceof Error ? err : new Error('Print initialization error.'));
     }

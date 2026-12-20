@@ -81,11 +81,13 @@
     "security-system": "Security System · ຄວາມປອດໄພ",
     "system-settings": "ຕັ້ງຄ່າລະບົບ",
     "approvals": "ກ່ອງອະນຸມັດລວມ",
+    "personal-profile": "ຂໍ້ມູນສ່ວນຕົວພະນັກງານ",
     "portal": "ບໍລິການຕົນເອງພະນັກງານ"
   },
   "hrmSub": {
     "hr-overview": "ພາບລວມຊັບພະຍາກອນມະນຸດ",
     "employees": "ທະບຽນພະນັກງານ",
+    "personal-profile": "ຂໍ້ມູນສ່ວນຕົວພະນັກງານ",
     "employee-import": "ນຳເຂົ້າຂໍ້ມູນພະນັກງານ",
     "departments": "ພະແນກ & ຫ້ອງການ",
     "org-chart": "ໂຄງສ້າງ ແລະ ຜັງອົງກອນ",

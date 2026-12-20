@@ -32,7 +32,10 @@ import {
 } from '../../services/executiveExcelExport.ts';
 import { safeFetchGatewayBatch } from '../../security/gatewaySsrfGuard.ts';
 import {
+  commitAtomicGpsAttendance,
   issueDurableQrSession,
+  QrStoreUnavailableError,
+  verifyAndCommitAtomicQrAttendance,
   verifyAndConsumeDurableQrSession
 } from '../../security/qrSessionStore.ts';
 import { verifyServerGpsAttendance } from '../../security/gpsGeofenceGuard.ts';
@@ -45,9 +48,13 @@ import {
   type ActiveDelegation
 } from '../../services/workflowEngine.ts';
 import {
+  commitLeaveDecisionToFirestore,
   commitWorkflowTransitionToFirestore,
+  computeWorkflowIdempotencyDigest,
   loadAuthoritativeDelegation,
-  loadAuthoritativeWorkflowRecord
+  loadAuthoritativeWorkflowRecord,
+  loadDurableWorkflowIdempotency,
+  resolveAuthoritativeCollection
 } from '../../services/workflowRecordLoader.ts';
 
 export const apiV1Router = express.Router();
@@ -92,7 +99,7 @@ apiV1Router.get('/health', (_req: Request, res: Response) => {
   res.json({
     status: 'OK',
     service: 'smart-hr-time-flow-api',
-    version: '3.2.0',
+    version: '3.2.1',
     timezone: 'Asia/Vientiane',
     noOvertimePolicy: true,
     timestampUtc: new Date().toISOString()
@@ -107,14 +114,23 @@ apiV1Router.get('/ready', (_req: Request, res: Response) => {
   const ready = firebaseReady && qrSecretReady;
   res.status(ready ? 200 : 503).json({
     status: ready ? 'READY' : 'DEGRADED',
-    version: '3.2.0',
+    version: '3.2.1',
     checks: {
       firebaseConfig: firebaseReady ? 'OK' : 'MISSING',
+      namedDatabaseConfigured: Boolean(cfg.databaseId && cfg.databaseId !== '(default)'),
       qrSigningSecret: isQrSigningSecretConfigured()
         ? 'CONFIGURED'
         : isProduction
         ? 'MISSING_REQUIRED'
-        : 'EPHEMERAL_DEV'
+        : 'EPHEMERAL_DEV',
+      storageCustomClaims: 'NOT_CONFIGURED_STARTER_TIER',
+      tokenRevocationCheck:
+        process.env.LHSE_ENABLE_ADMIN_REVOCATION_CHECK === 'true'
+          ? 'ENABLED'
+          : 'DISABLED_STARTER_TIER',
+      zktecoGatewayAllowlist: (process.env.LHSE_ALLOWED_GATEWAY_HOSTS || '').trim()
+        ? 'CONFIGURED'
+        : 'NOT_CONFIGURED'
     },
     timestampUtc: new Date().toISOString()
   });
@@ -255,7 +271,7 @@ apiV1Router.post(
       });
       res.json(session);
     } catch (err) {
-      if (err instanceof QrSecretConfigurationError) {
+      if (err instanceof QrSecretConfigurationError || err instanceof QrStoreUnavailableError) {
         res.status(503).json({ error: err.message, code: err.code });
         return;
       }
@@ -304,6 +320,49 @@ apiV1Router.post(
   }
 );
 
+const qrCheckInSchema = qrVerifySchema.extend({
+  employeeId: z.string().min(1).max(128).optional(),
+  eventType: z.enum(['CHECK_IN', 'CHECK_OUT']).default('CHECK_IN')
+});
+
+apiV1Router.post(
+  '/attendance/qr-checkin',
+  qrVerifyLimiter,
+  authorizeModule('hrm'),
+  authorizeAction('CREATE'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const ctx = req.authContext!;
+    const parsed = qrCheckInSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ valid: false, code: 'INVALID_REQUEST', error: 'Malformed QR check-in payload' });
+      return;
+    }
+    const result = await verifyAndCommitAtomicQrAttendance({
+      id: parsed.data.id,
+      departmentId: parsed.data.departmentId,
+      nonce: parsed.data.nonce,
+      expiresAt: parsed.data.expiresAt,
+      signature: parsed.data.signature,
+      employeeId: parsed.data.employeeId || ctx.uid,
+      eventType: parsed.data.eventType,
+      actor: ctx
+    });
+    if (!result.valid) {
+      const status =
+        result.code === 'QR_REPLAY_DETECTED' || result.code === 'ATTENDANCE_DUPLICATE'
+          ? 409
+          : result.code === 'QR_EXPIRED'
+          ? 400
+          : result.code === 'QR_SECRET_NOT_CONFIGURED' || result.code === 'QR_STORE_UNAVAILABLE'
+          ? 503
+          : 403;
+      res.status(status).json(result);
+      return;
+    }
+    res.json(result);
+  }
+);
+
 // =========================================================================
 // GPS ATTENDANCE (SERVER-AUTHORITATIVE LHSE COORDINATES & 10M STRICT POLICY)
 // =========================================================================
@@ -313,6 +372,12 @@ const gpsCheckSchema = z.object({
   accuracyMeters: z.number().min(0).max(50000),
   officeId: z.string().max(64).optional()
   // Note: Any client-supplied geofenceLat, geofenceLon, or radiusMeters are strictly stripped and ignored by Zod
+});
+
+const gpsCheckInSchema = gpsCheckSchema.extend({
+  employeeId: z.string().min(1).max(128).optional(),
+  eventType: z.enum(['CHECK_IN', 'CHECK_OUT']).default('CHECK_IN'),
+  manualProvisional: z.boolean().default(false)
 });
 
 apiV1Router.post(
@@ -335,6 +400,48 @@ apiV1Router.post(
       departmentId: ctx.departmentId
     });
     res.json(result);
+  }
+);
+
+apiV1Router.post(
+  '/attendance/gps-checkin',
+  authorizeModule('hrm'),
+  authorizeAction('CREATE'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const ctx = req.authContext!;
+    const parsed = gpsCheckInSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, code: 'INVALID_REQUEST', error: 'Invalid GPS check-in payload' });
+      return;
+    }
+    const gpsResult = verifyServerGpsAttendance({
+      userLat: parsed.data.userLat,
+      userLon: parsed.data.userLon,
+      accuracyMeters: parsed.data.accuracyMeters,
+      officeId: parsed.data.officeId,
+      actorUid: ctx.uid,
+      departmentId: ctx.departmentId
+    });
+    const commitRes = await commitAtomicGpsAttendance({
+      actor: ctx,
+      employeeId: parsed.data.employeeId || ctx.uid,
+      eventType: parsed.data.eventType,
+      geofenceVerified: gpsResult.geofenceVerified,
+      distanceMeters: gpsResult.distanceMeters,
+      officeCode: gpsResult.officeCode,
+      manualProvisional: parsed.data.manualProvisional
+    });
+    if (!commitRes.ok) {
+      res.status(commitRes.statusCode).json({
+        ...gpsResult,
+        ...commitRes
+      });
+      return;
+    }
+    res.json({
+      ...gpsResult,
+      ...commitRes
+    });
   }
 );
 
@@ -648,6 +755,37 @@ async function handleAuthoritativeWorkflowTransition(
 
   const data = parsed.data;
 
+  // V3.2.1 (V321-006): Dry-run /workflows/transition must NEVER accept commit=true; force callers onto /workflows/commit
+  if (!forceCommit && data.commit === true) {
+    res.status(400).json({
+      allowed: false,
+      code: 'USE_COMMIT_ENDPOINT',
+      error: 'POST /api/v1/workflows/transition is strictly dry-run; use POST /api/v1/workflows/commit to persist transitions'
+    });
+    return;
+  }
+
+  // V3.2.1 (V321-006): Reject unpersisted DELEGATE/ESCALATE mutations explicitly with 501 on /workflows/commit
+  if (forceCommit && (data.action === 'DELEGATE' || data.action === 'ESCALATE')) {
+    res.status(501).json({
+      allowed: false,
+      code: 'WORKFLOW_ACTION_NOT_PERSISTED',
+      error: `Workflow action ${data.action} requires dedicated delegation/escalation records and cannot be committed via /workflows/commit`
+    });
+    return;
+  }
+
+  // V3.2.1 (V321-006): KPI check-in approvals require coupled employee_kpi_targets transaction;
+  // kpi_evaluations can be finalized via /workflows/commit while kpi_checkins must use the atomic target sync flow
+  if (forceCommit && data.module === 'KPI' && data.collection !== 'kpi_evaluations') {
+    res.status(409).json({
+      allowed: false,
+      code: 'MODULE_SPECIFIC_ATOMIC_COMMIT_REQUIRED',
+      error: 'KPI check-in approvals must be finalized through the KPI atomic review transaction so target plans stay synchronized'
+    });
+    return;
+  }
+
   // Hard LHSE No-Overtime policy check before any DB lookup
   if (data.module === 'OVERTIME') {
     const denied = evaluateWorkflowTransition({
@@ -663,21 +801,77 @@ async function handleAuthoritativeWorkflowTransition(
     return;
   }
 
-  // Idempotency check (header or body)
+  // V3.2.1 (V321-006): Digest-bound durable idempotency check (keyed by actor + idempotencyKey; verifies full request digest)
+  const resolvedCollection = resolveAuthoritativeCollection(data.module, data.collection) || data.collection || '';
   const rawIdemKey =
     (typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'].trim() : '') ||
     (data.idempotencyKey || '').trim();
-  const idemCacheKey = rawIdemKey
-    ? `${ctx.uid}:${data.module}:${data.recordId}:${data.action}:${forceCommit || data.commit ? 'commit' : 'eval'}:${rawIdemKey}`
-    : '';
+  const idemInfo = rawIdemKey
+    ? computeWorkflowIdempotencyDigest({
+        actorUid: ctx.uid,
+        module: data.module,
+        collection: resolvedCollection,
+        recordId: data.recordId,
+        action: data.action,
+        expectedVersion: data.expectedVersion,
+        reason: data.reason,
+        idempotencyKey: rawIdemKey
+      })
+    : null;
+  const idemCacheKey = idemInfo ? `${forceCommit ? 'commit' : 'eval'}:${idemInfo.docId}` : '';
   const nowMs = Date.now();
   pruneIdempotencyCache(nowMs);
-  if (idemCacheKey) {
+  if (idemCacheKey && idemInfo) {
     const cached = workflowIdempotencyCache.get(idemCacheKey);
     if (cached && cached.expiresAt > nowMs) {
+      const cachedDigest = (cached.body as { requestDigest?: string } | null)?.requestDigest;
+      if (cachedDigest && cachedDigest !== idemInfo.digestHex) {
+        res.status(409).json({
+          allowed: false,
+          code: 'IDEMPOTENCY_CONFLICT',
+          error: 'Idempotency-Key was already used with a different workflow payload'
+        });
+        return;
+      }
       res.setHeader('X-Idempotent-Replay', 'true');
       res.status(cached.status).json(cached.body);
       return;
+    }
+
+    // Check durable Firestore workflow_idempotency record on commit so retries survive server restarts
+    if (forceCommit) {
+      const durableIdem = await loadDurableWorkflowIdempotency(idemInfo.docId, ctx);
+      if (durableIdem.status === 'FOUND') {
+        if (durableIdem.record.actorUid !== ctx.uid || durableIdem.record.digest !== idemInfo.digestHex) {
+          res.status(409).json({
+            allowed: false,
+            code: 'IDEMPOTENCY_CONFLICT',
+            error: 'Idempotency-Key was already committed for a different workflow request'
+          });
+          return;
+        }
+        const replayedBody = {
+          allowed: true,
+          committed: true,
+          replayedFromDurableStore: true,
+          nextStatus: durableIdem.record.nextStatus,
+          nextVersion: durableIdem.record.nextVersion,
+          auditLogId: durableIdem.record.auditLogId,
+          ...(durableIdem.record.balanceDocId ? { balanceDocId: durableIdem.record.balanceDocId } : {}),
+          ...(durableIdem.record.remainingDays !== undefined ? { remainingDays: durableIdem.record.remainingDays } : {}),
+          idempotencyDocId: durableIdem.record.docId,
+          requestDigest: durableIdem.record.digest,
+          serverTimestampUtc: durableIdem.record.createdAt || new Date().toISOString()
+        };
+        workflowIdempotencyCache.set(idemCacheKey, {
+          status: 200,
+          body: replayedBody,
+          expiresAt: nowMs + IDEMPOTENCY_TTL_MS
+        });
+        res.setHeader('X-Idempotent-Replay', 'true');
+        res.status(200).json(replayedBody);
+        return;
+      }
     }
   }
 
@@ -795,9 +989,8 @@ async function handleAuthoritativeWorkflowTransition(
     return;
   }
 
-  const shouldCommit = forceCommit || data.commit === true;
-  if (shouldCommit && result.nextStatus) {
-    const commitRes = await commitWorkflowTransitionToFirestore({
+  if (forceCommit && result.nextStatus) {
+    const commitParams = {
       record,
       module: data.module,
       action: data.action,
@@ -805,21 +998,36 @@ async function handleAuthoritativeWorkflowTransition(
       actor: ctx,
       serverTimestampUtc: result.serverTimestampUtc,
       reason: data.reason,
-      nextApprovedByUids: result.nextApprovedByUids
-    });
+      nextApprovedByUids: result.nextApprovedByUids,
+      idempotencyKey: rawIdemKey || undefined,
+      expectedVersion: data.expectedVersion
+    };
+
+    const commitRes =
+      data.module === 'LEAVE'
+        ? await commitLeaveDecisionToFirestore(commitParams)
+        : await commitWorkflowTransitionToFirestore(commitParams);
+
     if (!commitRes.ok) {
       res.status(commitRes.statusCode).json({
         allowed: false,
         code: commitRes.code,
-        error: commitRes.message
+        error: commitRes.message,
+        ...(commitRes.availableDays !== undefined ? { availableDays: commitRes.availableDays } : {}),
+        ...(commitRes.requestedDays !== undefined ? { requestedDays: commitRes.requestedDays } : {})
       });
       return;
     }
     const responseBody = {
       ...result,
+      nextStatus: commitRes.persistedStatus || result.nextStatus,
       committed: true,
       nextVersion: commitRes.nextVersion,
-      auditLogId: commitRes.auditLogId
+      auditLogId: commitRes.auditLogId,
+      ...(commitRes.balanceDocId ? { balanceDocId: commitRes.balanceDocId } : {}),
+      ...(commitRes.remainingDays !== undefined ? { remainingDays: commitRes.remainingDays } : {}),
+      ...(commitRes.idempotencyDocId ? { idempotencyDocId: commitRes.idempotencyDocId } : {}),
+      ...(idemInfo ? { requestDigest: idemInfo.digestHex } : {})
     };
     if (idemCacheKey) {
       workflowIdempotencyCache.set(idemCacheKey, {
@@ -836,6 +1044,7 @@ async function handleAuthoritativeWorkflowTransition(
     ...result,
     committed: false,
     expectedNextVersion: record.version + 1,
+    ...(idemInfo ? { requestDigest: idemInfo.digestHex } : {}),
     authoritativeRecord: {
       collection: record.collection,
       version: record.version,
@@ -1056,6 +1265,7 @@ apiV1Router.post(
         'Content-Disposition',
         `attachment; filename="LHSE_Executive_Summary_${dateStr}.xlsx"`
       );
+      res.setHeader('X-LHSE-Export-Mode', 'CLIENT_SUPPLIED_FORMATTER');
       res.setHeader('Cache-Control', 'no-store');
       res.send(buffer);
     } catch {

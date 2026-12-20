@@ -7,11 +7,14 @@ import {
   Clock,
   Cpu,
   Fingerprint,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
   ScanFace,
   Wifi,
-  WifiOff
+  WifiOff,
+  Zap
 } from 'lucide-react';
 import { Button, StatusBadge } from '../ui';
 import { useToast } from '../../hooks/useToast';
@@ -30,6 +33,16 @@ import {
   type BiometricMonitorModalityFilter,
   type DeviceHealthState
 } from '../../utils/biometricSyncMonitor';
+import {
+  computeDeviceAutoSyncTiming,
+  formatAutoSyncCountdown,
+  isDeviceEligibleForAutoSync
+} from '../../utils/biometricAutoSync';
+import {
+  setBiometricAutoSyncEnabled,
+  triggerImmediateAutoSyncCycle,
+  useBiometricAutoSyncState
+} from '../../utils/biometricAutoSyncStore';
 import type {
   AttendanceDeviceRecord,
   AttendanceEventRecord,
@@ -143,12 +156,76 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
   const [pullingAll, setPullingAll] = React.useState(false);
+  const [togglingDevId, setTogglingDevId] = React.useState<string | null>(null);
 
-  // Tick every 15 seconds so daily pull relative timestamps and live Vientiane clock stay current
+  const autoSyncState = useBiometricAutoSyncState();
+
+  const eligibleAutoSyncDevices = React.useMemo(
+    () => devices.filter((d) => isDeviceEligibleForAutoSync(d)),
+    [devices]
+  );
+
+  // Tick every 1s when auto-sync countdown is active so timer stays crisp; otherwise 15s
   React.useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 15000);
+    const tickMs = autoSyncState.enabled && eligibleAutoSyncDevices.length > 0 ? 1000 : 15000;
+    const id = window.setInterval(() => setNowMs(Date.now()), tickMs);
     return () => window.clearInterval(id);
-  }, []);
+  }, [autoSyncState.enabled, eligibleAutoSyncDevices.length]);
+
+  const nextFleetAutoSync = React.useMemo(() => {
+    if (!autoSyncState.enabled || eligibleAutoSyncDevices.length === 0) return null;
+    let soonest: { device: AttendanceDeviceRecord; remainingMs: number; syncing: boolean } | null = null;
+    for (const dev of eligibleAutoSyncDevices) {
+      const rt = autoSyncState.byDevice[dev.id];
+      const timing = computeDeviceAutoSyncTiming(dev, nowMs, {
+        lastAttemptMs: rt?.lastAttemptMs,
+        consecutiveFailures: rt?.consecutiveFailures,
+        cooldownUntilMs: rt?.cooldownUntilMs
+      });
+      if (!timing.eligible) continue;
+      if (!soonest || timing.remainingMs < soonest.remainingMs) {
+        soonest = { device: dev, remainingMs: timing.remainingMs, syncing: Boolean(rt?.syncing) };
+      }
+    }
+    return soonest;
+  }, [autoSyncState, eligibleAutoSyncDevices, nowMs]);
+
+  const handleToggleDeviceAutoSync = async (device: AttendanceDeviceRecord) => {
+    if (!canManageHr) return;
+    const nextEnabled = device.autoSyncEnabled === false ? true : false;
+    setTogglingDevId(device.id);
+    try {
+      await updateScopedDoc('devices', device.id, {
+        autoSyncEnabled: nextEnabled,
+        syncSchedule: nextEnabled && (!device.syncSchedule || device.syncSchedule.toLowerCase() === 'manual')
+          ? 'Every 5m'
+          : device.syncSchedule || 'Every 5m'
+      });
+      await writeAuditLog(
+        profile,
+        'DEVICE_AUTO_SYNC_TOGGLED',
+        'ATTENDANCE_DEVICE',
+        device.id,
+        'SUCCESS',
+        `${device.deviceIdentifier} autoSync=${nextEnabled ? 'ON' : 'OFF'}`,
+        device.departmentId || profile.departmentId
+      );
+      pushToast(
+        'success',
+        nextEnabled
+          ? isLo
+            ? `ເປີດຊິງຄ໌ອັດຕະໂນມັດສຳລັບ ${device.deviceIdentifier} ແລ້ວ`
+            : `Auto-sync enabled for ${device.deviceIdentifier}`
+          : isLo
+          ? `ປິດຊິງຄ໌ອັດຕະໂນມັດສຳລັບ ${device.deviceIdentifier} ແລ້ວ`
+          : `Auto-sync paused for ${device.deviceIdentifier}`
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Unable to update auto-sync setting');
+    } finally {
+      setTogglingDevId(null);
+    }
+  };
 
   const nowIso = React.useMemo(() => new Date(nowMs).toISOString(), [nowMs]);
   const liveClock = React.useMemo(() => getVientianeTimeParts(nowIso).timeLabel, [nowIso]);
@@ -468,6 +545,109 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
         </div>
       </div>
 
+      {/* Automatic Fingerprint Synchronize Control Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs min-w-0">
+          <span
+            className={`inline-flex items-center gap-1.5 font-semibold whitespace-nowrap ${
+              autoSyncState.enabled && eligibleAutoSyncDevices.length > 0
+                ? 'text-[#15966B] dark:text-emerald-400'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {autoSyncState.enabled
+                ? isLo
+                  ? 'ຊິງຄ໌ອັດຕະໂນມັດ: ເປີດໃຊ້ງານ'
+                  : 'Automatic Synchronize: Active'
+                : isLo
+                ? 'ຊິງຄ໌ອັດຕະໂນມັດ: ພັກໄວ້ຊົ່ວຄາວ'
+                : 'Automatic Synchronize: Paused'}
+            </span>
+          </span>
+          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
+          <span className="text-slate-700 dark:text-slate-300 font-mono-tabular">
+            {eligibleAutoSyncDevices.length > 0
+              ? isLo
+                ? `${eligibleAutoSyncDevices.length} ເຄື່ອງອອນລາຍພ້ອມຊິງຄ໌`
+                : `${eligibleAutoSyncDevices.length} terminal(s) scheduled`
+              : isLo
+              ? 'ຍັງບໍ່ມີເຄື່ອງສະແກນ ONLINE ທີ່ຕັ້ງຮອບອັດຕະໂນມັດ'
+              : 'No ONLINE terminals with auto-schedule yet'}
+          </span>
+          {nextFleetAutoSync && (
+            <>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+              <span className="font-mono-tabular font-semibold text-[#0755AD] dark:text-sky-400 whitespace-nowrap">
+                {isLo ? 'ຮອບຕໍ່ໄປ:' : 'Next auto-sync:'}{' '}
+                {formatAutoSyncCountdown(
+                  nextFleetAutoSync.remainingMs,
+                  lang,
+                  autoSyncState.runningNow || nextFleetAutoSync.syncing
+                )}
+              </span>
+            </>
+          )}
+          {autoSyncState.lastCycleSummary && (
+            <>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 hidden md:inline">·</span>
+              <span className="text-slate-600 dark:text-slate-400 font-mono-tabular truncate max-w-[260px] hidden md:inline">
+                {autoSyncState.lastCycleSummary}
+              </span>
+            </>
+          )}
+        </div>
+
+        {canManageHr && (
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const next = !autoSyncState.enabled;
+                setBiometricAutoSyncEnabled(next);
+                pushToast(
+                  'info',
+                  next
+                    ? isLo
+                      ? 'ເປີດການຊິງຄ໌ຂໍ້ມູນເຄື່ອງສະແກນນິ້ວມືອັດຕະໂນມັດແລ້ວ'
+                      : 'Automatic fingerprint synchronization enabled'
+                    : isLo
+                    ? 'ພັກການຊິງຄ໌ອັດຕະໂນມັດໄວ້ຊົ່ວຄາວແລ້ວ'
+                    : 'Automatic fingerprint synchronization paused'
+                );
+              }}
+              className="whitespace-nowrap shrink-0"
+            >
+              {autoSyncState.enabled ? (
+                <>
+                  <Pause className="w-3 h-3" />
+                  <span>{isLo ? 'ພັກອັດຕະໂນມັດ' : 'Pause Auto'}</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3 h-3" />
+                  <span>{isLo ? 'ເປີດອັດຕະໂນມັດ' : 'Resume Auto'}</span>
+                </>
+              )}
+            </Button>
+            {eligibleAutoSyncDevices.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={autoSyncState.runningNow}
+                onClick={() => void triggerImmediateAutoSyncCycle()}
+                className="whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3 h-3 ${autoSyncState.runningNow ? 'animate-spin' : ''}`} />
+                <span>{isLo ? 'ຊິງຄ໌ຮອບນີ້' : 'Run Auto Cycle'}</span>
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* 4-Column Daily Telemetry Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
@@ -601,6 +781,13 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
               {visibleDevices.map((item) => {
                 const { device, modality } = item;
                 const isBusy = busyKey === `pull-${device.id}`;
+                const devRuntime = autoSyncState.byDevice[device.id];
+                const devTiming = computeDeviceAutoSyncTiming(device, nowMs, {
+                  lastAttemptMs: devRuntime?.lastAttemptMs,
+                  consecutiveFailures: devRuntime?.consecutiveFailures,
+                  cooldownUntilMs: devRuntime?.cooldownUntilMs
+                });
+                const isAutoSyncActive = autoSyncState.enabled && devTiming.eligible;
                 return (
                   <div
                     key={device.id}
@@ -633,6 +820,19 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
                             <span>
                               {isLo ? 'ຮອບ:' : 'Sched:'} {device.syncSchedule || (isLo ? 'ດ້ວຍມື' : 'Manual')}
                             </span>
+                            {isAutoSyncActive && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[#0755AD] dark:text-sky-400 font-semibold">
+                                  {isLo ? 'ອັດຕະໂນມັດ:' : 'Auto:'}{' '}
+                                  {formatAutoSyncCountdown(
+                                    devTiming.remainingMs,
+                                    lang,
+                                    Boolean(devRuntime?.syncing)
+                                  )}
+                                </span>
+                              </>
+                            )}
                             {item.lastLatencyMs !== null && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -643,19 +843,56 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2.5 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0">
                         <HealthTextBadge state={item.healthState} lang={lang} />
+                        {canManageHr && device.connectionStatus === 'ONLINE' && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={togglingDevId === device.id}
+                            onClick={() => void handleToggleDeviceAutoSync(device)}
+                            className="whitespace-nowrap shrink-0"
+                            title={
+                              device.autoSyncEnabled === false
+                                ? isLo
+                                  ? 'ເປີດຊິງຄ໌ອັດຕະໂນມັດ'
+                                  : 'Enable auto-sync'
+                                : isLo
+                                ? 'ປິດຊິງຄ໌ອັດຕະໂນມັດ'
+                                : 'Disable auto-sync'
+                            }
+                          >
+                            <Zap
+                              className={`w-3 h-3 ${
+                                device.autoSyncEnabled !== false && devTiming.intervalMinutes !== null
+                                  ? 'text-[#15966B]'
+                                  : 'text-slate-400'
+                              }`}
+                            />
+                            <span>
+                              {device.autoSyncEnabled !== false && devTiming.intervalMinutes !== null
+                                ? isLo
+                                  ? 'Auto: ON'
+                                  : 'Auto: ON'
+                                : isLo
+                                ? 'Auto: OFF'
+                                : 'Auto: OFF'}
+                            </span>
+                          </Button>
+                        )}
                         {canManageHr && (
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={isBusy || pullingAll}
+                            disabled={isBusy || pullingAll || Boolean(devRuntime?.syncing)}
                             onClick={() =>
                               runLivePull({ device, syncTrigger: 'MANUAL_SYNC' })
                             }
                             className="whitespace-nowrap shrink-0"
                           >
-                            <RefreshCw className={`w-3 h-3 ${isBusy ? 'animate-spin' : ''}`} />
+                            <RefreshCw
+                              className={`w-3 h-3 ${isBusy || devRuntime?.syncing ? 'animate-spin' : ''}`}
+                            />
                             <span>{isLo ? 'ດຶງຂໍ້ມູນ' : 'Pull'}</span>
                           </Button>
                         )}

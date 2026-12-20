@@ -42,12 +42,20 @@ import {
   type QrKioskEventType
 } from '../../utils/qrAttendance';
 import { playSmartNoticeSound } from '../../utils/smartNotice';
-import {
-  apiFetch,
-  fetchMyWorkDateAttendanceEvents,
-  saveScopedDoc,
-  writeAuditLog
-} from '../../services/firestoreService';
+import { apiFetch } from '../../services/firestoreService';
+
+function formatVientianeWorkDateClient(nowMs: number): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Vientiane',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date(nowMs));
+  } catch {
+    return new Date(nowMs).toISOString().slice(0, 10);
+  }
+}
 
 function formatVientianeTime(isoTimestamp?: string): string {
   if (!isoTimestamp) return '—';
@@ -158,7 +166,7 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
   const officeAccentBorder = isHongsa ? 'border-[#15966B]' : 'border-[#0755AD]';
   const officeAccentText = isHongsa ? 'text-[#0F7654] dark:text-emerald-300' : 'text-[#0755AD] dark:text-sky-300';
 
-  const todayWorkDate = new Date(nowMs).toISOString().slice(0, 10);
+  const todayWorkDate = formatVientianeWorkDateClient(nowMs);
 
   // Live 1-second clock & QR countdown ticker
   React.useEffect(() => {
@@ -233,8 +241,8 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
     }, 6500);
   }, []);
 
-  const issueOfficeQrSession = React.useCallback(async () => {
-    if (!canManageHr || issuingQr) return;
+  const issueOfficeQrSession = React.useCallback(async (): Promise<QrSessionRecord | null> => {
+    if (!canManageHr || issuingQr) return null;
     setIssuingQr(true);
     try {
       const deptId = resolveSafeDepartmentId(activeGeofence.departmentId);
@@ -247,6 +255,7 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
         })
       });
       onQrSessionIssued(session);
+      return session;
     } catch (err) {
       onNotify(
         'error',
@@ -256,6 +265,7 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
             ? 'ສ້າງລະຫັດ QR ສຳນັກງານບໍ່ສຳເລັດ'
             : 'Failed to generate office QR session'
       );
+      return null;
     } finally {
       setIssuingQr(false);
     }
@@ -336,14 +346,14 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
   }, [badgePreviewEmployee]);
 
   /**
-   * Core Attendance Recorder for QR Kiosk (handles append-only idempotency, RBAC, and Smart Notice)
+   * V3.2.1 (V321-003): Atomic server-authoritative QR Kiosk Attendance Recorder.
+   * Always routes through POST /api/v1/attendance/qr-checkin so qr_sessions consumption,
+   * attendance_events creation, and audit_logs stay coupled in ONE Firestore transaction.
    */
   const recordKioskAttendance = React.useCallback(
     async (
       targetEmp: EmployeeRecord | undefined,
-      qrSessionId: string,
-      overrideOfficeCode?: string,
-      serverTimestampUtc?: string
+      overrideOfficeCode?: string
     ) => {
       if (isReadOnlyUnassigned) {
         onNotify(
@@ -362,102 +372,97 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
         profile.email;
       const empCode = targetEmp?.employeeCode || selfEmployee?.employeeCode || profile.uid.slice(0, 8).toUpperCase();
       const officeCode = overrideOfficeCode || activeGeofence.officeCode || 'VTE-HQ';
-      const nowIso = serverTimestampUtc || new Date().toISOString();
-      const workDate = nowIso.slice(0, 10);
-      const { idempotencyKey, docId } = buildQrKioskAttendanceIds(empId, workDate, eventType, officeCode);
+      const workDate = formatVientianeWorkDateClient(Date.now());
+      const { docId } = buildQrKioskAttendanceIds(empId, workDate, eventType, officeCode);
 
-      // Check existing local & server events to avoid immutable Firestore doc collisions
-      let alreadyRecorded =
-        recordedIdsRef.current.has(docId) ||
-        attendanceEvents.some(
-          (a) =>
-            a.id === docId ||
-            (a.employeeId === empId &&
-              a.workDate === workDate &&
-              a.sourceMethod === 'QR' &&
-              a.eventType === eventType)
-        );
-
-      if (!alreadyRecorded && empId === (selfEmployee?.id || profile.uid)) {
-        const serverToday = await fetchMyWorkDateAttendanceEvents(profile.uid, workDate);
-        alreadyRecorded = serverToday.some(
-          (a) =>
-            a.id === docId ||
-            (a.employeeId === empId &&
-              a.workDate === workDate &&
-              a.sourceMethod === 'QR' &&
-              a.eventType === eventType)
-        );
+      let sessionToConsume = activeQr;
+      const isExpired = !sessionToConsume || getQrSessionRemainingSeconds(sessionToConsume.expiresAt, Date.now()) <= 0;
+      if (isExpired) {
+        if (!canManageHr) {
+          playSmartNoticeSound('error');
+          showFeedback({
+            tone: 'error',
+            title: isLo ? 'ຍັງບໍ່ມີລະຫັດ QR ສຳນັກງານທີ່ໃຊ້ໄດ້' : 'No Active Office QR Session',
+            subtitle: isLo
+              ? 'ກະລຸນາສະແກນລະຫັດ QR ສຳນັກງານທີ່ເປີດຢູ່ຈໍ Kiosk'
+              : 'Please scan an active signed Office QR code from the kiosk display',
+            officeCode,
+            eventType,
+            timestampIso: new Date().toISOString()
+          });
+          return;
+        }
+        sessionToConsume = await issueOfficeQrSession();
       }
+      if (!sessionToConsume) return;
 
-      if (alreadyRecorded) {
-        recordedIdsRef.current.add(docId);
-        playSmartNoticeSound('info');
+      const res = await apiFetch<{
+        valid: boolean;
+        code?: string;
+        error?: string;
+        serverTimestampUtc?: string;
+        workDate?: string;
+        attendanceEventId?: string;
+      }>('/api/v1/attendance/qr-checkin', profile, {
+        method: 'POST',
+        body: JSON.stringify({
+          id: sessionToConsume.id,
+          departmentId: sessionToConsume.departmentId,
+          nonce: sessionToConsume.nonce,
+          expiresAt: sessionToConsume.expiresAt,
+          signature: sessionToConsume.signature,
+          employeeId: empId,
+          eventType
+        })
+      });
+
+      const tsIso = res.serverTimestampUtc || new Date().toISOString();
+      if (!res.valid) {
+        const isDup = res.code === 'ATTENDANCE_DUPLICATE';
+        playSmartNoticeSound(isDup ? 'info' : 'error');
         showFeedback({
-          tone: 'warning',
-          title: isLo
-            ? `ບັນທຶກ ${eventType === 'CHECK_OUT' ? 'ອອກວຽກ' : 'ເຂົ້າວຽກ'} QR ໄປແລ້ວມື້ນີ້`
-            : `Already ${eventType === 'CHECK_OUT' ? 'Checked Out' : 'Checked In'} via QR today`,
-          subtitle: `${empName} (${empCode}) · ${officeCode}`,
+          tone: isDup ? 'warning' : 'error',
+          title: isDup
+            ? isLo
+              ? `ບັນທຶກ ${eventType === 'CHECK_OUT' ? 'ອອກວຽກ' : 'ເຂົ້າວຽກ'} QR ໄປແລ້ວມື້ນີ້`
+              : `Already ${eventType === 'CHECK_OUT' ? 'Checked Out' : 'Checked In'} via QR today`
+            : isLo
+            ? 'ບັນທຶກການລົງເວລາ QR ບໍ່ສຳເລັດ'
+            : 'QR Check-In Rejected',
+          subtitle: res.error || `${empName} (${empCode}) · ${officeCode}`,
           employeeName: empName,
           employeeCode: empCode,
           officeCode,
           eventType,
-          timestampIso: nowIso
+          timestampIso: tsIso
         });
         return;
       }
 
-      recordedIdsRef.current.add(docId);
-      try {
-        await saveScopedDoc('attendance_events', docId, {
-          id: docId,
-          organizationId: 'LHSE',
-          departmentId: resolveSafeDepartmentId(targetEmp?.departmentId || activeGeofence.departmentId),
-          employeeId: empId,
-          eventType,
-          sourceMethod: 'QR',
-          eventTimestamp: nowIso,
-          workDate,
-          attendanceStatus: 'PRESENT',
-          geofenceVerified: true,
-          qrSessionId,
-          idempotencyKey,
-          createdAt: nowIso,
-          createdBy: profile.uid
-        });
-        await writeAuditLog(
-          profile,
-          `QR_KIOSK_${eventType}`,
-          'ATTENDANCE',
-          docId,
-          'SUCCESS',
-          `${officeCode} · ${empCode} (${empName})`
-        );
+      recordedIdsRef.current.add(res.attendanceEventId || docId);
+      playSmartNoticeSound('success');
+      const actionText =
+        eventType === 'CHECK_OUT'
+          ? isLo
+            ? 'ລົງເວລາອອກວຽກ QR ສຳເລັດ'
+            : 'QR Check-Out Recorded'
+          : isLo
+            ? 'ລົງເວລາເຂົ້າວຽກ QR ສຳເລັດ'
+            : 'QR Check-In Recorded';
 
-        const actionText =
-          eventType === 'CHECK_OUT'
-            ? isLo
-              ? 'ລົງເວລາອອກວຽກ QR ສຳເລັດ'
-              : 'QR Check-Out Recorded'
-            : isLo
-              ? 'ລົງເວລາເຂົ້າວຽກ QR ສຳເລັດ'
-              : 'QR Check-In Recorded';
-
-        showFeedback({
-          tone: 'success',
-          title: actionText,
-          subtitle: `${empName} (${empCode}) · ${officeCode} · ${formatVientianeTime(nowIso)}`,
-          employeeName: empName,
-          employeeCode: empCode,
-          officeCode,
-          eventType,
-          timestampIso: nowIso
-        });
-        onNotify('success', `${actionText}: ${empName} (${officeCode})`);
-      } catch (err) {
-        recordedIdsRef.current.delete(docId);
-        throw err;
+      showFeedback({
+        tone: 'success',
+        title: actionText,
+        subtitle: `${empName} (${empCode}) · ${officeCode} · ${formatVientianeTime(tsIso)}`,
+        employeeName: empName,
+        employeeCode: empCode,
+        officeCode,
+        eventType,
+        timestampIso: tsIso
+      });
+      onNotify('success', `${actionText}: ${empName} (${officeCode})`);
+      if (canManageHr) {
+        void issueOfficeQrSession();
       }
     },
     [
@@ -467,8 +472,9 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
       isLo,
       activeGeofence,
       eventType,
-      attendanceEvents,
-      resolveSafeDepartmentId,
+      activeQr,
+      canManageHr,
+      issueOfficeQrSession,
       showFeedback,
       onNotify
     ]
@@ -488,22 +494,34 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
         const parsed = parseQrScanPayload(trimmed);
 
         if (parsed.kind === 'OFFICE_QR') {
-          // Verify HMAC cryptographic signature & expiry on backend
-          const res = await apiFetch<{ valid: boolean; error?: string; serverTimestampUtc?: string }>('/api/v1/attendance/qr-verify', profile, {
+          // V3.2.1 (V321-003): Atomic server verification + QR consumption + attendance_events commit
+          const res = await apiFetch<{
+            valid: boolean;
+            code?: string;
+            error?: string;
+            serverTimestampUtc?: string;
+            workDate?: string;
+            attendanceEventId?: string;
+          }>('/api/v1/attendance/qr-checkin', profile, {
             method: 'POST',
             body: JSON.stringify({
               id: parsed.id,
               departmentId: parsed.departmentId,
               nonce: parsed.nonce,
               expiresAt: parsed.expiresAt,
-              signature: parsed.signature
+              signature: parsed.signature,
+              employeeId: selfEmployee?.id || profile.uid,
+              eventType
             })
           });
           if (!res.valid) {
-            playSmartNoticeSound('error');
+            playSmartNoticeSound(res.code === 'ATTENDANCE_DUPLICATE' ? 'info' : 'error');
             showFeedback({
-              tone: 'error',
-              title: isLo ? 'ລະຫັດ QR ບໍ່ຖືກຕ້ອງ ຫຼື ໝົດອາຍຸ' : 'Invalid or Expired Office QR',
+              tone: res.code === 'ATTENDANCE_DUPLICATE' ? 'warning' : 'error',
+              title:
+                res.code === 'ATTENDANCE_DUPLICATE'
+                  ? isLo ? 'ລົງເວລາ QR ແລ້ວໃນມື້ນີ້' : 'Already Checked In via QR Today'
+                  : isLo ? 'ລະຫັດ QR ບໍ່ຖືກຕ້ອງ ຫຼື ໝົດອາຍຸ' : 'Invalid or Expired Office QR',
               subtitle: res.error || (isLo ? 'ກະລຸນາສະແກນລະຫັດ QR ໃໝ່' : 'Please scan a fresh office QR code'),
               officeCode: parsed.officeCode || activeGeofence.officeCode,
               eventType,
@@ -511,12 +529,18 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
             });
             return;
           }
-          await recordKioskAttendance(
-            selfEmployee,
-            parsed.id,
-            parsed.officeCode || activeGeofence.officeCode,
-            res.serverTimestampUtc
-          );
+          playSmartNoticeSound('success');
+          const displayName = selfEmployee
+            ? isLo ? selfEmployee.fullNameLo : selfEmployee.fullNameEn || selfEmployee.fullNameLo
+            : profile.displayName;
+          showFeedback({
+            tone: 'success',
+            title: isLo ? `ບັນທຶກ ${eventType === 'CHECK_IN' ? 'ເຂົ້າວຽກ' : 'ອອກວຽກ'} QR ສຳເລັດ` : `QR ${eventType} Atomically Recorded`,
+            subtitle: `${displayName} · ${res.workDate || ''}`,
+            officeCode: parsed.officeCode || activeGeofence.officeCode,
+            eventType,
+            timestampIso: res.serverTimestampUtc || new Date().toISOString()
+          });
           if (canManageHr) {
             void issueOfficeQrSession();
           }
@@ -556,8 +580,7 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
             return;
           }
 
-          const sessionId = activeQr?.id || `kiosk-${activeGeofence.officeCode.toLowerCase()}`;
-          await recordKioskAttendance(matchedEmp, sessionId, activeGeofence.officeCode);
+          await recordKioskAttendance(matchedEmp, activeGeofence.officeCode);
           return;
         }
 

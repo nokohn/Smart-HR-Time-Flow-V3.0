@@ -25,7 +25,8 @@ import {
   Building2,
   Layers,
   GraduationCap,
-  UsersRound
+  UsersRound,
+  RotateCcw
 } from 'lucide-react';
 import { ChartCard, KpiCard, ModuleBanner, StatusBadge } from '../../components/ui';
 import { DepartmentBudgetChart } from '../../components/charts/DepartmentBudgetChart';
@@ -140,6 +141,35 @@ export const ExecutiveDashboard: React.FC<{
 }) => {
   const { t } = useTranslation();
   const [deptPdfOpen, setDeptPdfOpen] = React.useState(false);
+  const [leaveTrendDepartment, setLeaveTrendDepartment] = React.useState<string>(selectedDepartment);
+
+  React.useEffect(() => {
+    setLeaveTrendDepartment(selectedDepartment);
+  }, [selectedDepartment]);
+
+  const leaveTrendUnitOptions = React.useMemo(() => {
+    const activeUnits = units.filter((u) => u.status !== 'ARCHIVED');
+    const scoped =
+      selectedDepartment === 'ALL'
+        ? activeUnits
+        : activeUnits.filter((u) => matchesDepartmentScope(u.departmentId, selectedDepartment));
+
+    return scoped
+      .map((u) => ({
+        departmentId: u.departmentId,
+        code: u.code || formatDepartmentCode(u.departmentId),
+        label: lang === 'lo' ? u.nameLo || u.nameEn : u.nameEn || u.nameLo,
+        activeCount: employees.filter(
+          (e) => matchesDepartmentScope(e.departmentId, u.departmentId) && e.status === 'ACTIVE'
+        ).length
+      }))
+      .sort((a, b) => a.code.localeCompare(b.code));
+  }, [units, employees, selectedDepartment, lang]);
+
+  const selectedLeaveTrendUnit = React.useMemo(
+    () => leaveTrendUnitOptions.find((u) => matchesDepartmentScope(u.departmentId, leaveTrendDepartment)) || null,
+    [leaveTrendUnitOptions, leaveTrendDepartment]
+  );
 
   const filterByDept = <T extends { departmentId: string }>(arr: T[]) =>
     selectedDepartment === 'ALL' ? arr : arr.filter((i) => matchesDepartmentScope(i.departmentId, selectedDepartment));
@@ -549,16 +579,76 @@ export const ExecutiveDashboard: React.FC<{
         selectedDepartment={selectedDepartment}
       />
 
-      {/* Departmental Leave Utilization Trend Analysis Card */}
-      <DepartmentLeaveUtilizationTrendCard
-        lang={lang}
-        units={units}
-        employees={employees}
-        leaveTypes={leaveTypes}
-        leaveRequests={leaveRequests}
-        leaveBalances={leaveBalances}
-        selectedDepartment={selectedDepartment}
-      />
+      {/* Departmental Leave Utilization Trend Analysis Card + Instant Business Unit Filter */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 text-xs">
+            <Building2 className="w-4 h-4 text-[#0755AD] dark:text-sky-400 shrink-0" aria-hidden="true" />
+            <label
+              htmlFor="executive-leave-trend-department-filter"
+              className="font-semibold text-[#0B2447] dark:text-slate-100 whitespace-nowrap"
+            >
+              {lang === 'lo' ? 'ກັ່ນຕອງໜ່ວຍງານສຳລັບແນວໂນ້ມການລາພັກ' : 'Business Unit Filter'}
+            </label>
+            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600 hidden sm:inline">
+              ·
+            </span>
+            <span className="text-slate-600 dark:text-slate-400 truncate font-mono-tabular">
+              {leaveTrendDepartment === 'ALL'
+                ? lang === 'lo'
+                  ? `ກຳລັງສະແດງທຸກໜ່ວຍງານ (${leaveTrendUnitOptions.length} ພະແນກ)`
+                  : `Showing all ${leaveTrendUnitOptions.length} business units`
+                : selectedLeaveTrendUnit
+                ? `${selectedLeaveTrendUnit.code} · ${selectedLeaveTrendUnit.label}`
+                : formatDepartmentCode(leaveTrendDepartment)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+            <select
+              id="executive-leave-trend-department-filter"
+              aria-label={lang === 'lo' ? 'ເລືອກພະແນກ / ໜ່ວຍງານສຳລັບກຣາຟແນວໂນ້ມການລາພັກ' : 'Filter leave trend chart by business unit'}
+              value={leaveTrendDepartment}
+              onChange={(e) => setLeaveTrendDepartment(e.target.value)}
+              className="h-10 flex-1 sm:flex-initial sm:min-w-[260px] max-w-full px-3 text-xs font-semibold rounded-md bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 cursor-pointer transition-colors hover:border-slate-400 dark:hover:border-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0755AD]"
+            >
+              {selectedDepartment === 'ALL' && (
+                <option value="ALL">
+                  {lang === 'lo'
+                    ? `ທຸກພະແນກ / ໜ່ວຍງານ (${leaveTrendUnitOptions.length})`
+                    : `All Business Units (${leaveTrendUnitOptions.length})`}
+                </option>
+              )}
+              {leaveTrendUnitOptions.map((unit) => (
+                <option key={unit.departmentId} value={unit.departmentId}>
+                  {`${unit.code} — ${unit.label} (${unit.activeCount})`}
+                </option>
+              ))}
+            </select>
+
+            {selectedDepartment === 'ALL' && leaveTrendDepartment !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setLeaveTrendDepartment('ALL')}
+                className="h-10 px-3 inline-flex items-center gap-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0755AD]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{lang === 'lo' ? 'ທຸກພະແນກ' : 'All Units'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <DepartmentLeaveUtilizationTrendCard
+          lang={lang}
+          units={units}
+          employees={employees}
+          leaveTypes={leaveTypes}
+          leaveRequests={leaveRequests}
+          leaveBalances={leaveBalances}
+          selectedDepartment={leaveTrendDepartment}
+        />
+      </div>
 
       {/* Departmental Budget vs. Actual Expenditure Tracking (Recharts) */}
       <DepartmentBudgetChart

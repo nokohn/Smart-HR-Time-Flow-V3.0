@@ -226,30 +226,26 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
   }
 
   const now = new Date().toISOString();
-  const isBootstrapAdmin = currentUser.email === 'nokohn@gmail.com' && currentUser.emailVerified;
 
   let profile: UserProfile;
   if (!snap.exists()) {
-    const roleTemplate: RoleTemplate = isBootstrapAdmin ? 'SUPER_ADMIN' : 'EMPLOYEE_USER';
+    // V3.2.1 (V321-001): Never grant privileged SUPER_ADMIN from hardcoded email on the client.
+    // All new web logins onboard strictly as read-only UNASSIGNED EMPLOYEE_USER pending admin activation.
     const readOnlyOnboardingModules: MainModuleId[] = ['hub', 'portal'];
     profile = {
       uid: currentUser.uid,
       organizationId: 'LHSE',
-      departmentId: isBootstrapAdmin ? 'BOD' : 'UNASSIGNED',
-      category: isBootstrapAdmin ? 'ADMIN' : 'USER',
-      roleTemplate,
+      departmentId: 'UNASSIGNED',
+      category: 'USER',
+      roleTemplate: 'EMPLOYEE_USER',
       displayName: currentUser.displayName || currentUser.email || 'LHSE User',
       email: currentUser.email || '',
-      departmentScopes: isBootstrapAdmin
-        ? ['ADM-FIN', 'B-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD']
-        : [],
-      allowedModules: isBootstrapAdmin
-        ? ROLE_MODULE_MATRIX[roleTemplate]
-        : readOnlyOnboardingModules,
-      canViewSensitive: isBootstrapAdmin,
+      departmentScopes: [],
+      allowedModules: readOnlyOnboardingModules,
+      canViewSensitive: false,
       status: 'ACTIVE',
       tokenVersion: 1,
-      mfaEnforced: isBootstrapAdmin,
+      mfaEnforced: false,
       createdAt: now,
       updatedAt: now,
       version: 1
@@ -266,11 +262,12 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
         ...profile,
         departmentScopes: [],
         canViewSensitive: false,
-        allowedModules: ['hub', 'portal']
+        allowedModules: ['hub', 'personal-profile', 'portal']
       };
     } else {
       const roleDefaults = ROLE_MODULE_MATRIX[profile.roleTemplate] || [];
       const autoSyncModules: MainModuleId[] = [
+        'personal-profile',
         'audit',
         'user-access',
         'security-system',
@@ -288,9 +285,13 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
     }
   }
 
-  // Seed structural Organization Master Data (LHSE + 5 official depts + provisional BOD + unconfigured ZKTeco K50 adapter)
+  // Seed structural Organization Master Data ONLY if authoritative Firestore profile is ACTIVE SUPER_ADMIN/HR_ADMIN
   // NEVER seed fake employee counts or salaries.
-  if (isBootstrapAdmin || profile.roleTemplate === 'SUPER_ADMIN' || profile.roleTemplate === 'HR_ADMIN') {
+  if (
+    profile.status === 'ACTIVE' &&
+    profile.departmentId !== 'UNASSIGNED' &&
+    (profile.roleTemplate === 'SUPER_ADMIN' || profile.roleTemplate === 'HR_ADMIN')
+  ) {
     const orgRef = doc(db, 'organizations', 'LHSE');
     try {
       const orgSnap = await getDoc(orgRef);
@@ -596,11 +597,13 @@ export async function writeAuditLog(
     departmentId: departmentId || profile.departmentId,
     actorUid: profile.uid,
     actorEmail: profile.email,
+    actorRole: profile.roleTemplate,
     action,
     resourceType,
     resourceId,
     outcome,
     summary: summary.slice(0, 480),
+    detail: summary.slice(0, 480),
     createdAt: new Date().toISOString(),
     createdBy: profile.uid
   };

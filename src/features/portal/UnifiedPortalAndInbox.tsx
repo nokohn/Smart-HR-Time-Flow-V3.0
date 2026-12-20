@@ -73,6 +73,7 @@ interface UnifiedApprovalItem {
   status: string;
   createdBy: string;
   createdAt: string;
+  version: number;
 }
 
 export const UnifiedPortalAndInbox: React.FC<{
@@ -157,7 +158,8 @@ export const UnifiedPortalAndInbox: React.FC<{
         departmentId: tr.departmentId,
         status: tr.status,
         createdBy: tr.createdBy,
-        createdAt: tr.createdAt
+        createdAt: tr.createdAt,
+        version: tr.version || 1
       })
     );
     leaveRequests.forEach((lr) =>
@@ -170,7 +172,8 @@ export const UnifiedPortalAndInbox: React.FC<{
         departmentId: lr.departmentId,
         status: lr.status,
         createdBy: lr.createdBy,
-        createdAt: lr.createdAt
+        createdAt: lr.createdAt,
+        version: lr.version || 1
       })
     );
     kpiCheckins.forEach((kc) => {
@@ -185,7 +188,8 @@ export const UnifiedPortalAndInbox: React.FC<{
         departmentId: kc.departmentId,
         status: kc.status,
         createdBy: kc.createdBy,
-        createdAt: kc.createdAt
+        createdAt: kc.createdAt,
+        version: kc.version || 1
       });
     });
     documents.forEach((d) =>
@@ -198,7 +202,8 @@ export const UnifiedPortalAndInbox: React.FC<{
         departmentId: d.departmentId,
         status: d.status,
         createdBy: d.createdBy,
-        createdAt: d.createdAt
+        createdAt: d.createdAt,
+        version: d.version || 1
       })
     );
     purchaseRequests.forEach((p) =>
@@ -211,7 +216,8 @@ export const UnifiedPortalAndInbox: React.FC<{
         departmentId: p.departmentId,
         status: p.status,
         createdBy: p.createdBy,
-        createdAt: p.createdAt
+        createdAt: p.createdAt,
+        version: p.version || 1
       })
     );
     vehicleBookings.forEach((v) =>
@@ -224,7 +230,8 @@ export const UnifiedPortalAndInbox: React.FC<{
         departmentId: v.departmentId,
         status: v.status,
         createdBy: v.createdBy,
-        createdAt: v.createdAt
+        createdAt: v.createdAt,
+        version: v.version || 1
       })
     );
     return items
@@ -271,19 +278,29 @@ export const UnifiedPortalAndInbox: React.FC<{
         return;
       }
 
-      const idempotencyKey = `inbox-${item.moduleKey}-${item.id}-${decision}`;
+      const expectedVersion = item.version || 1;
+      const idempotencyKey = `inbox-${item.moduleKey}-${item.id}-v${expectedVersion}-${decision}`;
       const payload = buildWorkflowTransitionPayload({
         moduleKey: item.moduleKey,
         recordId: item.id,
+        collection: item.collection,
         departmentId: item.departmentId,
         currentStatus: item.status,
         creatorUid: item.createdBy,
         decision,
+        expectedVersion,
         idempotencyKey
       });
 
-      const validation = await apiFetch<{ allowed: boolean; nextStatus?: string; error?: string; reason?: string; code?: string; serverTimestampUtc?: string }>(
-        '/api/v1/workflows/transition',
+      const committed = await apiFetch<{
+        allowed: boolean;
+        committed?: boolean;
+        nextStatus?: string;
+        error?: string;
+        reason?: string;
+        code?: string;
+      }>(
+        '/api/v1/workflows/commit',
         profile,
         {
           method: 'POST',
@@ -291,17 +308,11 @@ export const UnifiedPortalAndInbox: React.FC<{
           body: JSON.stringify(payload)
         }
       );
-      if (!validation.allowed) {
-        pushToast('error', validation.error || validation.reason || (isLo ? 'ບໍ່ສາມາດອະນຸມັດລາຍການນີ້ໄດ້' : 'Workflow transition denied'));
+      if (!committed.allowed) {
+        pushToast('error', committed.error || committed.reason || (isLo ? 'ບໍ່ສາມາດອະນຸມັດລາຍການນີ້ໄດ້' : 'Workflow commit denied'));
         return;
       }
-      const nextStatus = validation.nextStatus || decision;
-      await updateScopedDoc(item.collection, item.id, {
-        status: nextStatus,
-        approvedBy: profile.uid,
-        updatedAt: validation.serverTimestampUtc || new Date().toISOString()
-      });
-      await writeAuditLog(profile, `INBOX_${nextStatus}`, item.moduleKey, item.id, 'SUCCESS', item.title, item.departmentId);
+      const nextStatus = committed.nextStatus || decision;
       pushToast('success', `${item.moduleLabel}: ${translateStatus(nextStatus, lang)}`);
     } catch (err) {
       if (err instanceof LeaveTransactionError) {

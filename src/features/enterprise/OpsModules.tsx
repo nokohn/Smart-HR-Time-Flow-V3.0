@@ -274,6 +274,45 @@ export const OpsModules: React.FC<{
     );
   };
 
+  const commitOpsWorkflow = async (params: {
+    module: 'DOCUMENT' | 'FLEET';
+    collection: 'documents' | 'vehicle_bookings';
+    recordId: string;
+    action: 'APPROVE' | 'REJECT' | 'COMPLETE';
+    expectedVersion: number;
+    successMessage: string;
+  }) => {
+    const idempotencyKey = `ops-${params.module}-${params.recordId}-${params.action}-v${params.expectedVersion}-${Date.now()}`;
+    try {
+      await apiFetch<{ allowed: boolean; committed?: boolean; nextStatus?: string }>(
+        '/api/v1/workflows/commit',
+        profile,
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': idempotencyKey },
+          body: JSON.stringify({
+            module: params.module,
+            collection: params.collection,
+            recordId: params.recordId,
+            action: params.action,
+            expectedVersion: params.expectedVersion,
+            idempotencyKey
+          })
+        }
+      );
+      pushToast('success', params.successMessage);
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error
+          ? err.message
+          : isLo
+          ? 'ບໍ່ສາມາດຢືນຢັນຂັ້ນຕອນອະນຸມັດໄດ້'
+          : 'Failed to commit workflow decision'
+      );
+    }
+  };
+
   const handleCreateSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     const id = `sup-${Date.now()}`;
@@ -524,7 +563,19 @@ export const OpsModules: React.FC<{
                 header: t('common.actions'),
                 render: (r) =>
                   canDoc && r.status === 'REGISTERED' ? (
-                    <Button size="sm" onClick={() => updateScopedDoc('documents', r.id, { status: 'APPROVED', approvedBy: profile.uid })}>
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        void commitOpsWorkflow({
+                          module: 'DOCUMENT',
+                          collection: 'documents',
+                          recordId: r.id,
+                          action: 'APPROVE',
+                          expectedVersion: r.version || 1,
+                          successMessage: isLo ? 'ອະນຸມັດເອກະສານສຳເລັດ' : 'Document approved'
+                        })
+                      }
+                    >
                       {t('common.approve')}
                     </Button>
                   ) : (
@@ -895,15 +946,56 @@ export const OpsModules: React.FC<{
                   render: (r) =>
                     canFleet && r.status === 'SUBMITTED' ? (
                       <div className="flex gap-1">
-                        <Button size="sm" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'APPROVED' })}>{t('common.approve')}</Button>
-                        <Button size="sm" variant="ghost" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'REJECTED' })}>{t('common.reject')}</Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            void commitOpsWorkflow({
+                              module: 'FLEET',
+                              collection: 'vehicle_bookings',
+                              recordId: r.id,
+                              action: 'APPROVE',
+                              expectedVersion: r.version || 1,
+                              successMessage: isLo ? 'ອະນຸມັດການຈອງພາຫະນະສຳເລັດ' : 'Vehicle booking approved'
+                            })
+                          }
+                        >
+                          {t('common.approve')}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            void commitOpsWorkflow({
+                              module: 'FLEET',
+                              collection: 'vehicle_bookings',
+                              recordId: r.id,
+                              action: 'REJECT',
+                              expectedVersion: r.version || 1,
+                              successMessage: isLo ? 'ປະຕິເສດການຈອງພາຫະນະສຳເລັດ' : 'Vehicle booking rejected'
+                            })
+                          }
+                        >
+                          {t('common.reject')}
+                        </Button>
                       </div>
                     ) : canFleet && r.status === 'APPROVED' ? (
-                      <Button size="sm" variant="outline" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'DISPATCHED' })}>
+                      <Button size="sm" variant="outline" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'DISPATCHED', version: (r.version || 1) + 1 })}>
                         {isLo ? 'ປ່ອຍລົດອອກເດີນທາງ' : 'Dispatch'}
                       </Button>
                     ) : canFleet && r.status === 'DISPATCHED' ? (
-                      <Button size="sm" onClick={() => updateScopedDoc('vehicle_bookings', r.id, { status: 'COMPLETED' })}>
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          void commitOpsWorkflow({
+                            module: 'FLEET',
+                            collection: 'vehicle_bookings',
+                            recordId: r.id,
+                            action: 'COMPLETE',
+                            expectedVersion: r.version || 1,
+                            successMessage: isLo ? 'ບັນທຶກການສົ່ງຄືນພາຫະນະສຳເລັດ' : 'Vehicle return completed'
+                          })
+                        }
+                      >
                         {isLo ? 'ບັນທຶກການສົ່ງຄືນ' : 'Complete Return'}
                       </Button>
                     ) : (

@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" role="img" aria-label="LHSE — ລັດວິສາຫະກິດຖືຮຸ້ນລາວ (Lao Holding State Enterprise)">
+  <title>ລັດວິສາຫະກິດຖືຮຸ້ນລາວ — LAO HOLDING STATE ENTERPRISE (LHSE)</title>
+  <defs>
+    <linearGradient id="lhseRingRed" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF2828" />
+      <stop offset="50%" stop-color="#EB0E0E" />
+      <stop offset="100%" stop-color="#C90808" />
+    </linearGradient>
+    <linearGradient id="lhseBlueInk" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0612A6" />
+      <stop offset="100%" stop-color="#00007A" />
+    </linearGradient>
+    <linearGradient id="lhseGlobeSky" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0A98DF" />
+      <stop offset="100%" stop-color="#0077B8" />
+    </linearGradient>
+    <linearGradient id="lhseLeafGreen" x1="0%" y1="0%" x2="100%" y2="40%">
+      <stop offset="0%" stop-color="#89C962" />
+      <stop offset="55%" stop-color="#76B951" />
+      <stop offset="100%" stop-color="#5FA13D" />
+    </linearGradient>
+    <g id="lhseTurbineRosette">
+      <circle cx="0" cy="0" r="24" fill="#FFFFFF" />
+      <g fill="url(#lhseBlueInk)">
+        <path d="M 0,-4 C 6,-18 16,-20 12,-8 C 9,-1 4,-1 0,-4 Z" transform="rotate(0)" />
+        <path d="M 0,-4 C 6,-18 16,-20 12,-8 C 9,-1 4,-1 0,-4 Z" transform="rotate(51.4)" />
+        <path d="M 0,-4 C 6,-18 16,-20 12,-8 C 9,-1 4,-1 0,-4 Z" transform="rotate(102.8)" />
+        <path d="M 0,-4 C 6,-18 16,-20 12,-8 C 9,-1 4,-1 0,-4 Z" transform="rotate(154.3)" />
+        <path d="M 0,-4 C 6,-18 16,-20 12,-8 C 9,-1 4,-1 0,-4 Z" transform="rotate(205.7)" />
+        <path d="M 0,-4 C 6,-18 16,-20 12,-8 C 9,-1 4,-1 0,-4 Z" transform="rotate(257.1)" />
+        <path d="M 0,-4 C 6,-18 16,-20 12,-8 C 9,-1 4,-1 0,-4 Z" transform="rotate(308.6)" />
+      </g>
+      <g fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round">
+        <path d="M 1,-6 C 5,-14 11,-15 9,-8" transform="rotate(0)" />
+        <path d="M 1,-6 C 5,-14 11,-15 9,-8" transform="rotate(51.4)" />
+        <path d="M 1,-6 C 5,-14 11,-15 9,-8" transform="rotate(102.8)" />
+        <path d="M 1,-6 C 5,-14 11,-15 9,-8" transform="rotate(154.3)" />
+        <path d="M 1,-6 C 5,-14 11,-15 9,-8" transform="rotate(205.7)" />
+        <path d="M 1,-6 C 5,-14 11,-15 9,-8" transform="rotate(257.1)" />
+        <path d="M 1,-6 C 5,-14 11,-15 9,-8" transform="rotate(308.6)" />
+      </g>
+      <circle cx="0" cy="0" r="4.8" fill="#FFFFFF" stroke="#000088" stroke-width="1.2" />
+    </g>
+    <clipPath id="lhseGlobeClip">
+      <circle cx="200" cy="202" r="102" />
+    </clipPath>
+  </defs>
+
+  <!-- Crisp White Medallion & Crimson Red Outer Ring -->
+  <circle cx="200" cy="200" r="190" fill="#FFFFFF" stroke="#8C0505" stroke-width="2.5" />
+  <circle cx="200" cy="200" r="181" fill="#FFFFFF" stroke="url(#lhseRingRed)" stroke-width="14" />
+  <circle cx="200" cy="200" r="174" fill="none" stroke="#B20808" stroke-width="1.2" opacity="0.55" />
+
+  <!-- Top Curved Lao Acronym: ລ  ຮ  ລ -->
+  <g font-family="'Phetsarath OT', 'Phetsarath', 'Noto Sans Lao', sans-serif" font-weight="700" fill="url(#lhseBlueInk)" stroke="#000055" stroke-width="0.9" text-anchor="middle">
+    <text x="200" y="79" font-size="54" transform="rotate(-40 200 200)">ລ</text>
+    <text x="200" y="75" font-size="54">ຮ</text>
+    <text x="200" y="79" font-size="54" transform="rotate(40 200 200)">ລ</text>
+  </g>
+
+  <!-- Left & Right Hydro-Turbine Pinwheel Rosettes -->
+  <use href="#lhseTurbineRosette" transform="translate(55 202)" />
+  <use href="#lhseTurbineRosette" transform="translate(345 202)" />
+
+  <!-- Center Cerulean Blue Globe with Meridians & Parallels -->
+  <g clip-path="url(#lhseGlobeClip)" fill="none" stroke="url(#lhseGlobeSky)" stroke-width="9.5">
+    <line x1="200" y1="96" x2="200" y2="308" />
+    <ellipse cx="200" cy="202" rx="52" ry="102" />
+    <path d="M 112,138 Q 200,174 288,138" />
+    <path d="M 112,266 Q 200,230 288,266" />
+  </g>
+  <circle cx="200" cy="202" r="102" fill="none" stroke="url(#lhseGlobeSky)" stroke-width="10" />
+  <circle cx="200" cy="202" r="107" fill="none" stroke="#005B8F" stroke-width="0.9" opacity="0.5" />
+
+  <!-- White Halo Cushion Behind Leaf (clean break over globe meridians) -->
+  <path
+    d="M 103,228 C 108,162 162,155 212,179 C 254,199 283,199 299,172 C 302,218 272,243 224,236 C 180,230 144,196 103,228 Z"
+    fill="#FFFFFF"
+  />
+
+  <!-- Graceful S-Wave Green Leaf with Midrib & Veins -->
+  <path
+    d="M 108,223 C 115,171 159,165 209,186 C 249,203 277,203 294,179 C 296,214 270,234 226,228 C 181,222 146,192 108,223 Z"
+    fill="url(#lhseLeafGreen)"
+    stroke="#3F7A29"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+  <!-- Leaf Midrib & Diagonal Veins -->
+  <path
+    d="M 113,217 C 148,187 185,196 223,209 C 252,218 275,212 289,190"
+    fill="none"
+    stroke="#4F8F34"
+    stroke-width="3"
+    stroke-linecap="round"
+  />
+  <g fill="none" stroke="#4F8F34" stroke-width="2.2" stroke-linecap="round" opacity="0.88">
+    <path d="M 136,200 C 139,190 145,183 151,179" />
+    <path d="M 164,196 C 169,187 175,182 182,180" />
+    <path d="M 192,201 C 199,194 205,190 212,189" />
+    <path d="M 220,209 C 228,203 235,200 242,199" />
+    <path d="M 250,213 C 259,208 267,202 273,195" />
+    <path d="M 176,199 C 183,207 190,213 198,217" />
+    <path d="M 206,206 C 213,214 221,220 230,223" />
+    <path d="M 237,213 C 245,219 253,222 262,221" />
+  </g>
+
+  <!-- Bottom Curved Serif English Acronym: L  H  S  E -->
+  <g font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="52" fill="url(#lhseBlueInk)" stroke="#000055" stroke-width="0.6" text-anchor="middle">
+    <text x="200" y="352" transform="rotate(42 200 200)">L</text>
+    <text x="200" y="357" transform="rotate(14 200 200)">H</text>
+    <text x="200" y="357" transform="rotate(-14 200 200)">S</text>
+    <text x="200" y="352" transform="rotate(-42 200 200)">E</text>
+  </g>
+</svg>

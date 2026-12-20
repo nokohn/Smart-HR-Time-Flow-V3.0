@@ -144,7 +144,8 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
     props.users,
     props.auditLogs,
     props.systemSettings,
-    props.userAccessLogs
+    props.userAccessLogs,
+    props.personalProfiles
   ]);
 
   const filteredModules = React.useMemo(() => {

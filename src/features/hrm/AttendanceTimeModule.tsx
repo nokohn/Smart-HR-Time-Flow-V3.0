@@ -308,70 +308,53 @@ export const AttendanceTimeModule: React.FC<{
       pushToast('error', isLo ? 'ຮູບແບບລະຫັດ QR ບໍ່ຖືກຕ້ອງ' : 'Invalid QR token format');
       return;
     }
-    const sessionId = parsed.id;
+    const empId = selfEmp?.id || profile.uid;
     try {
-      const res = await apiFetch<{ valid: boolean; error?: string; reason?: string; serverTimestampUtc?: string }>('/api/v1/attendance/qr-verify', profile, {
+      // V3.2.1 (V321-003): Single atomic server commit (consumes qr_sessions + writes attendance_events + audit_logs)
+      const res = await apiFetch<{
+        valid: boolean;
+        code?: string;
+        error?: string;
+        reason?: string;
+        serverTimestampUtc?: string;
+        workDate?: string;
+        attendanceEventId?: string;
+      }>('/api/v1/attendance/qr-checkin', profile, {
         method: 'POST',
         body: JSON.stringify({
           id: parsed.id,
           departmentId: parsed.departmentId,
           nonce: parsed.nonce,
           expiresAt: parsed.expiresAt,
-          signature: parsed.signature
+          signature: parsed.signature,
+          employeeId: empId,
+          eventType: 'CHECK_IN'
         })
       });
       if (!res.valid) {
+        if (res.code === 'ATTENDANCE_DUPLICATE') {
+          pushToast(
+            'info',
+            isLo
+              ? `ມີການລົງເວລາຜ່ານ QR ສຳລັບວັນທີ ${res.workDate || ''} ແລ້ວ`
+              : res.error || 'QR check-in already recorded for today'
+          );
+          return;
+        }
         pushToast('error', isLo ? `ການລົງເວລາ QR ຖືກປະຕິເສດ: ${res.error || res.reason || ''}` : `QR check-in rejected: ${res.error || res.reason || ''}`);
         return;
       }
-      const now = res.serverTimestampUtc || new Date().toISOString();
-      const workDate = now.slice(0, 10);
-      const empId = selfEmp?.id || profile.uid;
-      const idempotencyKey = `${empId}_${workDate}_QR`;
-      const docId = toSafeAttendanceDocId(idempotencyKey);
-      let existingQr =
-        attendanceEvents.some((a) => a.id === docId || (a.employeeId === empId && a.workDate === workDate && a.sourceMethod === 'QR')) ||
-        recordedAttendanceIdsRef.current.has(docId);
-      if (!existingQr) {
-        const serverToday = await fetchMyWorkDateAttendanceEvents(profile.uid, workDate);
-        existingQr = serverToday.some(
-          (a) => a.id === docId || (a.employeeId === empId && a.workDate === workDate && a.sourceMethod === 'QR')
-        );
+      if (res.attendanceEventId) {
+        recordedAttendanceIdsRef.current.add(res.attendanceEventId);
       }
-      if (existingQr) {
-        recordedAttendanceIdsRef.current.add(docId);
-        pushToast(
-          'info',
-          isLo
-            ? `ມີການລົງເວລາຜ່ານ QR ສຳລັບວັນທີ ${workDate} ແລ້ວ`
-            : `QR check-in already recorded for ${workDate}`
-        );
+      pushToast('success', isLo ? 'ບັນທຶກການລົງເວລາຜ່ານ QR ສຳເລັດແລ້ວ (Atomic)' : 'Signed QR check-in atomically recorded');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('ATTENDANCE_DUPLICATE') || msg.toLowerCase().includes('already recorded')) {
+        pushToast('info', isLo ? 'ມີການລົງເວລາຜ່ານ QR ສຳລັບມື້ນີ້ແລ້ວ' : msg);
         return;
       }
-      recordedAttendanceIdsRef.current.add(docId);
-      try {
-        await saveScopedDoc('attendance_events', docId, {
-          id: docId,
-          organizationId: 'LHSE',
-          departmentId: resolveSafeDepartmentId(),
-          employeeId: empId,
-          eventType: 'CHECK_IN',
-          sourceMethod: 'QR',
-          eventTimestamp: now,
-          workDate,
-          attendanceStatus: 'PRESENT',
-          qrSessionId: sessionId,
-          idempotencyKey,
-          createdAt: now,
-          createdBy: profile.uid
-        });
-        pushToast('success', isLo ? 'ບັນທຶກການລົງເວລາຜ່ານ QR ສຳເລັດແລ້ວ' : 'Signed QR check-in recorded');
-      } catch (saveErr) {
-        recordedAttendanceIdsRef.current.delete(docId);
-        throw saveErr;
-      }
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : isLo ? 'ຢືນຢັນ QR ບໍ່ສຳເລັດ' : 'QR verification failed');
+      pushToast('error', msg || (isLo ? 'ຢືນຢັນ QR ບໍ່ສຳເລັດ' : 'QR verification failed'));
     }
   };
 
@@ -466,21 +449,32 @@ export const AttendanceTimeModule: React.FC<{
       }
     }
 
-    // Server-authoritative GPS geofence check (LHSE HQ 17.967233, 102.615733 @ 10m max policy)
+    // V3.2.1 (V321-003): Single authoritative server GPS verify + atomic Firestore attendance_events commit
+    const empId = selfEmp?.id || profile.uid;
     const result = await apiFetch<{
+      ok?: boolean;
+      code?: string;
+      error?: string;
       distanceMeters: number;
       geofenceVerified: boolean;
       flaggedSuspicious: boolean;
       policyMaxRadiusMeters?: number;
       officeCode?: string;
       serverTimestampUtc?: string;
-    }>('/api/v1/attendance/gps-verify', profile, {
+      workDate?: string;
+      attendanceEventId?: string;
+      attendanceStatus?: 'PRESENT' | 'PENDING_REVIEW';
+      isProvisional?: boolean;
+    }>('/api/v1/attendance/gps-checkin', profile, {
       method: 'POST',
       body: JSON.stringify({
         userLat,
         userLon,
         accuracyMeters,
-        officeId: targetGeo.officeCode || targetGeo.id
+        officeId: targetGeo.officeCode || targetGeo.id,
+        employeeId: empId,
+        eventType: 'CHECK_IN',
+        manualProvisional
       })
     });
     const withinFence = !manualProvisional && Boolean(result.geofenceVerified);
@@ -492,82 +486,8 @@ export const AttendanceTimeModule: React.FC<{
         ? `${resolvedOfficeCode} · ໄລຍະຫ່າງ: ${result.distanceMeters} ແມັດ ຈາກ ${geoDisplayName} (${withinFence ? 'ຢູ່ໃນຂອບເຂດ' : 'ຊົ່ວຄາວ'})`
         : `${resolvedOfficeCode} · Distance: ${result.distanceMeters}m from ${geoDisplayName} (${withinFence ? 'INSIDE' : 'PROVISIONAL'})`
     );
-    const now = result.serverTimestampUtc || new Date().toISOString();
-    const workDate = now.slice(0, 10);
-    const empId = selfEmp?.id || profile.uid;
-    const baseKey = `${empId}_${workDate}_GPS`;
-    const baseDocId = toSafeAttendanceDocId(baseKey);
-    const serverToday = await fetchMyWorkDateAttendanceEvents(profile.uid, workDate);
-    const combinedTodayById = new Map<string, AttendanceEventRecord>();
-    attendanceEvents
-      .filter((a) => a.workDate === workDate || a.id === baseDocId)
-      .forEach((a) => combinedTodayById.set(a.id, a));
-    serverToday.forEach((a) => combinedTodayById.set(a.id, a));
-
-    const existingGpsRecords = Array.from(combinedTodayById.values()).filter(
-      (a) =>
-        a.id === baseDocId ||
-        (a.employeeId === empId && a.workDate === workDate && a.sourceMethod === 'GPS')
-    );
-    const hasExistingBase =
-      existingGpsRecords.some((a) => a.id === baseDocId) || recordedAttendanceIdsRef.current.has(baseDocId);
-    const alreadyVerifiedToday = existingGpsRecords.some((a) => a.geofenceVerified);
-
-    if (alreadyVerifiedToday) {
-      pushToast(
-        'info',
-        isLo
-          ? `ມີການລົງເວລາ GPS ພາຍໃນຂອບເຂດສຳລັບວັນທີ ${workDate} ແລ້ວ`
-          : `Verified GPS check-in already recorded for ${workDate}`
-      );
-      return;
-    }
-
-    if (hasExistingBase && !withinFence) {
-      pushToast(
-        'info',
-        isLo
-          ? `ມີການບັນທຶກພິກັດ GPS ຊົ່ວຄາວສຳລັບວັນທີ ${workDate} ແລ້ວ`
-          : `Provisional GPS check-in already recorded for ${workDate}`
-      );
-      return;
-    }
-
-    // attendance_events is append-only (immutable); if upgrading a provisional GPS entry to a verified check-in, use a unique doc ID
-    const idempotencyKey = hasExistingBase ? `${baseKey}_VERIFIED_${Date.now().toString(36)}` : baseKey;
-    const docId = toSafeAttendanceDocId(idempotencyKey);
-    if (recordedAttendanceIdsRef.current.has(docId)) {
-      pushToast(
-        'info',
-        isLo
-          ? `ມີການລົງເວລາ GPS ສຳລັບວັນທີ ${workDate} ແລ້ວ`
-          : `GPS check-in already recorded for ${workDate}`
-      );
-      return;
-    }
-    recordedAttendanceIdsRef.current.add(docId);
-
-    try {
-      await saveScopedDoc('attendance_events', docId, {
-        id: docId,
-        organizationId: 'LHSE',
-        departmentId: resolveSafeDepartmentId(),
-        employeeId: empId,
-        eventType: 'CHECK_IN',
-        sourceMethod: 'GPS',
-        eventTimestamp: now,
-        workDate,
-        attendanceStatus: withinFence ? 'PRESENT' : 'PENDING_REVIEW',
-        isProvisional: !withinFence,
-        geofenceVerified: withinFence,
-        geofenceDistanceMeters: result.distanceMeters,
-        idempotencyKey,
-        createdAt: now,
-        createdBy: profile.uid
-      });
-    } catch (saveErr) {
-      recordedAttendanceIdsRef.current.delete(docId);
-      throw saveErr;
+    if (result.attendanceEventId) {
+      recordedAttendanceIdsRef.current.add(result.attendanceEventId);
     }
     pushToast(
       withinFence ? 'success' : 'info',

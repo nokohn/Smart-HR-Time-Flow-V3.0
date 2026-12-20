@@ -1,0 +1,58 @@
+name: LHSE V3.2.1 Security Release Gate
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main, staging]
+  workflow_dispatch:
+
+jobs:
+  security-release-gate:
+    name: TypeScript, Unit, Rules Lint, Build & Strict Firebase Emulator Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21 (Required for Firebase Local Emulator Suite)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Install Firebase CLI (pinned)
+        run: npm install -g firebase-tools@15.39.0
+
+      - name: Static TypeScript Check
+        run: npm run lint
+
+      - name: Firestore Security Rules ESLint Gate
+        run: npx eslint firestore.rules
+
+      - name: Unit & API Security Test Suite
+        run: npm test
+
+      - name: Strict Firestore & Storage Rules Emulator Suite (MUST NOT SKIP)
+        run: firebase emulators:exec --project demo-lhse-rules --only firestore,storage "npm run test:emulator:strict"
+
+      - name: Production Build & Public Asset Hygiene Check
+        run: |
+          npm run build
+          if find dist/assets/aistudio -type f \( -name '*.md' -o -name '*.markdown' \) 2>/dev/null | grep -q .; then
+            echo "RELEASE_GATE_FAILED: Internal markdown files detected in dist/assets/aistudio"
+            exit 1
+          fi

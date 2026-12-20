@@ -512,14 +512,60 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
     pushToast('success', isLo ? `ຄິດໄລ່ເງິນເດືອນສຳເລັດ ${created} ລາຍການ ສຳລັບງວດ ${runPeriod}` : `Calculated ${created} payroll records for ${runPeriod}`);
   };
 
+  const commitHrmWorkflowApproval = async (params: {
+    module: 'PAYROLL' | 'KPI' | 'BENEFIT';
+    collection: 'payroll_records' | 'kpi_evaluations' | 'benefit_requests';
+    recordId: string;
+    expectedVersion: number;
+    successMessage: string;
+  }) => {
+    const idempotencyKey = `hrm-${params.module}-${params.recordId}-APPROVE-v${params.expectedVersion}-${Date.now()}`;
+    try {
+      await apiFetch<{ allowed: boolean; committed?: boolean; nextStatus?: string }>(
+        '/api/v1/workflows/commit',
+        profile,
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': idempotencyKey },
+          body: JSON.stringify({
+            module: params.module,
+            collection: params.collection,
+            recordId: params.recordId,
+            action: 'APPROVE',
+            expectedVersion: params.expectedVersion,
+            idempotencyKey
+          })
+        }
+      );
+      pushToast('success', params.successMessage);
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error
+          ? err.message
+          : isLo
+          ? 'ບໍ່ສາມາດຢືນຢັນການອະນຸມັດໄດ້'
+          : 'Workflow approval commit failed'
+      );
+    }
+  };
+
   const handlePayrollTransition = async (rec: PayrollRecordItem, nextStatus: PayrollRecordItem['status']) => {
-    if (nextStatus === 'APPROVED' && rec.createdBy === profile.uid && profile.roleTemplate !== 'SUPER_ADMIN') {
-      pushToast('error', isLo ? 'ຫຼັກການກວດສອບສອງຂັ້ນ: ຜູ້ສ້າງບໍ່ສາມາດອະນຸມັດງວດເງິນເດືອນດ້ວຍຕົນເອງໄດ້' : 'Maker-checker policy: creator cannot self-approve payroll run');
+    if (nextStatus === 'APPROVED') {
+      await commitHrmWorkflowApproval({
+        module: 'PAYROLL',
+        collection: 'payroll_records',
+        recordId: rec.id,
+        expectedVersion: rec.version || 1,
+        successMessage: isLo
+          ? `ອະນຸມັດລາຍການເງິນເດືອນງວດ ${rec.periodCode} ສຳເລັດ`
+          : `Payroll record ${rec.periodCode} approved`
+      });
       return;
     }
     await updateScopedDoc('payroll_records', rec.id, {
       status: nextStatus,
-      approvedBy: nextStatus === 'APPROVED' ? profile.uid : rec.approvedBy || '',
+      approvedBy: rec.approvedBy || '',
       updatedAt: new Date().toISOString(),
       version: (rec.version || 1) + 1
     });
@@ -1410,7 +1456,18 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                 header: t('common.actions'),
                 render: (r) =>
                   canManageHr && r.status !== 'FINAL_APPROVED' ? (
-                    <Button size="sm" onClick={() => updateScopedDoc('kpi_evaluations', r.id, { status: 'FINAL_APPROVED', approvedBy: profile.uid })}>
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        void commitHrmWorkflowApproval({
+                          module: 'KPI',
+                          collection: 'kpi_evaluations',
+                          recordId: r.id,
+                          expectedVersion: r.version || 1,
+                          successMessage: isLo ? 'ອະນຸມັດການປະເມີນ KPI ຂັ້ນສຸດທ້າຍສຳເລັດ' : 'KPI evaluation final approved'
+                        })
+                      }
+                    >
                       {isLo ? 'ອະນຸມັດຂັ້ນສຸດທ້າຍ' : 'Final Approve'}
                     </Button>
                   ) : (
@@ -1521,7 +1578,20 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                 header: t('common.actions'),
                 render: (r) =>
                   canManageHr && r.status === 'SUBMITTED' ? (
-                    <Button size="sm" onClick={() => updateScopedDoc('benefit_requests', r.id, { status: 'APPROVED', approvedBy: profile.uid })}>{t('common.approve')}</Button>
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        void commitHrmWorkflowApproval({
+                          module: 'BENEFIT',
+                          collection: 'benefit_requests',
+                          recordId: r.id,
+                          expectedVersion: r.version || 1,
+                          successMessage: isLo ? 'ອະນຸມັດຄຳຮ້ອງສະຫວັດດີການສຳເລັດ' : 'Benefit request approved'
+                        })
+                      }
+                    >
+                      {t('common.approve')}
+                    </Button>
                   ) : (
                     '—'
                   )

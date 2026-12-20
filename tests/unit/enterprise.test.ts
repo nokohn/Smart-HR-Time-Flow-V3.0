@@ -2961,7 +2961,7 @@ describe('Enterprise Domain Engines (Phases 03-17)', () => {
 
     const hrmMod = catalog.find((m) => m.id === 'hrm');
     expect(hrmMod?.totalCount).toBe(2);
-    expect(hrmMod?.submenus.length).toBe(19);
+    expect(hrmMod?.submenus.length).toBe(20);
 
     const approvalsMod = catalog.find((m) => m.id === 'approvals');
     expect(approvalsMod?.pendingCount).toBe(2); // 1 submitted leave + 1 in-review doc

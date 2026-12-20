@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowRightLeft, Banknote, Briefcase, CheckCircle2, Clock, Download, FileSignature, Plus, ShieldCheck, UserCheck, Users } from 'lucide-react';
+import { ArrowRightLeft, Banknote, Briefcase, CheckCircle2, Clock, Download, FileSignature, FileText, Plus, ShieldCheck, UserCheck, Users } from 'lucide-react';
 import {
   Button,
   DataTable,
@@ -94,6 +94,10 @@ export const EmployeeLifecycleModule: React.FC<{
   employeeSkills?: EmployeeSkillRecord[];
   benefitRequests: BenefitRequestRecord[];
   selectedDepartment: string;
+  initialEmployeeId?: string;
+  initialEmployeeCode?: string;
+  focusNonce?: number;
+  onOpenPersonalProfile?: (employeeId: string) => void;
 }> = ({
   subTab,
   profile,
@@ -113,7 +117,11 @@ export const EmployeeLifecycleModule: React.FC<{
   trainingEnrollments,
   employeeSkills = [],
   benefitRequests,
-  selectedDepartment
+  selectedDepartment,
+  initialEmployeeId,
+  initialEmployeeCode,
+  focusNonce,
+  onOpenPersonalProfile
 }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
@@ -134,6 +142,31 @@ export const EmployeeLifecycleModule: React.FC<{
   const [editingEmp, setEditingEmp] = React.useState<EmployeeRecord | null>(null);
   const [detailEmp, setDetailEmp] = React.useState<EmployeeRecord | null>(null);
   const [detailTab, setDetailTab] = React.useState('overview');
+
+  const lastHandledFocusRef = React.useRef<string>('');
+  React.useEffect(() => {
+    if (subTab !== 'employees') return;
+    if (!initialEmployeeId && !initialEmployeeCode) return;
+    const focusKey = `${focusNonce ?? 0}:${initialEmployeeId || ''}:${initialEmployeeCode || ''}`;
+    if (lastHandledFocusRef.current === focusKey) return;
+
+    const codeLower = (initialEmployeeCode || '').trim().toLowerCase();
+    const matched =
+      (initialEmployeeId ? employees.find((e) => e.id === initialEmployeeId) : undefined) ||
+      (codeLower
+        ? employees.find((e) => (e.employeeCode || '').trim().toLowerCase() === codeLower)
+        : undefined) ||
+      null;
+
+    if (matched) {
+      lastHandledFocusRef.current = focusKey;
+      setDetailEmp(matched);
+      setDetailTab('overview');
+    } else if (initialEmployeeCode) {
+      lastHandledFocusRef.current = focusKey;
+      setSearch(initialEmployeeCode);
+    }
+  }, [subTab, initialEmployeeId, initialEmployeeCode, focusNonce, employees]);
 
   // Employee Form
   const [empCode, setEmpCode] = React.useState('');
@@ -548,10 +581,21 @@ export const EmployeeLifecycleModule: React.FC<{
       key: 'actions',
       header: t('common.actions'),
       render: (r) => (
-        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
           <Button size="sm" variant="ghost" onClick={() => setDetailEmp(r)}>
             {t('common.view')}
           </Button>
+          {onOpenPersonalProfile && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onOpenPersonalProfile(r.id)}
+              title={isLo ? 'ເປີດຟອມຂໍ້ມູນສ່ວນຕົວພະນັກງານ (A4)' : 'Open Employee Personal Profile (A4)'}
+            >
+              <FileText className="w-3.5 h-3.5 text-[#0755AD] dark:text-sky-400" />
+              <span>{isLo ? 'ຂໍ້ມູນສ່ວນຕົວ' : 'Personal A4'}</span>
+            </Button>
+          )}
           {canManageHr && (
             <Button size="sm" variant="outline" onClick={() => openEditEmployee(r)}>
               {t('common.edit')}
@@ -1012,6 +1056,27 @@ export const EmployeeLifecycleModule: React.FC<{
       >
         {detailEmp && (
           <div className="space-y-4">
+            {onOpenPersonalProfile && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                <span className="text-xs text-slate-600 dark:text-slate-300">
+                  {isLo
+                    ? `ຂໍ້ມູນທະບຽນພະນັກງານຫຼັກ · ${detailEmp.employeeCode}`
+                    : `Employee Registry Master Record · ${detailEmp.employeeCode}`}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const targetId = detailEmp.id;
+                    setDetailEmp(null);
+                    onOpenPersonalProfile(targetId);
+                  }}
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#0755AD] dark:text-sky-400" />
+                  <span>{isLo ? 'ເປີດຟອມຂໍ້ມູນສ່ວນຕົວ (A4)' : 'Open Personal Profile (A4)'}</span>
+                </Button>
+              </div>
+            )}
             <Tabs
               activeId={detailTab}
               onChange={setDetailTab}

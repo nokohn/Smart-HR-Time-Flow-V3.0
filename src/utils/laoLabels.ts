@@ -281,6 +281,7 @@ const MODULE_NAME_MAP: Record<string, { lo: string; en: string }> = {
   'security-system': { lo: 'ລະບົບຄວາມປອດໄພ (Security System)', en: 'Security System' },
   'system-settings': { lo: 'ຕັ້ງຄ່າລະບົບ', en: 'System Settings' },
   approvals: { lo: 'ກ່ອງອະນຸມັດ', en: 'Approvals' },
+  'personal-profile': { lo: 'ຂໍ້ມູນສ່ວນຕົວພະນັກງານ', en: 'Employee Personal Info' },
   portal: { lo: 'ບໍລິການຕົນເອງ', en: 'Self-Service' }
 };
 

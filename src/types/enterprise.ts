@@ -60,11 +60,13 @@ export type MainModuleId =
   | 'security-system'
   | 'system-settings'
   | 'approvals'
+  | 'personal-profile'
   | 'portal';
 
 export type HrmSubmoduleId =
   | 'hr-overview'
   | 'employees'
+  | 'personal-profile'
   | 'employee-import'
   | 'departments'
   | 'org-chart'
@@ -252,6 +254,44 @@ export interface EmployeeRecord {
   sourceRefNo?: string;
   sourceImportJobId?: string;
   status: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED';
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  updatedBy?: string;
+  version: number;
+}
+
+export type MaritalStatus = '' | 'SINGLE' | 'MARRIED' | 'DIVORCED' | 'WIDOWED' | 'PREFER_NOT_TO_SAY';
+export type BloodGroup = '' | 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-' | 'UNKNOWN';
+
+export interface EmployeePersonalProfileRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  employeeId?: string;
+  linkedUserId: string;
+  employeeCode?: string;
+  fullNameLo?: string;
+  fullNameEn?: string;
+  photoDataUrl?: string;
+  nickname?: string;
+  personalEmail?: string;
+  phone?: string;
+  secondaryPhone?: string;
+  nationality?: string;
+  maritalStatus?: MaritalStatus;
+  bloodGroup?: BloodGroup;
+  currentVillage?: string;
+  currentDistrict?: string;
+  currentProvince?: string;
+  permanentAddress?: string;
+  emergencyContactName?: string;
+  emergencyContactRelation?: string;
+  emergencyContactPhone?: string;
+  emergencyContactAddress?: string;
+  preferredLanguage?: LanguageCode;
+  shortBio?: string;
+  status: 'ACTIVE' | 'ARCHIVED';
   createdAt: string;
   updatedAt?: string;
   createdBy: string;
@@ -463,6 +503,7 @@ export interface AttendanceDeviceRecord {
   protocol?: string;
   connectionStatus: 'NOT_CONFIGURED' | 'DISCONNECTED' | 'ONLINE';
   syncSchedule?: string;
+  autoSyncEnabled?: boolean;
   lastSyncAt?: string;
   lastSyncStatus?: 'SUCCESS' | 'FAILED' | 'RETRYING' | 'PENDING' | 'NOT_CONFIGURED';
   lastSyncError?: string;
@@ -1176,11 +1217,13 @@ export interface AuditLogRecord {
   departmentId: string;
   actorUid: string;
   actorEmail?: string;
+  actorRole?: RoleTemplate;
   action: string;
   resourceType: string;
   resourceId?: string;
-  outcome: 'SUCCESS' | 'DENIED' | 'FAILED';
+  outcome: 'SUCCESS' | 'DENIED' | 'BLOCKED' | 'FAILED';
   summary?: string;
+  detail?: string;
   createdAt: string;
 }
 

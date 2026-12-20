@@ -92,6 +92,21 @@ const REVIEW_APPROVE_ROLES = new Set([
   'EXECUTIVE_USER'
 ]);
 
+// Domain-specific approver role matrix (prevents cross-domain privilege abuse e.g. FLEET_ADMIN approving CONTRACT/LEAVE)
+const MODULE_APPROVER_ROLES: Record<Exclude<WorkflowModule, 'OVERTIME'>, Set<string>> = {
+  LEAVE: new Set(['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'EXECUTIVE_USER']),
+  TRANSFER: new Set(['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'EXECUTIVE_USER']),
+  ATTENDANCE_CORRECTION: new Set(['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN']),
+  KPI: new Set(['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'EXECUTIVE_USER']),
+  BENEFIT: new Set(['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER']),
+  BUSINESS_TRIP: new Set(['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'PAYROLL_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER']),
+  PAYROLL: new Set(['SUPER_ADMIN', 'PAYROLL_ADMIN', 'FINANCE_REVIEWER']),
+  DOCUMENT: new Set(['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'DOCUMENT_ADMIN', 'EXECUTIVE_USER']),
+  PROCUREMENT: new Set(['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'PROCUREMENT_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER']),
+  CONTRACT: new Set(['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'CONTRACT_ADMIN', 'PROCUREMENT_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER']),
+  FLEET: new Set(['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'FLEET_ADMIN', 'EXECUTIVE_USER'])
+};
+
 const ALLOWED_FROM_STATES: Record<WorkflowAction, Set<string>> = {
   SUBMIT: new Set(['DRAFT', 'CALCULATED']),
   REVIEW: new Set(['SUBMITTED', 'REGISTERED', 'ASSIGNED', 'DEPARTMENT_REVIEW', 'HR_REVIEW', 'FINANCE_REVIEW', 'BUDGET_REVIEW', 'FLEET_REVIEW', 'SUPERVISOR_REVIEW', 'SELF_ASSESSED']),
@@ -252,6 +267,15 @@ export function evaluateWorkflowTransition(input: WorkflowTransitionInput): Work
     !['SUPER_ADMIN', 'PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(input.actor.roleTemplate)
   ) {
     return deny('PAYROLL_ROLE_REQUIRED', 'Payroll transitions require PAYROLL_ADMIN, FINANCE_REVIEWER, or SUPER_ADMIN');
+  }
+
+  // Domain-specific role authorization guard (applies unless acting under an active server-verified delegation)
+  const allowedModuleRoles = MODULE_APPROVER_ROLES[input.module];
+  if (!hasValidDelegation && allowedModuleRoles && !allowedModuleRoles.has(input.actor.roleTemplate)) {
+    return deny(
+      'MODULE_ROLE_UNAUTHORIZED',
+      `Role ${input.actor.roleTemplate} is not authorized to ${input.action} ${input.module} workflows`
+    );
   }
 
   // Strict maker-checker: prevent self-approval / self-review / self-rejection

@@ -81,11 +81,13 @@
     "security-system": "Security System",
     "system-settings": "System Settings",
     "approvals": "Unified Approval Inbox",
+    "personal-profile": "Employee Personal Information",
     "portal": "Employee Self-Service Portal"
   },
   "hrmSub": {
     "hr-overview": "HR Overview",
     "employees": "Employee Registry",
+    "personal-profile": "Employee Personal Information",
     "employee-import": "Employee Import",
     "departments": "Departments & Offices",
     "org-chart": "Organization Structure",

@@ -41,6 +41,11 @@ import type {
   UserProfile
 } from '../../types/enterprise';
 import { useToast } from '../../hooks/useToast';
+import {
+  AUTO_SYNC_SCHEDULE_OPTIONS,
+  FINGERPRINT_DEVICE_PRESETS,
+  parseSyncScheduleMinutes
+} from '../../utils/biometricAutoSync';
 
 interface SyncApiResponse {
   status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
@@ -124,13 +129,14 @@ export const DeviceSyncLogViewer: React.FC<{
   const [devModalOpen, setDevModalOpen] = React.useState(false);
   const [editingDevice, setEditingDevice] = React.useState<AttendanceDeviceRecord | null>(null);
   const [devIdentifier, setDevIdentifier] = React.useState('');
-  const [devModel, setDevModel] = React.useState('ZKTeco SpeedFace V5L');
-  const [devModality, setDevModality] = React.useState<BiometricModality>('FACE_RECOGNITION');
+  const [devModel, setDevModel] = React.useState('ZKTeco K50');
+  const [devModality, setDevModality] = React.useState<BiometricModality>('FINGERPRINT');
   const [devDeptId, setDevDeptId] = React.useState(profile.departmentId || 'ADM-FIN');
-  const [devProtocol, setDevProtocol] = React.useState('ADMS Push / LAN Gateway');
+  const [devProtocol, setDevProtocol] = React.useState('ADMS Push / LAN Gateway (TCP 4370)');
   const [devEndpoint, setDevEndpoint] = React.useState('');
-  const [devStatus, setDevStatus] = React.useState<AttendanceDeviceRecord['connectionStatus']>('NOT_CONFIGURED');
-  const [devSchedule, setDevSchedule] = React.useState('Every 15m');
+  const [devStatus, setDevStatus] = React.useState<AttendanceDeviceRecord['connectionStatus']>('ONLINE');
+  const [devSchedule, setDevSchedule] = React.useState('Every 5m');
+  const [devAutoSyncEnabled, setDevAutoSyncEnabled] = React.useState(true);
 
   const sortedLogs = React.useMemo(
     () =>
@@ -185,19 +191,36 @@ export const DeviceSyncLogViewer: React.FC<{
       setDevProtocol(dev.protocol || 'ADMS Push / LAN Gateway');
       setDevEndpoint(dev.gatewayEndpoint || '');
       setDevStatus(dev.connectionStatus);
-      setDevSchedule(dev.syncSchedule || 'Every 15m');
+      const parsedMins = parseSyncScheduleMinutes(dev.syncSchedule);
+      const matchedOpt = AUTO_SYNC_SCHEDULE_OPTIONS.find((o) => o.minutes === parsedMins);
+      setDevSchedule(matchedOpt ? matchedOpt.value : dev.syncSchedule || 'Every 5m');
+      setDevAutoSyncEnabled(dev.autoSyncEnabled !== false && parsedMins !== null);
     } else {
       setEditingDevice(null);
-      setDevIdentifier(`ZK-FACE-LHSE-${String(devices.length + 1).padStart(2, '0')}`);
-      setDevModel('ZKTeco SpeedFace V5L');
-      setDevModality('FACE_RECOGNITION');
+      setDevIdentifier(`ZK-FP-LHSE-${String(devices.length + 1).padStart(2, '0')}`);
+      setDevModel('ZKTeco K50');
+      setDevModality('FINGERPRINT');
       setDevDeptId(profile.departmentId || 'ADM-FIN');
-      setDevProtocol('ADMS Push / LAN Gateway');
+      setDevProtocol('ADMS Push / LAN Gateway (TCP 4370)');
       setDevEndpoint('');
-      setDevStatus('NOT_CONFIGURED');
-      setDevSchedule('Every 15m');
+      setDevStatus('ONLINE');
+      setDevSchedule('Every 5m');
+      setDevAutoSyncEnabled(true);
     }
     setDevModalOpen(true);
+  };
+
+  const applyFingerprintPreset = (presetId: string) => {
+    const preset = FINGERPRINT_DEVICE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    if (!editingDevice) {
+      setDevIdentifier(`${preset.defaultIdentifierPrefix}-${String(devices.length + 1).padStart(2, '0')}`);
+    }
+    setDevModel(preset.model);
+    setDevModality(preset.modality);
+    setDevProtocol(preset.protocol);
+    setDevSchedule(preset.defaultSchedule);
+    setDevAutoSyncEnabled(true);
   };
 
   const handleSaveDevice = async (e: React.FormEvent) => {
@@ -208,6 +231,12 @@ export const DeviceSyncLogViewer: React.FC<{
       editingDevice?.id ||
       `dev-${devIdentifier.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${Date.now().toString().slice(-4)}`;
 
+    const effectiveSchedule = devAutoSyncEnabled
+      ? devSchedule.trim() && devSchedule !== 'Manual'
+        ? devSchedule.trim()
+        : 'Every 5m'
+      : 'Manual';
+
     const payload: Record<string, unknown> = {
       id: idSlug,
       organizationId: 'LHSE',
@@ -217,9 +246,10 @@ export const DeviceSyncLogViewer: React.FC<{
       modality: devModality,
       gatewayEndpoint: devEndpoint.trim(),
       firmwareVersion: editingDevice?.firmwareVersion || 'ZKTeco Push SDK v2.4',
-      protocol: devProtocol.trim() || 'LAN Gateway',
+      protocol: devProtocol.trim() || 'ADMS Push / LAN Gateway',
       connectionStatus: devStatus,
-      syncSchedule: devSchedule.trim() || 'Manual',
+      syncSchedule: effectiveSchedule,
+      autoSyncEnabled: devAutoSyncEnabled && effectiveSchedule !== 'Manual',
       lastSyncStatus: editingDevice?.lastSyncStatus || (devStatus === 'NOT_CONFIGURED' ? 'NOT_CONFIGURED' : 'PENDING'),
       createdAt: editingDevice?.createdAt || now,
       createdBy: editingDevice?.createdBy || profile.uid,
@@ -861,19 +891,42 @@ export const DeviceSyncLogViewer: React.FC<{
         }
       >
         <form onSubmit={handleSaveDevice} className="space-y-3">
+          {/* Quick Fingerprint Scanner Hardware Presets */}
+          <div className="space-y-1.5">
+            <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {lang === 'lo' ? 'ເລືອກລຸ້ນເຄື່ອງສະແກນນິ້ວມືດ່ວນ' : 'Quick Fingerprint Scanner Presets'}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {FINGERPRINT_DEVICE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyFingerprintPreset(preset.id)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                    devModel === preset.model
+                      ? 'bg-[#0755AD] text-white border-[#0755AD]'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-[#0755AD]'
+                  }`}
+                >
+                  {lang === 'lo' ? preset.labelLo : preset.labelEn}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label={lang === 'lo' ? 'ລະຫັດອຸປະກອນ' : 'Device Identifier'}
               value={devIdentifier}
               onChange={(e) => setDevIdentifier(e.target.value)}
-              placeholder="ZK-FACE-LHSE-01"
+              placeholder="ZK-FP-LHSE-01"
               required
             />
             <Input
               label={lang === 'lo' ? 'ລຸ້ນອຸປະກອນ' : 'Hardware Model'}
               value={devModel}
               onChange={(e) => setDevModel(e.target.value)}
-              placeholder="ZKTeco SpeedFace V5L"
+              placeholder="ZKTeco K50"
               required
             />
           </div>
@@ -884,9 +937,9 @@ export const DeviceSyncLogViewer: React.FC<{
               value={devModality}
               onChange={(e) => setDevModality(e.target.value as BiometricModality)}
               options={[
-                { value: 'FACE_RECOGNITION', label: MODALITY_LABELS.FACE_RECOGNITION[lang] },
                 { value: 'FINGERPRINT', label: MODALITY_LABELS.FINGERPRINT[lang] },
-                { value: 'MULTI_BIOMETRIC', label: MODALITY_LABELS.MULTI_BIOMETRIC[lang] }
+                { value: 'MULTI_BIOMETRIC', label: MODALITY_LABELS.MULTI_BIOMETRIC[lang] },
+                { value: 'FACE_RECOGNITION', label: MODALITY_LABELS.FACE_RECOGNITION[lang] }
               ]}
             />
             <Select
@@ -905,10 +958,10 @@ export const DeviceSyncLogViewer: React.FC<{
           </div>
 
           <Input
-            label={lang === 'lo' ? 'Gateway Endpoint / LAN Bridge' : 'Gateway Endpoint / LAN Bridge'}
+            label={lang === 'lo' ? 'Gateway Endpoint / ລິ້ງເຊື່ອມຕໍ່ເຄື່ອງສະແກນ (LAN Bridge HTTPS)' : 'Gateway Endpoint / LAN Bridge (HTTPS)'}
             value={devEndpoint}
             onChange={(e) => setDevEndpoint(e.target.value)}
-            placeholder="adms://lhse-hq-gateway:4370 or https://gateway.internal/sync"
+            placeholder="https://zk-gateway.lhse.la/attlog"
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -919,32 +972,72 @@ export const DeviceSyncLogViewer: React.FC<{
                 setDevStatus(e.target.value as AttendanceDeviceRecord['connectionStatus'])
               }
               options={[
-                { value: 'NOT_CONFIGURED', label: lang === 'lo' ? 'ຍັງບໍ່ໄດ້ຕັ້ງຄ່າ' : 'NOT_CONFIGURED' },
-                { value: 'ONLINE', label: lang === 'lo' ? 'ອອນລາຍ' : 'ONLINE' },
-                { value: 'DISCONNECTED', label: lang === 'lo' ? 'ຂາດການເຊື່ອມຕໍ່' : 'DISCONNECTED' }
+                { value: 'ONLINE', label: lang === 'lo' ? 'ອອນລາຍ (ONLINE — ພ້ອມຊິງຄ໌ອັດຕະໂນມັດ)' : 'ONLINE (Ready for Auto-Sync)' },
+                { value: 'DISCONNECTED', label: lang === 'lo' ? 'ຂາດການເຊື່ອມຕໍ່ (DISCONNECTED)' : 'DISCONNECTED' },
+                { value: 'NOT_CONFIGURED', label: lang === 'lo' ? 'ຍັງບໍ່ໄດ້ຕັ້ງຄ່າ (NOT_CONFIGURED)' : 'NOT_CONFIGURED' }
               ]}
             />
-            <Input
-              label={lang === 'lo' ? 'ຮອບການຊິງຄ໌' : 'Sync Schedule'}
-              value={devSchedule}
-              onChange={(e) => setDevSchedule(e.target.value)}
-              placeholder={lang === 'lo' ? 'ທຸກໆ 15 ນາທີ' : 'Every 15m'}
+            <Select
+              label={lang === 'lo' ? 'ຮອບການຊິງຄ໌ອັດຕະໂນມັດ' : 'Automatic Sync Interval'}
+              value={
+                AUTO_SYNC_SCHEDULE_OPTIONS.some((o) => o.value === devSchedule)
+                  ? devSchedule
+                  : 'Every 5m'
+              }
+              onChange={(e) => {
+                const val = e.target.value;
+                setDevSchedule(val);
+                setDevAutoSyncEnabled(val !== 'Manual');
+              }}
+              options={AUTO_SYNC_SCHEDULE_OPTIONS.map((o) => ({
+                value: o.value,
+                label: lang === 'lo' ? o.labelLo : o.labelEn
+              }))}
             />
           </div>
+
+          <label className="flex items-start gap-2.5 p-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={devAutoSyncEnabled}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setDevAutoSyncEnabled(checked);
+                if (checked && devSchedule === 'Manual') {
+                  setDevSchedule('Every 5m');
+                } else if (!checked) {
+                  setDevSchedule('Manual');
+                }
+              }}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0755AD] focus:ring-[#2196D3]"
+            />
+            <span className="text-xs text-slate-800 dark:text-slate-200">
+              <strong className="block font-semibold">
+                {lang === 'lo'
+                  ? 'ເປີດການຊິງຄ໌ຂໍ້ມູນອັດຕະໂນມັດ (Automatic Synchronize)'
+                  : 'Enable Automatic Synchronize'}
+              </strong>
+              <span className="text-slate-600 dark:text-slate-400">
+                {lang === 'lo'
+                  ? 'ລະບົບຈະດຶງຂໍ້ມູນເວລາເຂົ້າ-ອອກຈາກເຄື່ອງສະແກນນິ້ວມືອັດຕະໂນມັດຕາມຮອບທີ່ກຳນົດ ເມື່ອສະຖານະເປັນ ONLINE ພ້ອມກັ່ນຕອງຂໍ້ມູນຊ້ຳ.'
+                  : 'Automatically pulls punch timestamps from the fingerprint scanner on schedule while ONLINE, with idempotent duplicate filtering.'}
+              </span>
+            </span>
+          </label>
 
           <Input
             label={lang === 'lo' ? 'ໂປຣໂຕຄໍ' : 'Protocol'}
             value={devProtocol}
             onChange={(e) => setDevProtocol(e.target.value)}
-            placeholder="ADMS Push / LAN Gateway"
+            placeholder="ADMS Push / LAN Gateway (TCP 4370)"
           />
 
           <div className="p-2.5 rounded bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#15966B]" />
             <span>
               {lang === 'lo'
-                ? 'ມາດຕະການຄວາມປອດໄພ: ອຸປະກອນຈະສົ່ງສະເພາະ PIN ແລະ ເວລາເຂົ້າ-ອອກວຽກເທົ່ານັ້ນ (ບໍ່ເກັບລາຍນິ້ວມື ຫຼື ຮູບໃບໜ້າ).'
-                : 'Privacy guard: Only device PINs and punch timestamps are transmitted; biometric & facial templates are never collected or stored.'}
+                ? 'ມາດຕະການຄວາມປອດໄພ: ອຸປະກອນຈະສົ່ງສະເພາະ PIN ແລະ ເວລາເຂົ້າ-ອອກວຽກຜ່ານ Gateway ທີ່ໄດ້ຮັບອະນຸຍາດເທົ່ານັ້ນ (ບໍ່ເກັບລາຍນິ້ວມື ຫຼື ຮູບໃບໜ້າ).'
+                : 'Privacy & SSRF guard: Only employee PINs and punch timestamps are pulled via allowlisted HTTPS gateways; raw fingerprint templates are never collected or stored.'}
             </span>
           </div>
 

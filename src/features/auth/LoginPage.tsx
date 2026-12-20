@@ -1,9 +1,10 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { ShieldCheck, Globe, Sun, Moon, Building2, LockKeyhole } from 'lucide-react';
+import { ShieldCheck, Globe, Sun, Moon, LockKeyhole } from 'lucide-react';
 import { signInWithPopup } from 'firebase/auth';
 import { auth, googleProvider } from '../../firebase';
 import { Button } from '../../components/ui';
+import { LhseLogo } from '../../components/brand/LhseLogo';
 import type { LanguageCode, ThemeMode } from '../../types/enterprise';
 
 export const LoginPage: React.FC<{
@@ -41,7 +42,7 @@ export const LoginPage: React.FC<{
     <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 flex flex-col justify-between p-4 sm:p-8">
       <div className="flex items-center justify-between max-w-5xl w-full mx-auto">
         <div className="flex items-center gap-2.5 text-[#0B2447] dark:text-slate-100">
-          <Building2 className="w-6 h-6 text-[#0755AD]" />
+          <LhseLogo size={34} className="rounded-full bg-white shadow-xs" />
           <span className="font-bold text-base tracking-tight whitespace-nowrap">
             {t('app.name')}
           </span>
@@ -63,16 +64,16 @@ export const LoginPage: React.FC<{
       </div>
 
       <main className="max-w-lg w-full mx-auto my-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 sm:p-8 space-y-6">
-        <div className="space-y-2">
-          <p className="text-xs font-semibold text-[#0755AD] dark:text-[#2196D3]">
-            {t('app.orgName')}
-          </p>
-          <h1 className="text-2xl font-bold text-[#0B2447] dark:text-slate-100 leading-snug">
-            {t('auth.signInTitle')}
-          </h1>
-          <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-            {t('auth.signInSubtitle')}
-          </p>
+        <div className="flex flex-col items-center text-center space-y-4">
+          <LhseLogo size={96} variant="lockup" />
+          <div className="space-y-1.5 pt-1">
+            <h1 className="text-xl sm:text-2xl font-bold text-[#0B2447] dark:text-slate-100 leading-snug">
+              {t('auth.signInTitle')}
+            </h1>
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              {t('auth.signInSubtitle')}
+            </p>
+          </div>
         </div>
 
         <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-4">

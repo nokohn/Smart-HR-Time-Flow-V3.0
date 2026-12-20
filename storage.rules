@@ -11,10 +11,11 @@ service firebase.storage {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
-    // V3.2 (V32-002): Cloud Storage Rules cannot invoke firestore.get() against a named
+    // V3.2.1 (V321-008): Cloud Storage Rules cannot invoke firestore.get() against a named
     // Firestore database (ai-studio-4708e5cc-40e8-4052-8fc4-ec9d528d2d10).
-    // Fail-closed policy: require verified active LHSE custom claims provisioned via Admin IAM
-    // (lhseStatus == 'ACTIVE', valid lhseRole, assigned lhseDept != 'UNASSIGNED').
+    // Fail-closed policy: require verified active LHSE custom claims provisioned via Admin IAM:
+    //   lhseStatus == 'ACTIVE', valid lhseRole, assigned lhseDept != 'UNASSIGNED',
+    //   and numeric lhseTokenVersion >= 1 for revocation rotation.
     // On Starter Tier where custom claims are not yet provisioned, Storage access remains safely denied.
     function hasActiveLhseClaims() {
       return isVerifiedStaff() &&
@@ -25,7 +26,9 @@ service firebase.storage {
           'FLEET_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER', 'AUDITOR', 'EMPLOYEE_USER'
         ] &&
         request.auth.token.lhseDept is string &&
-        request.auth.token.lhseDept != 'UNASSIGNED';
+        request.auth.token.lhseDept != 'UNASSIGNED' &&
+        request.auth.token.lhseTokenVersion is number &&
+        request.auth.token.lhseTokenVersion >= 1;
     }
 
     function isCrossDeptStorageAdmin() {
@@ -38,11 +41,36 @@ service firebase.storage {
         request.auth.token.lhseRole in ['SUPER_ADMIN', 'HR_ADMIN', 'EXECUTIVE_USER', 'AUDITOR'];
     }
 
-    function hasStorageDepartmentScope(deptId) {
+    // Read-only department scope (includes EXECUTIVE_USER and AUDITOR for reads ONLY)
+    function canReadStorageDepartment(deptId) {
       return hasActiveLhseClaims() && (
         isCrossDeptStorageReader() ||
         request.auth.token.lhseDept == deptId ||
         (request.auth.token.lhseDeptScopes is list && deptId in request.auth.token.lhseDeptScopes)
+      );
+    }
+
+    // Write department scope (NEVER grants cross-dept writes to EXECUTIVE_USER or AUDITOR)
+    function canWriteStorageDepartment(deptId) {
+      return hasActiveLhseClaims() &&
+        !(request.auth.token.lhseRole in ['AUDITOR', 'EXECUTIVE_USER']) && (
+          isCrossDeptStorageAdmin() ||
+          request.auth.token.lhseDept == deptId ||
+          (request.auth.token.lhseDeptScopes is list && deptId in request.auth.token.lhseDeptScopes)
+        );
+    }
+
+    // Per-domain role authorization matrix for uploads
+    function hasStorageDomainWriteRole(domain) {
+      return hasActiveLhseClaims() && (
+        request.auth.token.lhseRole == 'SUPER_ADMIN' ||
+        (domain == 'documents' && request.auth.token.lhseRole in ['HR_ADMIN', 'DOCUMENT_ADMIN', 'DEPARTMENT_ADMIN']) ||
+        (domain == 'contracts' && request.auth.token.lhseRole in ['CONTRACT_ADMIN', 'PROCUREMENT_ADMIN', 'DEPARTMENT_ADMIN']) ||
+        (domain == 'assets' && request.auth.token.lhseRole in ['ASSET_ADMIN', 'DEPARTMENT_ADMIN']) ||
+        (domain == 'fleet' && request.auth.token.lhseRole in ['FLEET_ADMIN', 'DEPARTMENT_ADMIN']) ||
+        (domain == 'imports' && request.auth.token.lhseRole == 'HR_ADMIN') ||
+        (domain == 'attendance' && request.auth.token.lhseRole in ['HR_ADMIN', 'DEPARTMENT_ADMIN']) ||
+        (domain == 'avatars' && !(request.auth.token.lhseRole in ['AUDITOR']))
       );
     }
 
@@ -69,7 +97,7 @@ service firebase.storage {
         request.resource.contentType.matches('application/pdf|application/vnd\\.openxmlformats-officedocument\\.(wordprocessingml\\.document|spreadsheetml\\.sheet)|image/(jpeg|png)');
     }
 
-    // Department-scoped immutable enterprise files with strict active claims & metadata binding
+    // Department-scoped immutable enterprise files with strict active claims, domain matrix & metadata binding
     match /lhse/{departmentId}/{domain}/{fileName} {
       // Directory listing explicitly forbidden to prevent enumeration
       allow list: if false;
@@ -90,30 +118,30 @@ service firebase.storage {
           ) ||
           (
             resource.metadata.visibility == 'DEPARTMENT' &&
-            hasStorageDepartmentScope(departmentId)
+            canReadStorageDepartment(departmentId)
           )
         );
 
-      // Immutable uploads only (no in-place overwrite); Auditors are read-only
+      // Immutable uploads only (no in-place overwrite); strict write-scope + per-domain role matrix
       allow create: if hasActiveLhseClaims() &&
-        request.auth.token.lhseRole != 'AUDITOR' &&
         isValidLhseDept(departmentId) &&
         isValidDomain(domain) &&
         isSafeFileName(fileName) &&
-        hasStorageDepartmentScope(departmentId) &&
+        canWriteStorageDepartment(departmentId) &&
+        hasStorageDomainWriteRole(domain) &&
         isAllowedUploadPayload() &&
         request.resource.metadata != null &&
         request.resource.metadata.ownerUid == request.auth.uid &&
         request.resource.metadata.departmentId == departmentId &&
         request.resource.metadata.purpose == domain &&
-        request.resource.metadata.visibility in ['DEPARTMENT', 'PRIVATE'];
+        request.resource.metadata.visibility in ['DEPARTMENT', 'PRIVATE'] &&
+        (domain != 'avatars' || request.resource.metadata.visibility == 'PRIVATE');
 
       // Immutable objects: upload a new versioned filename instead of overwriting
       allow update: if false;
 
-      // Delete restricted to owner within scope or SUPER_ADMIN / HR_ADMIN
+      // Delete restricted to owner within write scope or SUPER_ADMIN / HR_ADMIN (never AUDITOR/EXECUTIVE_USER)
       allow delete: if hasActiveLhseClaims() &&
-        request.auth.token.lhseRole != 'AUDITOR' &&
         isValidLhseDept(departmentId) &&
         isValidDomain(domain) &&
         isSafeFileName(fileName) &&
@@ -122,7 +150,11 @@ service firebase.storage {
         resource.metadata.departmentId == departmentId &&
         (
           isCrossDeptStorageAdmin() ||
-          (resource.metadata.ownerUid == request.auth.uid && hasStorageDepartmentScope(departmentId))
+          (
+            resource.metadata.ownerUid == request.auth.uid &&
+            canWriteStorageDepartment(departmentId) &&
+            hasStorageDomainWriteRole(domain)
+          )
         );
     }
   }

@@ -45,9 +45,10 @@ import type {
   UserProfile,
   VehicleRecord
 } from '../../types/enterprise';
+import { LhseLogo } from '../../components/brand/LhseLogo';
 
 /**
- * Crisp institutional vector seal for Lao State Enterprise Holding (LHSE).
+ * Official LHSE logo (header variant) and corporate stamp seal (stamp variant).
  */
 export const LhseOfficialSeal: React.FC<{
   size?: number;
@@ -59,6 +60,10 @@ export const LhseOfficialSeal: React.FC<{
   const accent = isStamp ? '#0755AD' : '#B4831D';
   const fillBg = isStamp ? 'none' : '#F8FAFC';
   const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, '');
+
+  if (!isStamp) {
+    return <LhseLogo size={size} variant="emblem" ariaLabel="Official LHSE Seal" className={className} />;
+  }
 
   return (
     <svg

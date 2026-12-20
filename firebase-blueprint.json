@@ -1230,6 +1230,46 @@
         "createdBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "organizationId", "departmentId", "actorUid", "actorEmail", "displayName", "roleTemplate", "eventType", "status", "browser", "platform", "deviceType", "language", "loginAt", "createdAt", "createdBy"]
+    },
+    "EmployeePersonalProfile": {
+      "title": "EmployeePersonalProfile",
+      "description": "Sanitized employee self-service personal contact, residential address, and emergency contact details (strictly excludes LHSE restricted political, ethnic, and religious attributes)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "linkedUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "fullNameLo": { "type": "string", "maxLength": 200 },
+        "fullNameEn": { "type": "string", "maxLength": 200 },
+        "photoDataUrl": { "type": "string", "maxLength": 100000 },
+        "nickname": { "type": "string", "maxLength": 80 },
+        "personalEmail": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "secondaryPhone": { "type": "string", "maxLength": 40 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "maritalStatus": { "type": "string", "enum": ["", "SINGLE", "MARRIED", "DIVORCED", "WIDOWED", "PREFER_NOT_TO_SAY"] },
+        "bloodGroup": { "type": "string", "enum": ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", "UNKNOWN"] },
+        "currentVillage": { "type": "string", "maxLength": 120 },
+        "currentDistrict": { "type": "string", "maxLength": 120 },
+        "currentProvince": { "type": "string", "maxLength": 120 },
+        "permanentAddress": { "type": "string", "maxLength": 300 },
+        "emergencyContactName": { "type": "string", "maxLength": 160 },
+        "emergencyContactRelation": { "type": "string", "maxLength": 80 },
+        "emergencyContactPhone": { "type": "string", "maxLength": 40 },
+        "emergencyContactAddress": { "type": "string", "maxLength": 240 },
+        "preferredLanguage": { "type": "string", "enum": ["lo", "en"] },
+        "shortBio": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "linkedUserId", "status", "createdAt", "createdBy", "version"]
     }
   },
   "firestore": {
@@ -1432,6 +1472,10 @@
     "/user_access_logs/{logId}": {
       "schema": { "$ref": "#/entities/UserAccessLog" },
       "description": "Authenticated user login/logout sessions and access tracking telemetry"
+    },
+    "/employee_personal_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/EmployeePersonalProfile" },
+      "description": "Employee personal contact, residential address, and emergency contact information scoped strictly by owner and authorized HR/department governance"
     }
   }
 }

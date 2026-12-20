@@ -316,7 +316,7 @@ describe('Smart-HR-Time Flow V3.2.0 — Security Hardening Regression Suite (V32
       }
     });
 
-    it('denies bootstrap admin elevation in production unless LHSE_ALLOW_BOOTSTRAP_ADMIN=true even on CONFIRMED_NOT_FOUND', async () => {
+    it('permanently denies hardcoded email bootstrap elevation even when LHSE_ALLOW_BOOTSTRAP_ADMIN=true (V321-001)', async () => {
       process.env.NODE_ENV = 'production';
       delete process.env.LHSE_ALLOW_BOOTSTRAP_ADMIN;
       const app = await startTestApp(true);
@@ -326,17 +326,17 @@ describe('Smart-HR-Time Flow V3.2.0 — Security Hardening Regression Suite (V32
           resolveProfile: async (): Promise<ProfileLookupResult> => ({ status: 'CONFIRMED_NOT_FOUND' })
         });
 
-        // Without explicit opt-in, even nokohn@gmail.com drops to UNASSIGNED read-only onboarding and is denied HRM access
+        // Without users/{uid} doc, even formerly privileged email drops to UNASSIGNED read-only onboarding
         const denied = await reqJson(app.baseUrl, 'POST', '/api/v1/kpi/calculate', {
           headers: { Authorization: 'Bearer fake-admin-token' },
           body: { indicators: [] }
         });
         expect(denied.status).toBe(403);
 
-        // When explicitly opted-in via LHSE_ALLOW_BOOTSTRAP_ADMIN=true, confirmed 404 allows controlled one-time bootstrap
+        // Even if legacy env flag LHSE_ALLOW_BOOTSTRAP_ADMIN=true is set, V3.2.1 never elevates by email
         process.env.LHSE_ALLOW_BOOTSTRAP_ADMIN = 'true';
         invalidateUserProfileCache();
-        const allowed = await reqJson(app.baseUrl, 'POST', '/api/v1/kpi/calculate', {
+        const stillDenied = await reqJson(app.baseUrl, 'POST', '/api/v1/kpi/calculate', {
           headers: { Authorization: 'Bearer fake-admin-token' },
           body: {
             indicators: [
@@ -344,7 +344,7 @@ describe('Smart-HR-Time Flow V3.2.0 — Security Hardening Regression Suite (V32
             ]
           }
         });
-        expect(allowed.status).toBe(200);
+        expect(stillDenied.status).toBe(403);
       } finally {
         await app.close();
       }
@@ -607,7 +607,7 @@ describe('Smart-HR-Time Flow V3.2.0 — Security Hardening Regression Suite (V32
         // /api/v1/health reports version 3.2.0
         const health = await reqJson(app.baseUrl, 'GET', '/api/v1/health');
         expect(health.status).toBe(200);
-        expect(health.body.version).toBe('3.2.0');
+        expect(health.body.version).toBe('3.2.1');
       } finally {
         await app.close();
       }

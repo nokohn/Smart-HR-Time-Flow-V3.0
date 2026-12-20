@@ -11,6 +11,7 @@ import { BiometricSyncMonitorWidget } from '../../components/charts/BiometricSyn
 import { OrganizationModule } from '../organization/OrganizationModule';
 import { DataImportCenter } from '../imports/DataImportCenter';
 import { EmployeeLifecycleModule } from './EmployeeLifecycleModule';
+import { EmployeePersonalProfileModule } from '../personal/EmployeePersonalProfileModule';
 import { AttendanceTimeModule } from './AttendanceTimeModule';
 import { PayrollKpiTrainingTravelModule } from './PayrollKpiTrainingTravelModule';
 import { exportRowsToCsv, formatDepartmentCode } from '../../services/firestoreService';
@@ -27,6 +28,7 @@ import type {
   DeviceSyncLogRecord,
   EmployeeAppointment,
   EmployeeKpiTargetRecord,
+  EmployeePersonalProfileRecord,
   EmployeeRecord,
   EmployeeSkillRecord,
   EmployeeStatusHistory,
@@ -44,6 +46,7 @@ import type {
   LeaveBalanceRecord,
   LeaveRequestRecord,
   LeaveTypeRecord,
+  MainModuleId,
   OfficeRecord,
   OrganizationalUnit,
   PayrollPolicyRecord,
@@ -57,6 +60,7 @@ import type {
 export const HrmModule: React.FC<{
   subRoute: HrmSubmoduleId;
   onNavigateHrm: (sub: HrmSubmoduleId) => void;
+  onNavigate?: (mod: MainModuleId, hrmSub?: HrmSubmoduleId) => void;
   profile: UserProfile;
   lang: LanguageCode;
   selectedDepartment: string;
@@ -65,6 +69,7 @@ export const HrmModule: React.FC<{
   positions: JobPosition[];
   relationships: ReportingRelationship[];
   employees: EmployeeRecord[];
+  personalProfiles?: EmployeePersonalProfileRecord[];
   importJobs: ImportJobRecord[];
   employmentContracts: EmploymentContract[];
   transfers: EmployeeTransfer[];
@@ -90,9 +95,24 @@ export const HrmModule: React.FC<{
   employeeSkills?: EmployeeSkillRecord[];
   benefitRequests: BenefitRequestRecord[];
   businessTrips: BusinessTripRecord[];
+  initialRegistryFocus?: { employeeId?: string; employeeCode?: string; nonce: number } | null;
 }> = (props) => {
   const { t } = useTranslation();
   const { subRoute, onNavigateHrm, profile, lang, selectedDepartment, employees, attendanceEvents, leaveRequests, payrollRecords, kpiEvaluations } = props;
+  const [focusedPersonalEmployeeId, setFocusedPersonalEmployeeId] = React.useState<string | undefined>(undefined);
+  const [focusedRegistry, setFocusedRegistry] = React.useState<{
+    employeeId?: string;
+    employeeCode?: string;
+    nonce: number;
+  } | null>(null);
+
+  const effectiveRegistryFocus = React.useMemo(() => {
+    if (!focusedRegistry) return props.initialRegistryFocus || null;
+    if (!props.initialRegistryFocus) return focusedRegistry;
+    return focusedRegistry.nonce >= props.initialRegistryFocus.nonce
+      ? focusedRegistry
+      : props.initialRegistryFocus;
+  }, [focusedRegistry, props.initialRegistryFocus]);
 
   const scopedEmployees = React.useMemo(
     () => filterRecordsByDepartment(employees, selectedDepartment),
@@ -143,6 +163,45 @@ export const HrmModule: React.FC<{
     );
   }
 
+  if (subRoute === 'personal-profile') {
+    return (
+      <EmployeePersonalProfileModule
+        profile={profile}
+        lang={lang}
+        selectedDepartment={selectedDepartment}
+        initialEmployeeId={focusedPersonalEmployeeId}
+        onOpenEmployeeRegistry={(employeeId, employeeCode) => {
+          setFocusedRegistry({ employeeId, employeeCode, nonce: Date.now() });
+          onNavigateHrm('employees');
+        }}
+        onNavigate={(mod, sub) => {
+          if (props.onNavigate) {
+            props.onNavigate(mod, sub);
+          } else if (mod === 'hrm' && sub) {
+            onNavigateHrm(sub);
+          }
+        }}
+        units={props.units}
+        offices={props.offices}
+        positions={props.positions}
+        employees={employees}
+        personalProfiles={props.personalProfiles || []}
+        employmentContracts={props.employmentContracts}
+        transfers={props.transfers}
+        appointments={props.appointments}
+        statusHistory={props.statusHistory}
+        employeeSkills={props.employeeSkills || []}
+        trainingEnrollments={props.trainingEnrollments}
+        leaveTypes={props.leaveTypes}
+        leaveBalances={props.leaveBalances}
+        leaveRequests={leaveRequests}
+        kpiEvaluations={kpiEvaluations}
+        employeeKpiTargets={props.employeeKpiTargets || []}
+        attendanceEvents={attendanceEvents}
+      />
+    );
+  }
+
   if (subRoute === 'employees' || subRoute === 'employment-contracts' || subRoute === 'transfers-appointments') {
     return (
       <EmployeeLifecycleModule
@@ -165,6 +224,13 @@ export const HrmModule: React.FC<{
         employeeSkills={props.employeeSkills || []}
         benefitRequests={props.benefitRequests}
         selectedDepartment={props.selectedDepartment}
+        initialEmployeeId={effectiveRegistryFocus?.employeeId}
+        initialEmployeeCode={effectiveRegistryFocus?.employeeCode}
+        focusNonce={effectiveRegistryFocus?.nonce}
+        onOpenPersonalProfile={(empId) => {
+          setFocusedPersonalEmployeeId(empId);
+          onNavigateHrm('personal-profile');
+        }}
       />
     );
   }

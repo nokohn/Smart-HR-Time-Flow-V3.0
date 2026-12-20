@@ -21,6 +21,7 @@ import {
   dispatchSmartNotice,
   getSmartNoticeSettingsSnapshot
 } from './utils/smartNotice';
+import { useBiometricAutoSyncRunner } from './hooks/useBiometricAutoSyncRunner';
 import type {
   AssetRecord,
   AttendanceCorrectionRecord,
@@ -35,6 +36,7 @@ import type {
   DocumentRecord,
   EmployeeAppointment,
   EmployeeKpiTargetRecord,
+  EmployeePersonalProfileRecord,
   EmployeeRecord,
   EmployeeSkillRecord,
   EmployeeStatusHistory,
@@ -96,6 +98,11 @@ const AuditLogModule = React.lazy(() =>
 const UnifiedPortalAndInbox = React.lazy(() =>
   import('./features/portal/UnifiedPortalAndInbox').then((m) => ({ default: m.UnifiedPortalAndInbox }))
 );
+const EmployeePersonalProfileModule = React.lazy(() =>
+  import('./features/personal/EmployeePersonalProfileModule').then((m) => ({
+    default: m.EmployeePersonalProfileModule
+  }))
+);
 const UserAccessTrackingModule = React.lazy(() =>
   import('./features/governance/UserAccessTrackingModule').then((m) => ({
     default: m.UserAccessTrackingModule
@@ -122,6 +129,11 @@ export default function App() {
 
   const [activeModule, setActiveModule] = React.useState<MainModuleId>('hub');
   const [activeHrmSub, setActiveHrmSub] = React.useState<HrmSubmoduleId>('hr-overview');
+  const [focusedRegistryTarget, setFocusedRegistryTarget] = React.useState<{
+    employeeId?: string;
+    employeeCode?: string;
+    nonce: number;
+  } | null>(null);
   const [selectedDepartment, setSelectedDepartment] = React.useState<string>('ALL');
   const [globalSearch, setGlobalSearch] = React.useState('');
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = React.useState(false);
@@ -138,6 +150,7 @@ export default function App() {
   const [positions, setPositions] = React.useState<JobPosition[]>([]);
   const [relationships, setRelationships] = React.useState<ReportingRelationship[]>([]);
   const [employees, setEmployees] = React.useState<EmployeeRecord[]>([]);
+  const [personalProfiles, setPersonalProfiles] = React.useState<EmployeePersonalProfileRecord[]>([]);
   const [importJobs, setImportJobs] = React.useState<ImportJobRecord[]>([]);
   const [employmentContracts, setEmploymentContracts] = React.useState<EmploymentContract[]>([]);
   const [transfers, setTransfers] = React.useState<EmployeeTransfer[]>([]);
@@ -208,6 +221,16 @@ export default function App() {
   React.useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  // Centralized automatic synchronization runner for ONLINE fingerprint/biometric scanners
+  useBiometricAutoSyncRunner({
+    profile,
+    lang,
+    devices,
+    attendanceEvents,
+    employees,
+    suspended: Boolean(sessionRevokedReason)
+  });
 
   // Real-time Smart Notice watcher for incoming Firestore notifications & remote colleague activities
   const seenRemoteIdsRef = React.useRef<Set<string>>(new Set());
@@ -401,8 +424,10 @@ export default function App() {
           if (!prev) return live;
           const clampedModules =
             live.departmentId === 'UNASSIGNED' && live.roleTemplate === 'EMPLOYEE_USER'
-              ? (['hub', 'portal'] as MainModuleId[])
-              : live.allowedModules;
+              ? (['hub', 'personal-profile', 'portal'] as MainModuleId[])
+              : live.allowedModules.includes('personal-profile')
+              ? live.allowedModules
+              : ([...live.allowedModules, 'personal-profile'] as MainModuleId[]);
           return {
             ...live,
             allowedModules: clampedModules,
@@ -513,6 +538,7 @@ export default function App() {
     setIntegrationEvents([]);
     setSystemSettings([]);
     setUserAccessLogs([]);
+    setPersonalProfiles([]);
   }, []);
 
   // Real-time permission-scoped Firestore subscriptions
@@ -568,10 +594,24 @@ export default function App() {
           ? selectedDepartment === 'ALL'
             ? orgScope
             : [where('departmentId', '==', selectedDepartment)]
-          : profile.category === 'ADMIN'
+          : profile.roleTemplate === 'DEPARTMENT_ADMIN'
           ? [where('departmentId', '==', profile.departmentId)]
           : [where('linkedUserId', '==', profile.uid)],
         setEmployees
+      ),
+
+      // Employee personal profile extensions (strictly scoped by owner/department/role & bounded)
+      subscribeScopedCollection<EmployeePersonalProfileRecord>(
+        'employee_personal_profiles',
+        isCross
+          ? selectedDepartment === 'ALL'
+            ? [where('organizationId', '==', 'LHSE'), limit(200)]
+            : [where('departmentId', '==', selectedDepartment), limit(200)]
+          : profile.roleTemplate === 'DEPARTMENT_ADMIN'
+          ? [where('departmentId', '==', profile.departmentId), limit(200)]
+          : [where('linkedUserId', '==', profile.uid), limit(10)],
+        setPersonalProfiles,
+        () => setPersonalProfiles([])
       ),
 
       subscribeScopedCollection<EmploymentContract>(
@@ -725,6 +765,12 @@ export default function App() {
   const handleNavigate = (mod: MainModuleId, sub?: HrmSubmoduleId) => {
     setActiveModule(mod);
     if (sub) setActiveHrmSub(sub);
+  };
+
+  const handleOpenEmployeeRegistry = (employeeId?: string, employeeCode?: string) => {
+    setFocusedRegistryTarget({ employeeId, employeeCode, nonce: Date.now() });
+    setActiveModule('hrm');
+    setActiveHrmSub('employees');
   };
 
   const handleSignOut = async () => {
@@ -912,6 +958,7 @@ export default function App() {
             auditLogs={auditLogs}
             systemSettings={systemSettings}
             userAccessLogs={userAccessLogs}
+            personalProfiles={personalProfiles}
           />
         )}
 
@@ -950,6 +997,8 @@ export default function App() {
           <HrmModule
             subRoute={activeHrmSub}
             onNavigateHrm={(sub) => setActiveHrmSub(sub)}
+            onNavigate={handleNavigate}
+            initialRegistryFocus={focusedRegistryTarget}
             profile={profile}
             lang={lang}
             selectedDepartment={selectedDepartment}
@@ -958,6 +1007,7 @@ export default function App() {
             positions={positions}
             relationships={relationships}
             employees={employees}
+            personalProfiles={personalProfiles}
             importJobs={importJobs}
             employmentContracts={employmentContracts}
             transfers={transfers}
@@ -1120,6 +1170,33 @@ export default function App() {
             contracts={contracts}
             assets={assets}
             vehicleBookings={vehicleBookings}
+            attendanceEvents={attendanceEvents}
+          />
+        )}
+
+        {activeModule === 'personal-profile' && (
+          <EmployeePersonalProfileModule
+            profile={profile}
+            lang={lang}
+            selectedDepartment={selectedDepartment}
+            onNavigate={handleNavigate}
+            onOpenEmployeeRegistry={handleOpenEmployeeRegistry}
+            units={units}
+            offices={offices}
+            positions={positions}
+            employees={employees}
+            personalProfiles={personalProfiles}
+            employmentContracts={employmentContracts}
+            transfers={transfers}
+            appointments={appointments}
+            statusHistory={statusHistory}
+            employeeSkills={employeeSkills}
+            trainingEnrollments={trainingEnrollments}
+            leaveTypes={leaveTypes}
+            leaveBalances={leaveBalances}
+            leaveRequests={leaveRequests}
+            kpiEvaluations={kpiEvaluations}
+            employeeKpiTargets={employeeKpiTargets}
             attendanceEvents={attendanceEvents}
           />
         )}

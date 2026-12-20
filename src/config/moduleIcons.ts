@@ -10,6 +10,7 @@ import {
   CalendarDays,
   CalendarHeart,
   Clock,
+  Contact,
   FileBadge,
   FileSignature,
   FileSpreadsheet,
@@ -163,6 +164,13 @@ export const MAIN_MODULE_ICONS: Record<MainModuleId, ModuleIconMeta> = {
     surfaceBadge: 'bg-gradient-to-br from-[#C2410C] to-[#F97316] text-white shadow-xs',
     accentText: 'text-[#C2410C] dark:text-orange-400'
   },
+  'personal-profile': {
+    icon: Contact,
+    sidebarBadge: 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/25',
+    sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
+    surfaceBadge: 'bg-gradient-to-br from-[#0755AD] to-[#0284C7] text-white shadow-xs',
+    accentText: 'text-[#0755AD] dark:text-sky-400'
+  },
   portal: {
     icon: UserCheck,
     sidebarBadge: 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/25',
@@ -186,6 +194,13 @@ export const HRM_SUBMODULE_ICONS: Record<HrmSubmoduleId, ModuleIconMeta> = {
     sidebarActiveBadge: 'bg-sky-400/30 text-white',
     surfaceBadge: 'bg-gradient-to-br from-[#0284C7] to-[#38BDF8] text-white shadow-xs',
     accentText: 'text-[#0284C7] dark:text-sky-400'
+  },
+  'personal-profile': {
+    icon: Contact,
+    sidebarBadge: 'bg-cyan-400/15 text-cyan-200',
+    sidebarActiveBadge: 'bg-sky-400/30 text-white',
+    surfaceBadge: 'bg-gradient-to-br from-[#0755AD] to-[#0284C7] text-white shadow-xs',
+    accentText: 'text-[#0755AD] dark:text-sky-400'
   },
   'employee-import': {
     icon: FileUp,

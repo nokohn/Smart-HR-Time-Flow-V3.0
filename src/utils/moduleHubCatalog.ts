@@ -1,5 +1,6 @@
 import { formatDepartmentCode } from '../services/firestoreService';
 import { formatCurrencyLak, formatDays, translateDomainEnum, translateStatus } from './laoLabels';
+import { calculateProfileCompleteness } from './personalProfile';
 import type {
   AssetRecord,
   AttendanceDeviceRecord,
@@ -10,6 +11,7 @@ import type {
   ContractRecord,
   DocumentRecord,
   EmployeeAppointment,
+  EmployeePersonalProfileRecord,
   EmployeeRecord,
   EmployeeTransfer,
   EmploymentContract,
@@ -120,6 +122,7 @@ export interface ModuleHubInput {
   auditLogs: AuditLogRecord[];
   systemSettings: SystemSettingRecord[];
   userAccessLogs?: UserAccessLogRecord[];
+  personalProfiles?: EmployeePersonalProfileRecord[];
 }
 
 export const SELECTABLE_MODULE_ORDER: SelectableModuleId[] = [
@@ -251,6 +254,19 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
       pendingCount: scopedEmployees.filter((e) => e.accountStatus === 'ACCOUNT_PENDING').length,
       targetModule: 'hrm',
       targetHrmSub: 'employees',
+      groupLo: 'ບຸກຄະລາກອນ & ໂຄງສ້າງ',
+      groupEn: 'People & Organization'
+    },
+    {
+      id: 'personal-profile',
+      labelLo: 'ຂໍ້ມູນສ່ວນຕົວພະນັກງານ',
+      labelEn: 'Employee Personal Information',
+      descriptionLo: 'ຮູບພາບ, ລະຫັດ, ຊື່-ນາມສະກຸນ, ທີ່ຢູ່, ຜູ້ຕິດຕໍ່ສຸກເສີນ ແລະ ຈັດການ CRUD',
+      descriptionEn: 'Photo, code, full name, address, emergency contact, and full CRUD',
+      count: (input.personalProfiles || []).filter((p) => p.status !== 'ARCHIVED').length || scopedEmployees.length,
+      pendingCount: 0,
+      targetModule: 'hrm',
+      targetHrmSub: 'personal-profile',
       groupLo: 'ບຸກຄະລາກອນ & ໂຄງສ້າງ',
       groupEn: 'People & Organization'
     },
@@ -532,6 +548,10 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
   ];
 
   const myEmployee = input.employees.find((e) => e.linkedUserId === profile.uid);
+  const myPersonalProfile = (input.personalProfiles || []).find(
+    (p) => p.id === profile.uid || p.linkedUserId === profile.uid || (myEmployee && p.employeeId === myEmployee.id)
+  );
+  const myCompleteness = calculateProfileCompleteness(myEmployee, myPersonalProfile);
   const myLeaves = myEmployee ? input.leaveRequests.filter((l) => l.employeeId === myEmployee.id) : [];
   const myPayroll = input.payrollRecords.filter((p) => p.linkedUserId === profile.uid || (myEmployee && p.employeeId === myEmployee.id));
   const myKpi = input.kpiEvaluations.filter((k) => k.linkedUserId === profile.uid || (myEmployee && k.employeeId === myEmployee.id));
@@ -1006,6 +1026,49 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
       }))
     },
 
+    'personal-profile': {
+      id: 'personal-profile',
+      category: 'CORE_HRM',
+      descriptionLo: 'ຂໍ້ມູນສ່ວນຕົວພະນັກງານ: ປະຫວັດປະຈຳຕົວ, ທີ່ຢູ່, ຜູ້ຕິດຕໍ່ສຸກເສີນ, ປະຫວັດສັງກັດ, ການສຶກສາ ແລະ ທັກສະ',
+      descriptionEn: 'Employee personal information dossier: identity, residential address, emergency contact, career history, and qualifications',
+      totalCount: (input.personalProfiles || []).length || (myEmployee ? 1 : 0),
+      pendingCount: myCompleteness.missingFields.length,
+      primaryMetricLabelLo: 'ຄວາມສົມບູນຂໍ້ມູນ',
+      primaryMetricLabelEn: 'Profile Completeness',
+      secondaryNoteLo: `ຄົບຖ້ວນ ${myCompleteness.percent}% (${myCompleteness.completedCount}/${myCompleteness.totalCount}) · ${myEmployee?.employeeCode || formatDepartmentCode(profile.departmentId)}`,
+      secondaryNoteEn: `${myCompleteness.percent}% complete (${myCompleteness.completedCount}/${myCompleteness.totalCount}) · ${myEmployee?.employeeCode || formatDepartmentCode(profile.departmentId)}`,
+      stats: [
+        { label: isLo ? 'ຄວາມສົມບູນຂອງຂໍ້ມູນ' : 'Profile Completeness', value: `${myCompleteness.percent}%` },
+        { label: isLo ? 'ຂໍ້ມູນທີ່ຄົບແລ້ວ' : 'Fields Completed', value: `${myCompleteness.completedCount}/${myCompleteness.totalCount}` },
+        { label: isLo ? 'ພະນັກງານໃນຂອບເຂດ' : 'Authorized Profiles', value: scopedEmployees.length },
+        { label: isLo ? 'ສັນຍາ/ການຝຶກອົບຮົມ' : 'Contracts / Training', value: scopedContractsEmp.length + scopedTraining.length }
+      ],
+      submenus: [
+        {
+          id: 'personal-profile-main',
+          labelLo: 'ເປີດຂໍ້ມູນສ່ວນຕົວພະນັກງານ',
+          labelEn: 'Open Employee Personal Information',
+          descriptionLo: 'ກວດສອບ ຫຼື ແກ້ໄຂຂໍ້ມູນຕິດຕໍ່, ທີ່ຢູ່, ຜູ້ຕິດຕໍ່ສຸກເສີນ ແລະ ພິມໃບຂໍ້ມູນສ່ວນຕົວ',
+          descriptionEn: 'View or update contact details, residential address, emergency contact, and print personal data sheet',
+          count: myCompleteness.completedCount,
+          pendingCount: myCompleteness.missingFields.length,
+          targetModule: 'personal-profile'
+        }
+      ],
+      previewRecords: [
+        {
+          id: 'pp-self',
+          primary: myEmployee?.fullNameLo || profile.displayName,
+          secondary: `${myEmployee?.employeeCode || '—'} · ${myEmployee?.jobPositionTitle || formatDepartmentCode(profile.departmentId)}`,
+          departmentCode: formatDepartmentCode(myEmployee?.departmentId || profile.departmentId),
+          status: myCompleteness.percent >= 80 ? 'ACTIVE' : 'IN_REVIEW',
+          statusLabel: `${myCompleteness.percent}%`,
+          metaRight: myPersonalProfile?.updatedAt?.slice(0, 10) || (myEmployee?.hireDate || '—'),
+          targetModule: 'personal-profile' as const
+        }
+      ]
+    },
+
     portal: {
       id: 'portal',
       category: 'CORE_HRM',
@@ -1303,6 +1366,36 @@ export function buildHrmSubmenuPreviewRecords(
         targetModule: 'hrm',
         targetHrmSub: subId
       }));
+
+    case 'personal-profile': {
+      const activeProfiles = byDept(
+        (input.personalProfiles || []).filter((p) => p.status !== 'ARCHIVED')
+      );
+      if (activeProfiles.length > 0) {
+        return sortRecent(activeProfiles).slice(0, 8).map((p) => ({
+          id: p.id,
+          primary: `${p.employeeCode || '—'} · ${p.fullNameLo || empName(p.employeeId)}`,
+          secondary: p.phone || p.personalEmail || formatDepartmentCode(p.departmentId),
+          departmentCode: formatDepartmentCode(p.departmentId),
+          status: p.status,
+          statusLabel: translateStatus(p.status, lang),
+          metaRight: (p.updatedAt || p.createdAt || '').slice(0, 10),
+          targetModule: 'hrm',
+          targetHrmSub: 'personal-profile'
+        }));
+      }
+      return sortRecent(byDept(input.employees)).slice(0, 8).map((e) => ({
+        id: e.id,
+        primary: `${e.employeeCode} · ${e.fullNameLo}`,
+        secondary: e.phone || e.email || formatDepartmentCode(e.departmentId),
+        departmentCode: formatDepartmentCode(e.departmentId),
+        status: e.employmentStatus,
+        statusLabel: translateStatus(e.employmentStatus, lang),
+        metaRight: e.hireDate || '—',
+        targetModule: 'hrm',
+        targetHrmSub: 'personal-profile'
+      }));
+    }
 
     case 'departments':
     case 'org-chart':

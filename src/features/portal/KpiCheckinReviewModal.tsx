@@ -77,11 +77,11 @@ export const KpiCheckinReviewModal: React.FC<KpiCheckinReviewModalProps> = ({
             ? isLo
               ? 'ຂໍ້ມູນຖືກອັບເດດຈາກຜູ້ອື່ນແລ້ວ — ກະລຸນາໂຫຼດຄືນແລ້ວລອງໃໝ່'
               : 'Record was updated concurrently — please refresh and retry'
-            : err.code === 'MAKER_CHECKER_VIOLATION'
+            : err.code === 'SELF_APPROVAL_PROHIBITED' || err.code === 'MAKER_CHECKER_VIOLATION'
             ? isLo
               ? 'ຫຼັກການ Maker-Checker: ບໍ່ສາມາດອະນຸມັດລາຍງານ KPI ຂອງຕົນເອງໄດ້'
               : 'Maker-checker violation: you cannot approve your own KPI check-in'
-            : err.code === 'ALREADY_FINALIZED'
+            : err.code === 'KPI_CHECKIN_ALREADY_FINALIZED' || err.code === 'ALREADY_FINALIZED'
             ? isLo
               ? 'ລາຍງານຄວາມຄືບໜ້າ KPI ນີ້ຖືກດຳເນີນການສຳເລັດແລ້ວ'
               : 'This KPI check-in has already been finalized'

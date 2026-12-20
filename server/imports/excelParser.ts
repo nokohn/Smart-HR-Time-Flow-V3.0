@@ -43,6 +43,159 @@ const MAX_COLUMNS_PER_SHEET = 50;
 const MAX_TOTAL_CELLS = 100_000;
 const PARSE_TIMEOUT_MS = 15_000;
 
+// V3.2.1 (V321-010): Pre-decompression ZIP container safety budgets
+export const MAX_ZIP_ENTRIES = 200;
+export const MAX_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024; // 50 MB
+export const MAX_ZIP_COMPRESSION_RATIO = 100;
+const MIN_BYTES_FOR_RATIO_CHECK = 64 * 1024; // 64 KB
+const BLOCKED_OOXML_ENTRY_PATTERNS = [
+  /(^|\/)vbaproject\.bin$/i,
+  /(^|\/)activex\//i,
+  /(^|\/)embeddings\//i,
+  /\.(exe|bat|cmd|ps1|vbs|vbe|js|jse|msi|dll|scr|com|pif|hta)$/i
+];
+
+export interface ZipSafetyInspectionResult {
+  entryCount: number;
+  totalUncompressedBytes: number;
+  totalCompressedBytes: number;
+}
+
+/**
+ * V3.2.1 (V321-010): Pure-Buffer ZIP Central Directory pre-decompression safety inspection.
+ * Runs BEFORE ExcelJS inflates any OOXML XML streams, blocking ZIP bombs, excessive entry counts,
+ * path traversal entries, and embedded VBA macros/OLE payloads.
+ */
+export function inspectOoxmlZipArchiveSafety(buffer: Buffer): ZipSafetyInspectionResult {
+  if (!buffer || buffer.length < 22) {
+    throw new Error('Invalid file signature: expected OOXML (.xlsx) container');
+  }
+  if (buffer[0] !== 0x50 || buffer[1] !== 0x4b || buffer[2] !== 0x03 || buffer[3] !== 0x04) {
+    throw new Error('Invalid file signature: expected OOXML (.xlsx) container');
+  }
+
+  // Locate ZIP End of Central Directory record (EOCD signature 0x06054b50) within last 65,557 bytes
+  const minEocdOffset = Math.max(0, buffer.length - 65557);
+  let eocdOffset = -1;
+  for (let i = buffer.length - 22; i >= minEocdOffset; i--) {
+    if (
+      buffer[i] === 0x50 &&
+      buffer[i + 1] === 0x4b &&
+      buffer[i + 2] === 0x05 &&
+      buffer[i + 3] === 0x06
+    ) {
+      const commentLen = buffer.readUInt16LE(i + 20);
+      if (i + 22 + commentLen === buffer.length) {
+        eocdOffset = i;
+        break;
+      }
+    }
+  }
+
+  if (eocdOffset === -1) {
+    throw new Error('ZIP_CONTAINER_INVALID: Missing ZIP End-of-Central-Directory record');
+  }
+
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const centralDirSize = buffer.readUInt32LE(eocdOffset + 12);
+  const centralDirOffset = buffer.readUInt32LE(eocdOffset + 16);
+
+  if (totalEntries === 0) {
+    throw new Error('ZIP_CONTAINER_INVALID: Archive contains zero entries');
+  }
+  if (totalEntries > MAX_ZIP_ENTRIES) {
+    throw new Error(
+      `ZIP_BOMB_REJECTED: Archive contains ${totalEntries} entries (exceeds limit of ${MAX_ZIP_ENTRIES})`
+    );
+  }
+  if (
+    centralDirOffset > buffer.length ||
+    centralDirOffset + centralDirSize > buffer.length
+  ) {
+    throw new Error('ZIP_CONTAINER_INVALID: Central directory extends beyond archive bounds');
+  }
+
+  let offset = centralDirOffset;
+  let parsedEntries = 0;
+  let totalUncompressedBytes = 0;
+  let totalCompressedBytes = 0;
+  const centralDirEnd = centralDirOffset + centralDirSize;
+
+  while (offset < centralDirEnd && parsedEntries < totalEntries) {
+    if (offset + 46 > buffer.length) {
+      throw new Error('ZIP_CONTAINER_INVALID: Truncated central directory entry header');
+    }
+    if (buffer.readUInt32LE(offset) !== 0x02014b50) {
+      throw new Error('ZIP_CONTAINER_INVALID: Corrupt central directory signature');
+    }
+
+    const compressionMethod = buffer.readUInt16LE(offset + 10);
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const uncompressedSize = buffer.readUInt32LE(offset + 24);
+    const fileNameLen = buffer.readUInt16LE(offset + 28);
+    const extraFieldLen = buffer.readUInt16LE(offset + 30);
+    const commentLen = buffer.readUInt16LE(offset + 32);
+
+    const headerEnd = offset + 46 + fileNameLen + extraFieldLen + commentLen;
+    if (headerEnd > buffer.length) {
+      throw new Error('ZIP_CONTAINER_INVALID: Central directory entry exceeds buffer length');
+    }
+
+    const entryName = buffer.toString('utf8', offset + 46, offset + 46 + fileNameLen);
+
+    // Reject path traversal & illegal characters
+    if (
+      entryName.includes('\0') ||
+      entryName.startsWith('/') ||
+      entryName.includes('\\') ||
+      entryName.split('/').some((seg) => seg === '..')
+    ) {
+      throw new Error(`ZIP_PATH_TRAVERSAL_REJECTED: Unsafe archive entry path "${entryName.slice(0, 80)}"`);
+    }
+
+    // Reject embedded VBA macros, ActiveX, OLE embeddings, and executable files
+    if (BLOCKED_OOXML_ENTRY_PATTERNS.some((re) => re.test(entryName))) {
+      throw new Error(
+        `ZIP_MACRO_OR_EMBEDDING_REJECTED: Disallowed macro or embedded object "${entryName.slice(0, 80)}"`
+      );
+    }
+
+    // Reject ZIP64 sentinel / overflow values or decompression bombs before inflating
+    if (uncompressedSize === 0xffffffff || compressedSize === 0xffffffff) {
+      throw new Error('ZIP_BOMB_REJECTED: ZIP64 oversized entry is not permitted for HR Excel imports');
+    }
+
+    totalUncompressedBytes += uncompressedSize;
+    totalCompressedBytes += compressedSize;
+
+    if (totalUncompressedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+      throw new Error(
+        `ZIP_BOMB_REJECTED: Total uncompressed archive size exceeds ${Math.round(MAX_ZIP_UNCOMPRESSED_BYTES / (1024 * 1024))} MB limit`
+      );
+    }
+
+    if (uncompressedSize >= MIN_BYTES_FOR_RATIO_CHECK) {
+      if (compressionMethod !== 0 && compressedSize === 0) {
+        throw new Error(`ZIP_BOMB_REJECTED: Entry "${entryName.slice(0, 80)}" declares zero compressed bytes`);
+      }
+      if (compressedSize > 0 && uncompressedSize / compressedSize > MAX_ZIP_COMPRESSION_RATIO) {
+        throw new Error(
+          `ZIP_BOMB_REJECTED: Compression ratio exceeds ${MAX_ZIP_COMPRESSION_RATIO}:1 on "${entryName.slice(0, 80)}"`
+        );
+      }
+    }
+
+    parsedEntries += 1;
+    offset = headerEnd;
+  }
+
+  return {
+    entryCount: parsedEntries,
+    totalUncompressedBytes,
+    totalCompressedBytes
+  };
+}
+
 /**
  * Neutralizes spreadsheet formula injection prefixes (=, +, -, @, leading control tabs)
  * on imported text fields so downstream CSV/Excel exports cannot execute formulas.
@@ -198,10 +351,8 @@ export async function parseAndScrubWorkbookBuffer(
   if (buffer.length > MAX_UPLOAD_BYTES) {
     throw new Error('File exceeds maximum allowed 10 MB security limit');
   }
-  // Verify XLSX ZIP magic header PK\x03\x04
-  if (buffer[0] !== 0x50 || buffer[1] !== 0x4b || buffer[2] !== 0x03 || buffer[3] !== 0x04) {
-    throw new Error('Invalid file signature: expected OOXML (.xlsx) container');
-  }
+  // V3.2.1 (V321-010): Inspect ZIP Central Directory BEFORE ExcelJS inflates any XML streams
+  inspectOoxmlZipArchiveSafety(buffer);
 
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
