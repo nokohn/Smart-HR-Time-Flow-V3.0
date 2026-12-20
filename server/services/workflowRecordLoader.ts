@@ -794,6 +794,18 @@ export async function commitLeaveDecisionToFirestore(
   }
 
   const raw = params.record.rawFields;
+  const rawEmployeeId = typeof raw.employeeId === 'string' ? raw.employeeId.trim() : '';
+  if (
+    ['REVIEW', 'APPROVE', 'REJECT', 'RETURN'].includes(params.action) &&
+    (params.record.creatorUid === params.actor.uid || (rawEmployeeId && rawEmployeeId === params.actor.uid))
+  ) {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: 'SELF_APPROVAL_PROHIBITED',
+      message: 'Maker-checker violation: no employee may approve, return, or reject their own leave request'
+    };
+  }
   const startDate = typeof raw.startDate === 'string' ? raw.startDate.trim() : '';
   const endDate = typeof raw.endDate === 'string' ? raw.endDate.trim() : startDate;
 

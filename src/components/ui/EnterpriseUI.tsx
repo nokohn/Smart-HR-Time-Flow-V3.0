@@ -538,27 +538,78 @@ export const ChartCard: React.FC<{
 };
 
 // 10. Tabs
+export type TabAccent = 'blue' | 'teal' | 'indigo' | 'emerald' | 'amber' | 'violet' | 'rose';
+
+const TAB_ACCENT_STYLES: Record<TabAccent, { active: string; inactive: string; bar: string }> = {
+  blue: {
+    active: 'border-[#0755AD] bg-[#0755AD]/10 text-[#0755AD] dark:border-sky-400 dark:bg-sky-500/15 dark:text-sky-300',
+    inactive: 'border-transparent text-slate-700 hover:bg-blue-50/70 hover:text-[#0755AD] dark:text-slate-300 dark:hover:bg-sky-950/40 dark:hover:text-sky-300',
+    bar: 'bg-[#0755AD] dark:bg-sky-400'
+  },
+  teal: {
+    active: 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E] dark:border-teal-400 dark:bg-teal-500/15 dark:text-teal-300',
+    inactive: 'border-transparent text-slate-700 hover:bg-teal-50/70 hover:text-[#0F766E] dark:text-slate-300 dark:hover:bg-teal-950/40 dark:hover:text-teal-300',
+    bar: 'bg-[#0F766E] dark:bg-teal-400'
+  },
+  indigo: {
+    active: 'border-[#4F46E5] bg-[#4F46E5]/10 text-[#4338CA] dark:border-indigo-400 dark:bg-indigo-500/15 dark:text-indigo-300',
+    inactive: 'border-transparent text-slate-700 hover:bg-indigo-50/70 hover:text-[#4338CA] dark:text-slate-300 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300',
+    bar: 'bg-[#4F46E5] dark:bg-indigo-400'
+  },
+  emerald: {
+    active: 'border-[#0F8A5F] bg-[#0F8A5F]/10 text-[#0D7A56] dark:border-emerald-400 dark:bg-emerald-500/15 dark:text-emerald-300',
+    inactive: 'border-transparent text-slate-700 hover:bg-emerald-50/70 hover:text-[#0D7A56] dark:text-slate-300 dark:hover:bg-emerald-950/40 dark:hover:text-emerald-300',
+    bar: 'bg-[#0F8A5F] dark:bg-emerald-400'
+  },
+  amber: {
+    active: 'border-[#D97706] bg-[#D97706]/10 text-[#B45309] dark:border-amber-400 dark:bg-amber-500/15 dark:text-amber-300',
+    inactive: 'border-transparent text-slate-700 hover:bg-amber-50/70 hover:text-[#B45309] dark:text-slate-300 dark:hover:bg-amber-950/40 dark:hover:text-amber-300',
+    bar: 'bg-[#D97706] dark:bg-amber-400'
+  },
+  violet: {
+    active: 'border-[#7C3AED] bg-[#7C3AED]/10 text-[#6D28D9] dark:border-violet-400 dark:bg-violet-500/15 dark:text-violet-300',
+    inactive: 'border-transparent text-slate-700 hover:bg-violet-50/70 hover:text-[#6D28D9] dark:text-slate-300 dark:hover:bg-violet-950/40 dark:hover:text-violet-300',
+    bar: 'bg-[#7C3AED] dark:bg-violet-400'
+  },
+  rose: {
+    active: 'border-[#DC2626] bg-[#DC2626]/10 text-[#B91C1C] dark:border-rose-400 dark:bg-rose-500/15 dark:text-rose-300',
+    inactive: 'border-transparent text-slate-700 hover:bg-rose-50/70 hover:text-[#B91C1C] dark:text-slate-300 dark:hover:bg-rose-950/40 dark:hover:text-rose-300',
+    bar: 'bg-[#DC2626] dark:bg-rose-400'
+  }
+};
+
 export const Tabs: React.FC<{
-  items: Array<{ id: string; label: string; disabled?: boolean }>;
+  items: Array<{ id: string; label: string; disabled?: boolean; accent?: TabAccent }>;
   activeId: string;
   onChange: (id: string) => void;
 }> = ({ items, activeId, onChange }) => (
-  <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-700 pb-px">
+  <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200 dark:border-slate-700 pb-px">
     {items.map((tab) => {
       const isActive = tab.id === activeId;
+      const accentStyle = tab.accent ? TAB_ACCENT_STYLES[tab.accent] : null;
+      const colorClass = accentStyle
+        ? isActive
+          ? accentStyle.active
+          : accentStyle.inactive
+        : isActive
+        ? 'border-[#0755AD] text-[#0755AD] dark:border-sky-400 dark:text-sky-300'
+        : 'border-transparent text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white';
+
       return (
         <button
           key={tab.id}
           type="button"
           disabled={tab.disabled}
           onClick={() => onChange(tab.id)}
-          className={`px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors ${
-            isActive
-              ? 'border-[#0755AD] text-[#0755AD] dark:border-sky-400 dark:text-sky-300'
-              : 'border-transparent text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-          } disabled:opacity-40 disabled:cursor-not-allowed`}
+          className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-md border-b-2 transition-colors cursor-pointer ${colorClass} disabled:opacity-40 disabled:cursor-not-allowed`}
         >
-          {tab.label}
+          {accentStyle && (
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-xs shrink-0 ${accentStyle.bar} ${isActive ? 'opacity-100' : 'opacity-65'}`}
+            />
+          )}
+          <span>{tab.label}</span>
         </button>
       );
     })}

@@ -1270,6 +1270,80 @@
         "version": { "type": "number" }
       },
       "required": ["id", "organizationId", "departmentId", "linkedUserId", "status", "createdAt", "createdBy", "version"]
+    },
+    "EmployeeAccessPermission": {
+      "title": "EmployeeAccessPermission",
+      "description": "Registry-backed employee access control record separating USER vs ADMIN permissions by position with mandatory HR verification metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "fullNameLo": { "type": "string", "maxLength": 200 },
+        "fullNameEn": { "type": "string", "maxLength": 200 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "jobPositionTitle": { "type": "string", "maxLength": 200 },
+        "positionId": { "type": "string", "maxLength": 64 },
+        "linkedUserId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "accessTier": { "type": "string", "enum": ["USER", "ADMIN"] },
+        "roleTemplate": {
+          "type": "string",
+          "enum": [
+            "SUPER_ADMIN",
+            "HR_ADMIN",
+            "DEPARTMENT_ADMIN",
+            "PAYROLL_ADMIN",
+            "DOCUMENT_ADMIN",
+            "PROCUREMENT_ADMIN",
+            "CONTRACT_ADMIN",
+            "ASSET_ADMIN",
+            "FLEET_ADMIN",
+            "FINANCE_REVIEWER",
+            "EXECUTIVE_USER",
+            "AUDITOR",
+            "EMPLOYEE_USER"
+          ]
+        },
+        "allowedModules": { "type": "array" },
+        "departmentScopes": { "type": "array" },
+        "canViewSensitive": { "type": "boolean" },
+        "hrVerificationRequired": { "type": "boolean" },
+        "hrWorkflowScope": { "type": "array" },
+        "assignmentSource": { "type": "string", "enum": ["POSITION_AUTO", "MANUAL_OVERRIDE"] },
+        "hrVerifiedStatus": { "type": "string", "enum": ["PENDING_HR", "HR_VERIFIED"] },
+        "hrVerifiedBy": { "type": "string", "maxLength": 128 },
+        "hrVerifiedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "accountSyncStatus": { "type": "string", "enum": ["SYNCED", "PENDING_ACCOUNT_LINK", "OUT_OF_SYNC"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": [
+        "id",
+        "organizationId",
+        "employeeId",
+        "employeeCode",
+        "fullNameLo",
+        "departmentId",
+        "accessTier",
+        "roleTemplate",
+        "allowedModules",
+        "hrVerificationRequired",
+        "hrWorkflowScope",
+        "assignmentSource",
+        "hrVerifiedStatus",
+        "accountSyncStatus",
+        "status",
+        "createdAt",
+        "createdBy",
+        "version"
+      ]
     }
   },
   "firestore": {
@@ -1476,6 +1550,10 @@
     "/employee_personal_profiles/{profileId}": {
       "schema": { "$ref": "#/entities/EmployeePersonalProfile" },
       "description": "Employee personal contact, residential address, and emergency contact information scoped strictly by owner and authorized HR/department governance"
+    },
+    "/employee_access_permissions/{permissionId}": {
+      "schema": { "$ref": "#/entities/EmployeeAccessPermission" },
+      "description": "Employee-registry-backed access tier (USER vs ADMIN), role template, and HR verification governance records"
     }
   }
 }

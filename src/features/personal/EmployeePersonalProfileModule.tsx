@@ -83,7 +83,11 @@ import {
   validatePersonalProfileInput,
   type PersonalProfileFormInput
 } from '../../utils/personalProfile';
-import { filterRecordsByDepartment } from '../../utils/departmentScope';
+import {
+  filterRecordsByDepartment,
+  matchesDepartmentScope,
+  normalizeDepartmentKey
+} from '../../utils/departmentScope';
 import type {
   AttendanceEventRecord,
   BloodGroup,
@@ -455,6 +459,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
 
   // State
   const [selectedRowKey, setSelectedRowKey] = React.useState<string>('SELF');
+  const [directoryDepartmentFilter, setDirectoryDepartmentFilter] = React.useState<string>('ALL');
   const [directorySearch, setDirectorySearch] = React.useState('');
   const [showArchived, setShowArchived] = React.useState(false);
   const [detailViewMode, setDetailViewMode] = React.useState<DetailViewMode>('a4');
@@ -673,11 +678,93 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
     setActiveEditorSection((prev) => (prev === current ? prev : current));
   }, []);
 
+  // Reset local directory department filter when global department scope changes
+  React.useEffect(() => {
+    setDirectoryDepartmentFilter('ALL');
+  }, [selectedDepartment]);
+
+  // Department filter options for the personal profiles directory (deduplicated by normalized department code)
+  const directoryDepartmentOptions = React.useMemo(() => {
+    const visibleRows = allUnifiedRows.filter((row) => showArchived || !row.isArchived);
+    const countsByKey = new Map<string, number>();
+    const rawIdByKey = new Map<string, string>();
+
+    for (const row of visibleRows) {
+      const key = normalizeDepartmentKey(row.departmentId);
+      if (!key || key === 'ALL') continue;
+      countsByKey.set(key, (countsByKey.get(key) || 0) + 1);
+      if (!rawIdByKey.has(key)) {
+        rawIdByKey.set(key, row.departmentId);
+      }
+    }
+
+    const optionMap = new Map<string, { value: string; code: string; name: string; count: number; isExecutive: boolean }>();
+
+    for (const unit of units) {
+      if (!unit.departmentId || unit.departmentId === 'UNASSIGNED') continue;
+      if (selectedDepartment && selectedDepartment !== 'ALL' && !matchesDepartmentScope(unit.departmentId, selectedDepartment)) {
+        continue;
+      }
+      const key = normalizeDepartmentKey(unit.departmentId);
+      if (!key || key === 'ALL') continue;
+      if (!optionMap.has(key)) {
+        optionMap.set(key, {
+          value: unit.departmentId,
+          code: formatDepartmentCode(unit.code || unit.departmentId),
+          name: isLo ? unit.nameLo : unit.nameEn,
+          count: countsByKey.get(key) || 0,
+          isExecutive: unit.unitType === 'EXECUTIVE_MANAGEMENT'
+        });
+      }
+    }
+
+    // Include any department present on rows that is not listed in organizational units
+    for (const [key, count] of countsByKey.entries()) {
+      if (!optionMap.has(key)) {
+        const rawId = rawIdByKey.get(key) || key;
+        const code = formatDepartmentCode(rawId);
+        optionMap.set(key, {
+          value: rawId,
+          code,
+          name: '',
+          count,
+          isExecutive: false
+        });
+      }
+    }
+
+    const sortedItems = Array.from(optionMap.values()).sort((a, b) => {
+      if (a.isExecutive !== b.isExecutive) return a.isExecutive ? -1 : 1;
+      return a.code.localeCompare(b.code);
+    });
+
+    return [
+      {
+        value: 'ALL',
+        label: isLo
+          ? `ທຸກພະແນກ (${visibleRows.length})`
+          : `All Departments (${visibleRows.length})`
+      },
+      ...sortedItems.map((item) => ({
+        value: item.value,
+        label: item.name
+          ? `${item.code} · ${item.name} (${item.count})`
+          : `${item.code} (${item.count})`
+      }))
+    ];
+  }, [allUnifiedRows, showArchived, units, selectedDepartment, isLo]);
+
   // Filtered directory rows for the table
   const filteredRows = React.useMemo(() => {
     const q = directorySearch.trim().toLowerCase();
     return allUnifiedRows.filter((row) => {
       if (!showArchived && row.isArchived) return false;
+      if (
+        directoryDepartmentFilter !== 'ALL' &&
+        !matchesDepartmentScope(row.departmentId, directoryDepartmentFilter)
+      ) {
+        return false;
+      }
       if (!q) return true;
       const hay = [
         row.employeeCode,
@@ -694,7 +781,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [allUnifiedRows, directorySearch, showArchived]);
+  }, [allUnifiedRows, directoryDepartmentFilter, directorySearch, showArchived]);
 
   // Auto-select employee when navigated directly from Employee Registry (ທະບຽນພະນັກງານ)
   React.useEffect(() => {
@@ -2201,6 +2288,22 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative min-w-[200px] sm:w-60">
+                <Building2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  aria-label={isLo ? 'ກອງຕາມພະແນກ' : 'Filter by department'}
+                  value={directoryDepartmentFilter}
+                  onChange={(e) => setDirectoryDepartmentFilter(e.target.value)}
+                  className="w-full h-9 pl-9 pr-7 text-xs rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#2196D3]/30 focus:border-[#0755AD] truncate"
+                >
+                  {directoryDepartmentOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="relative min-w-[220px] sm:w-72">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input

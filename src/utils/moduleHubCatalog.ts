@@ -10,6 +10,7 @@ import type {
   BusinessTripRecord,
   ContractRecord,
   DocumentRecord,
+  EmployeeAccessPermissionRecord,
   EmployeeAppointment,
   EmployeePersonalProfileRecord,
   EmployeeRecord,
@@ -123,6 +124,7 @@ export interface ModuleHubInput {
   systemSettings: SystemSettingRecord[];
   userAccessLogs?: UserAccessLogRecord[];
   personalProfiles?: EmployeePersonalProfileRecord[];
+  accessPermissions?: EmployeeAccessPermissionRecord[];
 }
 
 export const SELECTABLE_MODULE_ORDER: SelectableModuleId[] = [
@@ -137,6 +139,7 @@ export const SELECTABLE_MODULE_ORDER: SelectableModuleId[] = [
   'reports',
   'imports',
   'portal',
+  'access-permissions',
   'user-access',
   'security-system',
   'system-settings',
@@ -1201,6 +1204,63 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
         statusLabel: translateStatus(u.status, lang),
         metaRight: u.category,
         targetModule: 'admin'
+      }))
+    },
+
+    'access-permissions': {
+      id: 'access-permissions',
+      category: 'GOVERNANCE',
+      descriptionLo: 'ກຳນົດສິດນຳໃຊ້ໃຫ້ພະນັກງານຄົບທຸກຄົນອ້າງອີງຈາກທະບຽນພະນັກງານ, ແຍກສິດ User/Admin ຕາມຕຳແໜ່ງ ແລະ ບັງຄັບ HR ຢັ້ງຢືນວຽກ HR',
+      descriptionEn: 'Employee Registry-backed RBAC separating User & Admin roles by position with mandatory HR verification for Leave & HR workflows',
+      totalCount: input.employees.length,
+      pendingCount: Math.max(0, input.employees.length - (input.accessPermissions || []).length),
+      primaryMetricLabelLo: 'ພະນັກງານໃນທະບຽນ',
+      primaryMetricLabelEn: 'Registry Employees',
+      secondaryNoteLo: `ກຳນົດສິດແລ້ວ ${(input.accessPermissions || []).length}/${input.employees.length} · ລໍຖ້າ HR ຢັ້ງຢືນ ${input.leaveRequests.filter((l) => l.status === 'HR_REVIEW').length}`,
+      secondaryNoteEn: `Configured ${(input.accessPermissions || []).length}/${input.employees.length} · HR review ${input.leaveRequests.filter((l) => l.status === 'HR_REVIEW').length}`,
+      stats: [
+        { label: isLo ? 'ພະນັກງານທັງໝົດ' : 'Registry Total', value: input.employees.length },
+        { label: isLo ? 'ກຳນົດສິດແລ້ວ' : 'Configured', value: (input.accessPermissions || []).length },
+        {
+          label: isLo ? 'ກຸ່ມ Admin' : 'Admin Tier',
+          value: (input.accessPermissions || []).filter((p) => p.accessTier === 'ADMIN').length
+        },
+        {
+          label: isLo ? 'ລໍຖ້າ HR ຢັ້ງຢືນ' : 'Pending HR Review',
+          value: input.leaveRequests.filter((l) => ['SUBMITTED', 'DEPARTMENT_REVIEW', 'HR_REVIEW'].includes(l.status)).length
+        }
+      ],
+      submenus: [
+        {
+          id: 'access-permissions-matrix',
+          labelLo: 'ກຳນົດສິດຕາມທະບຽນພະນັກງານ',
+          labelEn: 'Employee Access Matrix',
+          descriptionLo: 'ແຍກສິດ User/Admin ຕາມຕຳແໜ່ງໃຫ້ພະນັກງານຄົບທຸກຄົນ',
+          descriptionEn: 'Assign User/Admin roles by position for every employee',
+          count: input.employees.length,
+          pendingCount: Math.max(0, input.employees.length - (input.accessPermissions || []).length),
+          targetModule: 'access-permissions'
+        },
+        {
+          id: 'access-permissions-hr-queue',
+          labelLo: 'ຄິວຢັ້ງຢືນວຽກ HR (ລາພັກ & HR)',
+          labelEn: 'HR Verification Queue',
+          descriptionLo: 'ຢັ້ງຢືນການລາພັກ, ການໂອນຍ້າຍ ແລະ ວຽກ HR ທີ່ຕ້ອງຜ່ານ HR',
+          descriptionEn: 'Confirm leave requests, transfers, and HR-gated workflows',
+          count: input.leaveRequests.filter((l) => ['SUBMITTED', 'DEPARTMENT_REVIEW', 'HR_REVIEW'].includes(l.status)).length,
+          pendingCount: input.leaveRequests.filter((l) => l.status === 'HR_REVIEW').length,
+          targetModule: 'access-permissions'
+        }
+      ],
+      previewRecords: (input.accessPermissions || []).slice(0, 8).map((p) => ({
+        id: p.id,
+        primary: `${p.employeeCode} · ${p.fullNameLo}`,
+        secondary: `${p.accessTier} · ${translateDomainEnum(p.roleTemplate, lang)}`,
+        departmentCode: formatDepartmentCode(p.departmentId),
+        status: p.hrVerifiedStatus === 'HR_VERIFIED' ? 'APPROVED' : 'HR_REVIEW',
+        statusLabel: p.hrVerifiedStatus === 'HR_VERIFIED' ? (isLo ? 'HR ຢັ້ງຢືນແລ້ວ' : 'HR Verified') : (isLo ? 'ລໍຖ້າ HR ຢັ້ງຢືນ' : 'Pending HR'),
+        metaRight: p.accessTier,
+        targetModule: 'access-permissions'
       }))
     },
 

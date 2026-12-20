@@ -86,6 +86,7 @@ const MODULE_IDS: MainModuleId[] = [
   'fleet',
   'imports',
   'reports',
+  'access-permissions',
   'user-access',
   'security-system',
   'system-settings',

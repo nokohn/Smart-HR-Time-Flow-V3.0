@@ -31,35 +31,185 @@ interface ConnectorEdge {
   id: string;
   d: string;
   highlighted: boolean;
+  stroke: string;
 }
 
-const DEPT_ACCENTS = [
+export interface OrgNodeColorTheme {
+  id: string;
+  headerBg: string;
+  headerText: string;
+  surface: string;
+  border: string;
+  ring: string;
+  codeChip: string;
+  swatchHex: string;
+  edgeHex: string;
+  subUnitBtn: string;
+}
+
+const ROOT_THEME: OrgNodeColorTheme = {
+  id: 'root-navy',
+  headerBg: 'bg-[#0B2447] dark:bg-[#0F2F5E]',
+  headerText: 'text-white',
+  surface: 'bg-gradient-to-br from-[#0B2447] via-[#0755AD] to-[#1D74C8] text-white',
+  border: 'border-[#0B2447] dark:border-sky-700',
+  ring: 'ring-[#0755AD]',
+  codeChip: 'bg-white/20 text-white',
+  swatchHex: '#0B2447',
+  edgeHex: '#0755AD',
+  subUnitBtn: 'border-[#0B2447]/30 bg-[#0B2447]/5 text-[#0B2447] dark:border-sky-700 dark:bg-sky-950/50 dark:text-sky-200'
+};
+
+const EXECUTIVE_THEME: OrgNodeColorTheme = {
+  id: 'exec-violet',
+  headerBg: 'bg-[#6D28D9] dark:bg-[#7C3AED]',
+  headerText: 'text-white',
+  surface: 'bg-violet-50/75 dark:bg-violet-950/35',
+  border: 'border-violet-300 dark:border-violet-700',
+  ring: 'ring-[#7C3AED]',
+  codeChip: 'bg-violet-600/12 text-[#6D28D9] dark:bg-violet-400/20 dark:text-violet-200',
+  swatchHex: '#6D28D9',
+  edgeHex: '#7C3AED',
+  subUnitBtn: 'border-violet-300 bg-violet-50/80 text-violet-900 hover:bg-violet-100 dark:border-violet-700 dark:bg-violet-950/50 dark:text-violet-200 dark:hover:bg-violet-900/60'
+};
+
+const DEPARTMENT_THEMES: ReadonlyArray<OrgNodeColorTheme> = [
   {
-    surface: 'bg-gradient-to-br from-blue-50/90 via-white to-sky-50/50 dark:from-blue-950/40 dark:via-slate-900 dark:to-slate-900',
-    border: 'border-blue-200 dark:border-blue-800 border-t-2 border-t-[#0755AD] dark:border-t-blue-400',
-    code: 'text-[#0755AD] dark:text-sky-300 bg-blue-500/10'
+    id: 'cobalt-blue',
+    headerBg: 'bg-[#0755AD] dark:bg-[#1D74C8]',
+    headerText: 'text-white',
+    surface: 'bg-blue-50/70 dark:bg-blue-950/35',
+    border: 'border-blue-300 dark:border-blue-700',
+    ring: 'ring-[#0755AD]',
+    codeChip: 'bg-[#0755AD]/12 text-[#0755AD] dark:bg-sky-400/20 dark:text-sky-200',
+    swatchHex: '#0755AD',
+    edgeHex: '#0755AD',
+    subUnitBtn: 'border-blue-300 bg-blue-50/80 text-blue-900 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/50 dark:text-blue-200 dark:hover:bg-blue-900/60'
   },
   {
-    surface: 'bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/50 dark:from-emerald-950/40 dark:via-slate-900 dark:to-slate-900',
-    border: 'border-emerald-200 dark:border-emerald-800 border-t-2 border-t-[#15966B] dark:border-t-emerald-400',
-    code: 'text-[#15966B] dark:text-emerald-300 bg-emerald-500/10'
+    id: 'emerald-green',
+    headerBg: 'bg-[#0F8A5F] dark:bg-[#10B981]',
+    headerText: 'text-white',
+    surface: 'bg-emerald-50/70 dark:bg-emerald-950/35',
+    border: 'border-emerald-300 dark:border-emerald-700',
+    ring: 'ring-[#0F8A5F]',
+    codeChip: 'bg-[#0F8A5F]/12 text-[#0D7A56] dark:bg-emerald-400/20 dark:text-emerald-200',
+    swatchHex: '#0F8A5F',
+    edgeHex: '#0F8A5F',
+    subUnitBtn: 'border-emerald-300 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-900/60'
   },
   {
-    surface: 'bg-gradient-to-br from-indigo-50/90 via-white to-violet-50/50 dark:from-indigo-950/40 dark:via-slate-900 dark:to-slate-900',
-    border: 'border-indigo-200 dark:border-indigo-800 border-t-2 border-t-[#4F46E5] dark:border-t-indigo-400',
-    code: 'text-[#4F46E5] dark:text-indigo-300 bg-indigo-500/10'
+    id: 'amber-gold',
+    headerBg: 'bg-[#D97706] dark:bg-[#F59E0B]',
+    headerText: 'text-white',
+    surface: 'bg-amber-50/75 dark:bg-amber-950/35',
+    border: 'border-amber-300 dark:border-amber-700',
+    ring: 'ring-[#D97706]',
+    codeChip: 'bg-[#D97706]/12 text-[#B45309] dark:bg-amber-400/20 dark:text-amber-200',
+    swatchHex: '#D97706',
+    edgeHex: '#D97706',
+    subUnitBtn: 'border-amber-300 bg-amber-50/80 text-amber-950 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-900/60'
   },
   {
-    surface: 'bg-gradient-to-br from-amber-50/90 via-white to-orange-50/50 dark:from-amber-950/40 dark:via-slate-900 dark:to-slate-900',
-    border: 'border-amber-200 dark:border-amber-800 border-t-2 border-t-[#D97706] dark:border-t-amber-400',
-    code: 'text-[#B45309] dark:text-amber-300 bg-amber-500/10'
+    id: 'crimson-rose',
+    headerBg: 'bg-[#DC2626] dark:bg-[#EF4444]',
+    headerText: 'text-white',
+    surface: 'bg-rose-50/70 dark:bg-rose-950/35',
+    border: 'border-rose-300 dark:border-rose-700',
+    ring: 'ring-[#DC2626]',
+    codeChip: 'bg-[#DC2626]/12 text-[#B91C1C] dark:bg-rose-400/20 dark:text-rose-200',
+    swatchHex: '#DC2626',
+    edgeHex: '#DC2626',
+    subUnitBtn: 'border-rose-300 bg-rose-50/80 text-rose-900 hover:bg-rose-100 dark:border-rose-700 dark:bg-rose-950/50 dark:text-rose-200 dark:hover:bg-rose-900/60'
   },
   {
-    surface: 'bg-gradient-to-br from-teal-50/90 via-white to-cyan-50/50 dark:from-teal-950/40 dark:via-slate-900 dark:to-slate-900',
-    border: 'border-teal-200 dark:border-teal-800 border-t-2 border-t-[#0F766E] dark:border-t-teal-400',
-    code: 'text-[#0F766E] dark:text-teal-300 bg-teal-500/10'
+    id: 'teal-cyan',
+    headerBg: 'bg-[#0E7490] dark:bg-[#06B6D4]',
+    headerText: 'text-white',
+    surface: 'bg-cyan-50/70 dark:bg-cyan-950/35',
+    border: 'border-cyan-300 dark:border-cyan-700',
+    ring: 'ring-[#0E7490]',
+    codeChip: 'bg-[#0E7490]/12 text-[#0E7490] dark:bg-cyan-400/20 dark:text-cyan-200',
+    swatchHex: '#0E7490',
+    edgeHex: '#0E7490',
+    subUnitBtn: 'border-cyan-300 bg-cyan-50/80 text-cyan-950 hover:bg-cyan-100 dark:border-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-200 dark:hover:bg-cyan-900/60'
+  },
+  {
+    id: 'fuchsia-magenta',
+    headerBg: 'bg-[#C026D3] dark:bg-[#D946EF]',
+    headerText: 'text-white',
+    surface: 'bg-fuchsia-50/70 dark:bg-fuchsia-950/35',
+    border: 'border-fuchsia-300 dark:border-fuchsia-700',
+    ring: 'ring-[#C026D3]',
+    codeChip: 'bg-[#C026D3]/12 text-[#A21CAF] dark:bg-fuchsia-400/20 dark:text-fuchsia-200',
+    swatchHex: '#C026D3',
+    edgeHex: '#C026D3',
+    subUnitBtn: 'border-fuchsia-300 bg-fuchsia-50/80 text-fuchsia-950 hover:bg-fuchsia-100 dark:border-fuchsia-700 dark:bg-fuchsia-950/50 dark:text-fuchsia-200 dark:hover:bg-fuchsia-900/60'
+  },
+  {
+    id: 'burnt-orange',
+    headerBg: 'bg-[#EA580C] dark:bg-[#F97316]',
+    headerText: 'text-white',
+    surface: 'bg-orange-50/70 dark:bg-orange-950/35',
+    border: 'border-orange-300 dark:border-orange-700',
+    ring: 'ring-[#EA580C]',
+    codeChip: 'bg-[#EA580C]/12 text-[#C2410C] dark:bg-orange-400/20 dark:text-orange-200',
+    swatchHex: '#EA580C',
+    edgeHex: '#EA580C',
+    subUnitBtn: 'border-orange-300 bg-orange-50/80 text-orange-950 hover:bg-orange-100 dark:border-orange-700 dark:bg-orange-950/50 dark:text-orange-200 dark:hover:bg-orange-900/60'
+  },
+  {
+    id: 'royal-indigo',
+    headerBg: 'bg-[#4338CA] dark:bg-[#6366F1]',
+    headerText: 'text-white',
+    surface: 'bg-indigo-50/70 dark:bg-indigo-950/35',
+    border: 'border-indigo-300 dark:border-indigo-700',
+    ring: 'ring-[#4338CA]',
+    codeChip: 'bg-[#4338CA]/12 text-[#3730A3] dark:bg-indigo-400/20 dark:text-indigo-200',
+    swatchHex: '#4338CA',
+    edgeHex: '#4338CA',
+    subUnitBtn: 'border-indigo-300 bg-indigo-50/80 text-indigo-950 hover:bg-indigo-100 dark:border-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-900/60'
   }
 ];
+
+const KNOWN_CODE_THEME_INDEX: Record<string, number> = {
+  'ADM-FIN': 0,
+  'FLY-ASH': 1,
+  'INT-AUD': 2,
+  'INV-MGMT': 3,
+  'PLAN-DEV': 4
+};
+
+function stableHash(str: string): number {
+  let hash = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
+/**
+ * Resolves a distinct, consistent color theme for every organizational unit
+ * across the Org Chart tree, reporting connectors, inspector panel, and tables.
+ */
+export function getOrgNodeTheme(
+  codeOrId: string,
+  unitType?: 'ROOT' | 'DEPARTMENT' | 'EXECUTIVE_MANAGEMENT',
+  fallbackIndex?: number
+): OrgNodeColorTheme {
+  const normalized = (codeOrId || '').trim().toUpperCase();
+  if (unitType === 'ROOT' || normalized === 'LHSE') return ROOT_THEME;
+  if (unitType === 'EXECUTIVE_MANAGEMENT' || normalized === 'BOD') return EXECUTIVE_THEME;
+
+  if (normalized in KNOWN_CODE_THEME_INDEX) {
+    return DEPARTMENT_THEMES[KNOWN_CODE_THEME_INDEX[normalized]];
+  }
+  const idx =
+    typeof fallbackIndex === 'number'
+      ? fallbackIndex % DEPARTMENT_THEMES.length
+      : stableHash(normalized || 'DEPT') % DEPARTMENT_THEMES.length;
+  return DEPARTMENT_THEMES[idx];
+}
 
 export const OrgHierarchyTree: React.FC<{
   lang: LanguageCode;
@@ -118,7 +268,7 @@ export const OrgHierarchyTree: React.FC<{
       const x1 = (pRect.left + pRect.width / 2 - cRect.left) / zoom;
       const y1 = (pRect.bottom - cRect.top) / zoom;
 
-      parent.children.forEach((child) => {
+      parent.children.forEach((child, idx) => {
         const chEl = nodeRefs.current[child.id];
         if (chEl) {
           const chRect = chEl.getBoundingClientRect();
@@ -126,10 +276,12 @@ export const OrgHierarchyTree: React.FC<{
           const y2 = (chRect.top - cRect.top) / zoom;
           const midY = y1 + (y2 - y1) * 0.5;
           const d = `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
+          const childTheme = getOrgNodeTheme(child.code || child.id, child.unitType, idx);
           nextEdges.push({
             id: `${parent.id}->${child.id}`,
             d,
-            highlighted: selectedId === parent.id || selectedId === child.id
+            highlighted: selectedId === parent.id || selectedId === child.id,
+            stroke: childTheme.edgeHex
           });
         }
         walk(child);
@@ -185,28 +337,15 @@ export const OrgHierarchyTree: React.FC<{
 
   const selectedNode = nodeMap[selectedId] || root;
   const selectedRawUnit = units.find((u) => u.id === selectedNode.id);
+  const selectedTheme = getOrgNodeTheme(selectedNode.code || selectedNode.id, selectedNode.unitType);
 
   const renderTreeBranch = (node: OrgTreeNode, index: number): React.ReactNode => {
     const isCollapsed = Boolean(collapsedIds[node.id]);
     const isSelected = selectedId === node.id;
     const matched = isMatch(node);
     const totalStaff = countSubtreeEmployees(node);
-
-    let cardStyle = '';
-    let codeClass = '';
-    if (node.unitType === 'ROOT') {
-      cardStyle =
-        'bg-gradient-to-br from-[#0B2447] via-[#0755AD] to-[#1D74C8] text-white border-[#0B2447] shadow-sm';
-      codeClass = 'bg-white/20 text-white';
-    } else if (node.unitType === 'EXECUTIVE_MANAGEMENT') {
-      cardStyle =
-        'bg-gradient-to-br from-indigo-50 via-white to-blue-50 dark:from-indigo-950/60 dark:via-slate-900 dark:to-slate-900 border-indigo-300 dark:border-indigo-700 border-t-2 border-t-[#4F46E5]';
-      codeClass = 'bg-indigo-500/15 text-[#4338CA] dark:text-indigo-300';
-    } else {
-      const accent = DEPT_ACCENTS[index % DEPT_ACCENTS.length];
-      cardStyle = `${accent.surface} ${accent.border}`;
-      codeClass = accent.code;
-    }
+    const theme = getOrgNodeTheme(node.code || node.id, node.unitType, index);
+    const isRoot = node.unitType === 'ROOT';
 
     return (
       <div key={node.id} className="flex flex-col items-center">
@@ -223,81 +362,103 @@ export const OrgHierarchyTree: React.FC<{
               setSelectedId(node.id);
             }
           }}
-          className={`relative w-56 rounded-lg border p-3.5 text-left transition-all cursor-pointer select-none ${cardStyle} ${
+          className={`relative w-56 rounded-lg border overflow-hidden text-left transition-all cursor-pointer select-none shadow-xs ${theme.surface} ${theme.border} ${
             isSelected
-              ? 'ring-2 ring-[#2196D3] ring-offset-2 dark:ring-offset-slate-950'
+              ? `ring-2 ${theme.ring} ring-offset-2 dark:ring-offset-slate-950 shadow-md`
               : matched
               ? 'ring-2 ring-amber-400 ring-offset-1 dark:ring-offset-slate-950'
-              : 'hover:border-[#0755AD]/70'
+              : 'hover:shadow-md'
           }`}
         >
-          <div className="flex items-center justify-between gap-2 mb-1.5">
-            <span className={`px-1.5 py-0.5 rounded text-xs font-mono-tabular font-bold ${codeClass}`}>
+          {/* Distinct Colored Header Band for each Org Unit */}
+          <div className={`px-3 py-2 flex items-center justify-between gap-2 ${theme.headerBg} ${theme.headerText}`}>
+            <span className="text-xs font-mono-tabular font-bold tracking-wide">
               {node.code}
             </span>
-            {node.unitType !== 'ROOT' ? (
-              <StatusBadge status={node.approvalStatus} />
+            {!isRoot ? (
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/20 text-white truncate max-w-[115px]">
+                {node.unitType === 'EXECUTIVE_MANAGEMENT'
+                  ? lang === 'lo'
+                    ? 'ຄະນະບໍລິຫານ'
+                    : 'Executive'
+                  : lang === 'lo'
+                  ? 'ພະແນກ'
+                  : 'Department'}
+              </span>
             ) : (
-              <span className="text-xs font-mono-tabular text-sky-200">
+              <span className="text-[11px] font-medium text-sky-100">
                 {lang === 'lo' ? 'ສູນກາງອົງກອນ' : 'Enterprise Root'}
               </span>
             )}
           </div>
 
-          <div
-            className={`text-xs font-bold leading-snug line-clamp-2 ${
-              node.unitType === 'ROOT' ? 'text-white' : 'text-[#0B2447] dark:text-slate-100'
-            }`}
-          >
-            {lang === 'lo' ? node.nameLo : node.nameEn}
-          </div>
-          <div
-            className={`text-xs truncate mt-0.5 ${
-              node.unitType === 'ROOT' ? 'text-sky-100/85' : 'text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            {lang === 'lo' ? node.nameEn : node.nameLo}
-          </div>
+          {/* Card Body */}
+          <div className="p-3">
+            <div
+              className={`text-xs font-bold leading-snug line-clamp-2 ${
+                isRoot ? 'text-white' : 'text-[#0B2447] dark:text-slate-100'
+              }`}
+            >
+              {lang === 'lo' ? node.nameLo : node.nameEn}
+            </div>
+            <div
+              className={`text-[11px] truncate mt-0.5 ${
+                isRoot ? 'text-sky-100/85' : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {lang === 'lo' ? node.nameEn : node.nameLo}
+            </div>
 
-          <div
-            className={`mt-2.5 pt-2 border-t flex items-center justify-between text-xs font-mono-tabular ${
-              node.unitType === 'ROOT'
-                ? 'border-white/20 text-sky-100'
-                : 'border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            <span className="inline-flex items-center gap-1">
-              <Users className="w-3 h-3" />
-              {node.unitType === 'ROOT'
-                ? `${totalStaff} ${lang === 'lo' ? 'ຄົນລວມ' : 'total'}`
-                : `${node.employeeCount} ${lang === 'lo' ? 'ຄົນ' : 'staff'}`}
-            </span>
-            {showPositions && node.unitType !== 'ROOT' && (
+            {!isRoot && (
+              <div className="mt-2">
+                <StatusBadge status={node.approvalStatus} />
+              </div>
+            )}
+
+            <div
+              className={`mt-2.5 pt-2 border-t flex items-center justify-between text-xs font-mono-tabular ${
+                isRoot
+                  ? 'border-white/20 text-sky-100'
+                  : 'border-slate-200/80 dark:border-slate-700/70 text-slate-700 dark:text-slate-200'
+              }`}
+            >
               <span className="inline-flex items-center gap-1">
-                <Briefcase className="w-3 h-3" />
-                {node.positions.length} {lang === 'lo' ? 'ຕຳແໜ່ງ' : 'pos'}
+                <Users className="w-3 h-3" />
+                {isRoot
+                  ? `${totalStaff} ${lang === 'lo' ? 'ຄົນລວມ' : 'total'}`
+                  : `${node.employeeCount} ${lang === 'lo' ? 'ຄົນ' : 'staff'}`}
               </span>
+              {showPositions && !isRoot && (
+                <span className="inline-flex items-center gap-1">
+                  <Briefcase className="w-3 h-3" />
+                  {node.positions.length} {lang === 'lo' ? 'ຕຳແໜ່ງ' : 'pos'}
+                </span>
+              )}
+            </div>
+
+            {node.children.length > 0 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleCollapse(node.id);
+                }}
+                aria-label={isCollapsed ? 'Expand sub-units' : 'Collapse sub-units'}
+                className={`mt-2 w-full flex items-center justify-center gap-1 py-1 rounded text-xs font-semibold transition-colors ${
+                  isRoot
+                    ? 'bg-white/15 hover:bg-white/25 text-white'
+                    : 'bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/10 dark:hover:bg-white/15 text-slate-800 dark:text-slate-100'
+                }`}
+              >
+                {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                <span>
+                  {isCollapsed
+                    ? `${lang === 'lo' ? 'ຂະຫຍາຍ' : 'Expand'} (${node.children.length})`
+                    : `${lang === 'lo' ? 'ຫຍໍ້ລົງ' : 'Collapse'} (${node.children.length})`}
+                </span>
+              </button>
             )}
           </div>
-
-          {node.children.length > 0 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleCollapse(node.id);
-              }}
-              aria-label={isCollapsed ? 'Expand sub-units' : 'Collapse sub-units'}
-              className="mt-2 w-full flex items-center justify-center gap-1 py-1 rounded text-xs font-semibold bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/10 dark:hover:bg-white/15 transition-colors"
-            >
-              {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-              <span>
-                {isCollapsed
-                  ? `${lang === 'lo' ? 'ຂະຫຍາຍ' : 'Expand'} (${node.children.length})`
-                  : `${lang === 'lo' ? 'ຫຍໍ້ລົງ' : 'Collapse'} (${node.children.length})`}
-              </span>
-            </button>
-          )}
         </div>
 
         {!isCollapsed && node.children.length > 0 && (
@@ -358,6 +519,37 @@ export const OrgHierarchyTree: React.FC<{
         </div>
       </div>
 
+      {/* Color-Coded Unit Legend Strip for Quick Jump */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {flatNodes.map((n, idx) => {
+          const t = getOrgNodeTheme(n.code || n.id, n.unitType, idx);
+          const isSel = selectedId === n.id;
+          return (
+            <button
+              key={n.id}
+              type="button"
+              onClick={() => setSelectedId(n.id)}
+              aria-pressed={isSel}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                isSel
+                  ? `${t.headerBg} ${t.headerText} border-transparent shadow-xs`
+                  : `${t.subUnitBtn}`
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className="w-2 h-2 rounded-xs shrink-0"
+                style={{ backgroundColor: isSel ? '#FFFFFF' : t.swatchHex }}
+              />
+              <span className="font-mono-tabular font-semibold">{n.code}</span>
+              <span className="hidden sm:inline max-w-[140px] truncate">
+                {lang === 'lo' ? n.nameLo : n.nameEn}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Main Split: Visual Interactive Hierarchy Diagram + Unit Detail Inspector */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* Visual SVG + Card Hierarchy Tree Canvas */}
@@ -379,8 +571,9 @@ export const OrgHierarchyTree: React.FC<{
                     key={edge.id}
                     d={edge.d}
                     fill="none"
-                    stroke={edge.highlighted ? '#0755AD' : '#94A3B8'}
-                    strokeWidth={edge.highlighted ? 2.25 : 1.5}
+                    stroke={edge.stroke}
+                    strokeOpacity={edge.highlighted ? 1 : 0.6}
+                    strokeWidth={edge.highlighted ? 2.5 : 1.75}
                     strokeLinejoin="round"
                   />
                 ))}
@@ -390,162 +583,199 @@ export const OrgHierarchyTree: React.FC<{
           </div>
         </div>
 
-        {/* Interactive Unit Detail Inspector */}
-        <div className="xl:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 border-t-2 border-t-[#0755AD] rounded-lg p-5 space-y-4">
-          <div className="flex items-start justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-mono-tabular text-xs font-bold px-2 py-0.5 rounded bg-[#0755AD]/10 text-[#0755AD] dark:text-sky-300">
-                  {selectedNode.code}
-                </span>
-                <StatusBadge status={selectedNode.approvalStatus} />
-              </div>
-              <h3 className="text-sm font-bold text-[#0B2447] dark:text-slate-100 mt-1.5">{selectedNode.nameLo}</h3>
-              <p className="text-xs text-slate-700 dark:text-slate-300">{selectedNode.nameEn}</p>
-            </div>
-          </div>
-
-          {/* Parent & Direct Children Navigation */}
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
-            <div className="p-2.5 rounded-md bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-              <div className="text-xs text-slate-700 dark:text-slate-300">{lang === 'lo' ? 'ລາຍງານຕໍ່' : 'Reports To'}</div>
-              {selectedNode.parentId && nodeMap[selectedNode.parentId] ? (
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(selectedNode.parentId!)}
-                  className="font-mono-tabular font-semibold text-[#0755AD] dark:text-sky-300 hover:underline mt-0.5 text-left"
-                >
-                  {nodeMap[selectedNode.parentId].code}
-                </button>
-              ) : (
-                <div className="font-semibold mt-0.5">—</div>
-              )}
-            </div>
-            <div className="p-2.5 rounded-md bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-              <div className="text-xs text-slate-700 dark:text-slate-300">{lang === 'lo' ? 'ໜ່ວຍງານລຸ່ມ' : 'Direct Reports'}</div>
-              <div className="font-mono-tabular font-semibold mt-0.5">
-                {selectedNode.children.length} {lang === 'lo' ? 'ໜ່ວຍງານ' : 'units'}
-              </div>
-            </div>
-          </div>
-
-          {canManageOrg && selectedNode.unitType !== 'ROOT' && (
-            <div className="flex flex-wrap gap-2">
-              {onConfigureReporting && (
-                <Button size="sm" variant="outline" onClick={() => onConfigureReporting(selectedNode.id)}>
-                  <GitBranch className="w-3.5 h-3.5" />
-                  {lang === 'lo' ? 'ແກ້ໄຂສາຍລາຍງານ' : 'Edit Reporting Line'}
-                </Button>
-              )}
-              {onApproveUnit && selectedRawUnit && selectedRawUnit.approvalStatus === 'NEEDS_APPROVAL' && (
-                <Button size="sm" onClick={() => onApproveUnit(selectedRawUnit)}>
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  {lang === 'lo' ? 'ອະນຸມັດລະຫັດ BOD' : 'Approve BOD Code'}
-                </Button>
-              )}
-            </div>
-          )}
-
-          {/* Direct Child Units */}
-          {selectedNode.children.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <Building2 className="w-3.5 h-3.5 text-[#0F766E]" />
-                {lang === 'lo' ? 'ໜ່ວຍງານໃນສັງກັດ' : 'Subordinate Units'} ({selectedNode.children.length})
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {selectedNode.children.map((ch) => (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => setSelectedId(ch.id)}
-                    className="px-2 py-1 rounded text-xs font-mono-tabular border border-slate-200 dark:border-slate-700 hover:border-[#0755AD] hover:bg-blue-50/50 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    {ch.code} ({ch.employeeCount})
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Live DB Staff Roster in Unit */}
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-[#0755AD]" />
-              {lang === 'lo' ? 'ພະນັກງານໃນໜ່ວຍງານ' : 'Unit Staff Roster (Live DB)'} ({selectedNode.employeeCount})
-            </div>
-            {selectedNode.employees.length === 0 ? (
-              <div className="text-xs text-slate-700 dark:text-slate-300 py-2">
+        {/* Interactive Unit Detail Inspector (Color-Synced with Selected Node) */}
+        <div className="xl:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+          <div className={`px-5 py-3.5 ${selectedTheme.headerBg} ${selectedTheme.headerText}`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono-tabular text-xs font-bold px-2 py-0.5 rounded bg-white/20 text-white">
+                {selectedNode.code}
+              </span>
+              <span className="text-[11px] font-medium text-white/90">
                 {selectedNode.unitType === 'ROOT'
                   ? lang === 'lo'
-                    ? `ພະນັກງານທັງໝົດໃນລະບົບ: ${employees.length} ຄົນ (ເລືອກພະແນກເພື່ອເບິ່ງລາຍຊື່)`
-                    : `Total enterprise staff: ${employees.length} (select a department card to inspect roster)`
+                    ? 'ສູນກາງອົງກອນ'
+                    : 'Enterprise Root'
+                  : selectedNode.unitType === 'EXECUTIVE_MANAGEMENT'
+                  ? lang === 'lo'
+                    ? 'ຄະນະບໍລິຫານ'
+                    : 'Executive Management'
                   : lang === 'lo'
-                  ? 'ຍັງບໍ່ມີພະນັກງານໃນໜ່ວຍງານນີ້'
-                  : 'No employees assigned to this unit yet.'}
+                  ? 'ພະແນກ'
+                  : 'Department'}
+              </span>
+            </div>
+            <h3 className="text-sm font-bold text-white mt-1.5">{selectedNode.nameLo}</h3>
+            <p className="text-xs text-white/85">{selectedNode.nameEn}</p>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-slate-600 dark:text-slate-300">
+                {lang === 'lo' ? 'ສະຖານະໜ່ວຍງານ' : 'Unit Status'}
+              </span>
+              <StatusBadge status={selectedNode.approvalStatus} />
+            </div>
+
+            {/* Parent & Direct Children Navigation */}
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="p-2.5 rounded-md bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <div className="text-xs text-slate-600 dark:text-slate-300">{lang === 'lo' ? 'ລາຍງານຕໍ່' : 'Reports To'}</div>
+                {selectedNode.parentId && nodeMap[selectedNode.parentId] ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(selectedNode.parentId!)}
+                    className="inline-flex items-center gap-1.5 font-mono-tabular font-semibold text-[#0755AD] dark:text-sky-300 hover:underline mt-0.5 text-left cursor-pointer"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="w-2 h-2 rounded-xs shrink-0"
+                      style={{
+                        backgroundColor: getOrgNodeTheme(
+                          nodeMap[selectedNode.parentId].code,
+                          nodeMap[selectedNode.parentId].unitType
+                        ).swatchHex
+                      }}
+                    />
+                    {nodeMap[selectedNode.parentId].code}
+                  </button>
+                ) : (
+                  <div className="font-semibold mt-0.5">—</div>
+                )}
               </div>
-            ) : (
-              <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md">
-                {selectedNode.employees.map((emp) => {
-                  const age = computeAgeYears(emp.birthDate, emp.ageYears);
-                  return (
-                    <div key={emp.id} className="px-3 py-2 text-xs flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-semibold truncate">{emp.fullNameLo}</div>
-                        <div className="text-xs text-slate-700 dark:text-slate-300 truncate">
-                          <span className="font-mono-tabular">{emp.employeeCode}</span> · {emp.jobPositionTitle || '—'}
+              <div className="p-2.5 rounded-md bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <div className="text-xs text-slate-600 dark:text-slate-300">{lang === 'lo' ? 'ໜ່ວຍງານລຸ່ມ' : 'Direct Reports'}</div>
+                <div className="font-mono-tabular font-semibold mt-0.5">
+                  {selectedNode.children.length} {lang === 'lo' ? 'ໜ່ວຍງານ' : 'units'}
+                </div>
+              </div>
+            </div>
+
+            {canManageOrg && selectedNode.unitType !== 'ROOT' && (
+              <div className="flex flex-wrap gap-2">
+                {onConfigureReporting && (
+                  <Button size="sm" variant="outline" onClick={() => onConfigureReporting(selectedNode.id)}>
+                    <GitBranch className="w-3.5 h-3.5" />
+                    {lang === 'lo' ? 'ແກ້ໄຂສາຍລາຍງານ' : 'Edit Reporting Line'}
+                  </Button>
+                )}
+                {onApproveUnit && selectedRawUnit && selectedRawUnit.approvalStatus === 'NEEDS_APPROVAL' && (
+                  <Button size="sm" onClick={() => onApproveUnit(selectedRawUnit)}>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {lang === 'lo' ? 'ອະນຸມັດລະຫັດ BOD' : 'Approve BOD Code'}
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {/* Direct Child Units */}
+            {selectedNode.children.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-[#0F766E]" />
+                  {lang === 'lo' ? 'ໜ່ວຍງານໃນສັງກັດ' : 'Subordinate Units'} ({selectedNode.children.length})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedNode.children.map((ch, idx) => {
+                    const chTheme = getOrgNodeTheme(ch.code || ch.id, ch.unitType, idx);
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => setSelectedId(ch.id)}
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs font-mono-tabular font-semibold border transition-colors cursor-pointer ${chTheme.subUnitBtn}`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-2 h-2 rounded-xs shrink-0"
+                          style={{ backgroundColor: chTheme.swatchHex }}
+                        />
+                        {ch.code} ({ch.employeeCount})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Live DB Staff Roster in Unit */}
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-[#0755AD]" />
+                {lang === 'lo' ? 'ພະນັກງານໃນໜ່ວຍງານ' : 'Unit Staff Roster (Live DB)'} ({selectedNode.employeeCount})
+              </div>
+              {selectedNode.employees.length === 0 ? (
+                <div className="text-xs text-slate-700 dark:text-slate-300 py-2">
+                  {selectedNode.unitType === 'ROOT'
+                    ? lang === 'lo'
+                      ? `ພະນັກງານທັງໝົດໃນລະບົບ: ${employees.length} ຄົນ (ເລືອກພະແນກເພື່ອເບິ່ງລາຍຊື່)`
+                      : `Total enterprise staff: ${employees.length} (select a department card to inspect roster)`
+                    : lang === 'lo'
+                    ? 'ຍັງບໍ່ມີພະນັກງານໃນໜ່ວຍງານນີ້'
+                    : 'No employees assigned to this unit yet.'}
+                </div>
+              ) : (
+                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md">
+                  {selectedNode.employees.map((emp) => {
+                    const age = computeAgeYears(emp.birthDate, emp.ageYears);
+                    return (
+                      <div key={emp.id} className="px-3 py-2 text-xs flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold truncate">{emp.fullNameLo}</div>
+                          <div className="text-xs text-slate-700 dark:text-slate-300 truncate">
+                            <span className="font-mono-tabular">{emp.employeeCode}</span> · {emp.jobPositionTitle || '—'}
+                          </div>
+                        </div>
+                        <div className="text-right text-xs text-slate-700 dark:text-slate-300 shrink-0 font-mono-tabular">
+                          <div>{formatGenderLabel(emp.gender, lang)}</div>
+                          <div>{age !== null ? `${age} ${lang === 'lo' ? 'ປີ' : 'y'}` : '—'}</div>
                         </div>
                       </div>
-                      <div className="text-right text-xs text-slate-700 dark:text-slate-300 shrink-0 font-mono-tabular">
-                        <div>{formatGenderLabel(emp.gender, lang)}</div>
-                        <div>{age !== null ? `${age} ${lang === 'lo' ? 'ປີ' : 'y'}` : '—'}</div>
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Job Positions & Offices Summary */}
+            {selectedNode.unitType !== 'ROOT' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
+                <div className="space-y-1">
+                  <div className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                    <Briefcase className="w-3.5 h-3.5 text-[#4F46E5]" />
+                    {lang === 'lo' ? 'ຕຳແໜ່ງ' : 'Positions'} ({selectedNode.positions.length})
+                  </div>
+                  {selectedNode.positions.length === 0 ? (
+                    <div className="text-xs text-slate-600 dark:text-slate-300">—</div>
+                  ) : (
+                    <ul className="space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
+                      {selectedNode.positions.slice(0, 4).map((p) => (
+                        <li key={p.id} className="truncate">
+                          <span className="font-mono-tabular font-semibold">{p.code}</span> · {lang === 'lo' ? p.titleLo : p.titleEn}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <div className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 text-[#15966B]" />
+                    {lang === 'lo' ? 'ຫ້ອງການ' : 'Offices'} ({selectedNode.offices.length})
+                  </div>
+                  {selectedNode.offices.length === 0 ? (
+                    <div className="text-xs text-slate-600 dark:text-slate-300">—</div>
+                  ) : (
+                    <ul className="space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
+                      {selectedNode.offices.slice(0, 4).map((o) => (
+                        <li key={o.id} className="truncate">
+                          <span className="font-mono-tabular font-semibold">{o.code}</span> · {lang === 'lo' ? o.nameLo : o.nameEn}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
             )}
           </div>
-
-          {/* Job Positions & Offices Summary */}
-          {selectedNode.unitType !== 'ROOT' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
-              <div className="space-y-1">
-                <div className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                  <Briefcase className="w-3.5 h-3.5 text-[#4F46E5]" />
-                  {lang === 'lo' ? 'ຕຳແໜ່ງ' : 'Positions'} ({selectedNode.positions.length})
-                </div>
-                {selectedNode.positions.length === 0 ? (
-                  <div className="text-xs text-slate-600 dark:text-slate-300">—</div>
-                ) : (
-                  <ul className="space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
-                    {selectedNode.positions.slice(0, 4).map((p) => (
-                      <li key={p.id} className="truncate">
-                        <span className="font-mono-tabular font-semibold">{p.code}</span> · {lang === 'lo' ? p.titleLo : p.titleEn}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <div className="space-y-1">
-                <div className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-[#15966B]" />
-                  {lang === 'lo' ? 'ຫ້ອງການ' : 'Offices'} ({selectedNode.offices.length})
-                </div>
-                {selectedNode.offices.length === 0 ? (
-                  <div className="text-xs text-slate-600 dark:text-slate-300">—</div>
-                ) : (
-                  <ul className="space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
-                    {selectedNode.offices.slice(0, 4).map((o) => (
-                      <li key={o.id} className="truncate">
-                        <span className="font-mono-tabular font-semibold">{o.code}</span> · {lang === 'lo' ? o.nameLo : o.nameEn}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>

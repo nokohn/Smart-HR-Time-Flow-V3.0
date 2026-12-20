@@ -217,7 +217,11 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
       windowMs: 60 * 1000,
       max: 120,
       standardHeaders: true,
-      legacyHeaders: false
+      legacyHeaders: false,
+      validate: {
+        forwardedHeader: false,
+        xForwardedForHeader: false
+      }
     });
     app.use('/api', apiLimiter);
   }

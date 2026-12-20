@@ -10,6 +10,7 @@ import {
   Flag,
   Inbox,
   Laptop,
+  Lock,
   RotateCcw,
   Send,
   ShieldAlert,
@@ -26,6 +27,8 @@ import {
 import { KpiCheckinModal } from './KpiCheckinModal';
 import { KpiCheckinReviewModal } from './KpiCheckinReviewModal';
 import { QuickLeaveRequestModal } from './QuickLeaveRequestModal';
+import { LeaveApprovalProgressStepper } from '../../components/hrm/LeaveApprovalProgressStepper';
+import { evaluateLeaveApprovalGuard, isOwnLeaveRequest } from '../../utils/leaveApprovalWorkflow';
 import { useToast } from '../../hooks/useToast';
 import { apiFetch, formatDepartmentCode, formatVientianeDate, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
 import {
@@ -57,8 +60,10 @@ import type {
   LeaveRequestRecord,
   LeaveTypeRecord,
   MainModuleId,
+  OrganizationalUnit,
   PayrollRecordItem,
   PurchaseRequestRecord,
+  ReportingRelationship,
   UserProfile,
   VehicleBookingRecord
 } from '../../types/enterprise';
@@ -82,6 +87,8 @@ export const UnifiedPortalAndInbox: React.FC<{
   lang: LanguageCode;
   selectedDepartment?: string;
   onNavigate: (mod: MainModuleId) => void;
+  units?: OrganizationalUnit[];
+  relationships?: ReportingRelationship[];
   employees: EmployeeRecord[];
   transfers: EmployeeTransfer[];
   leaveRequests: LeaveRequestRecord[];
@@ -105,6 +112,8 @@ export const UnifiedPortalAndInbox: React.FC<{
   lang,
   selectedDepartment = 'ALL',
   onNavigate,
+  units = [],
+  relationships = [],
   employees,
   transfers,
   leaveRequests,
@@ -272,7 +281,8 @@ export const UnifiedPortalAndInbox: React.FC<{
           request: leaveReq,
           decision,
           leaveTypes,
-          leaveBalances
+          leaveBalances,
+          employees
         });
         pushToast('success', `${item.moduleLabel}: ${translateStatus(nextStatus, lang)}`);
         return;
@@ -365,7 +375,28 @@ export const UnifiedPortalAndInbox: React.FC<{
     const displayed = inboxTab === 'pending' ? pendingItems : inboxTab === 'mine' ? mySubmitted : completedItems;
     const cols: Array<ColumnDef<UnifiedApprovalItem>> = [
       { key: 'mod', header: isLo ? 'ໂມດູນ' : 'Module', render: (r) => <span className="font-semibold">{r.moduleLabel}</span> },
-      { key: 'title', header: isLo ? 'ລາຍລະອຽດຄຳຮ້ອງ' : 'Request Summary', render: (r) => r.title },
+      {
+        key: 'title',
+        header: isLo ? 'ລາຍລະອຽດຄຳຮ້ອງ' : 'Request Summary',
+        render: (r) => {
+          const leaveReq = r.moduleKey === 'LEAVE' ? leaveRequests.find((lr) => lr.id === r.id) : undefined;
+          return (
+            <div className="space-y-1.5">
+              <div>{r.title}</div>
+              {leaveReq && (
+                <LeaveApprovalProgressStepper
+                  request={leaveReq}
+                  lang={lang}
+                  employees={employees}
+                  units={units}
+                  relationships={relationships}
+                  variant="compact"
+                />
+              )}
+            </div>
+          );
+        }
+      },
       { key: 'dept', header: t('common.department'), render: (r) => <span className="font-mono-tabular">{formatDepartmentCode(r.departmentId)}</span> },
       { key: 'date', header: isLo ? 'ວັນທີສົ່ງ' : 'Submitted', render: (r) => formatVientianeDate(r.createdAt) },
       { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
@@ -386,10 +417,58 @@ export const UnifiedPortalAndInbox: React.FC<{
             }
             return '—';
           }
+          const isBusy = Boolean(busyItemIds[r.id]);
+          if (r.moduleKey === 'LEAVE') {
+            const leaveReq = leaveRequests.find((lr) => lr.id === r.id);
+            if (leaveReq) {
+              const guard = evaluateLeaveApprovalGuard({
+                request: leaveReq,
+                profile,
+                employees,
+                units,
+                relationships
+              });
+              if (guard.isSelfRequest) {
+                return (
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/60 border border-amber-300/70 dark:border-amber-800 px-2 py-0.5 rounded-md"
+                    title={isLo ? guard.blockedReasonLo : guard.blockedReasonEn}
+                  >
+                    <Lock className="w-3 h-3" />
+                    {isLo ? 'ບໍ່ສາມາດອະນຸມັດເອງ' : 'No Self-Approve'}
+                  </span>
+                );
+              }
+              if (!guard.canApprove) {
+                return (
+                  <span
+                    className="text-[11px] font-medium text-amber-700 dark:text-amber-400"
+                    title={isLo ? guard.blockedReasonLo : guard.blockedReasonEn}
+                  >
+                    {isLo ? guard.actionLabelLo : guard.actionLabelEn}
+                  </span>
+                );
+              }
+              return (
+                <div className="flex flex-wrap gap-1">
+                  <Button size="sm" disabled={isBusy} onClick={() => handleDecision(r, 'APPROVED')}>
+                    {isLo ? guard.actionLabelLo : guard.actionLabelEn}
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={isBusy} onClick={() => handleDecision(r, 'RETURNED')}>
+                    {isLo ? 'ສົ່ງຄືນແກ້ໄຂ' : 'Return'}
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={isBusy} onClick={() => handleDecision(r, 'REJECTED')}>
+                    {t('common.reject')}
+                  </Button>
+                </div>
+              );
+            }
+          }
           if (r.createdBy === profile.uid) {
             return (
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 italic">
-                {isLo ? 'ສົ່ງເອງ (Maker-Checker)' : 'Self (Maker-Checker)'}
+              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 italic">
+                <Lock className="w-3 h-3" />
+                {isLo ? 'ບໍ່ສາມາດອະນຸມັດໃຫ້ຕົນເອງ' : 'Self (Maker-Checker)'}
               </span>
             );
           }
@@ -400,10 +479,27 @@ export const UnifiedPortalAndInbox: React.FC<{
               </Button>
             );
           }
-          const isBusy = Boolean(busyItemIds[r.id]);
+          const isHrWorkflow = ['LEAVE', 'TRANSFER'].includes(r.moduleKey);
+          const isHrVerifier = profile.roleTemplate === 'SUPER_ADMIN' || profile.roleTemplate === 'HR_ADMIN';
+          if (isHrWorkflow && r.status === 'HR_REVIEW' && !isHrVerifier) {
+            return (
+              <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                {isLo ? 'ລໍຖ້າ HR ຢັ້ງຢືນຂັ້ນສຸດທ້າຍ' : 'Awaiting final HR confirmation'}
+              </span>
+            );
+          }
+          const approveLabel = isHrWorkflow
+            ? isHrVerifier
+              ? isLo
+                ? 'HR ຢັ້ງຢືນ & ອະນຸມັດ'
+                : 'HR Verify & Approve'
+              : isLo
+              ? 'ເຫັນດີ → ສົ່ງ HR ຢັ້ງຢືນ'
+              : 'Endorse → HR Verify'
+            : t('common.approve');
           return (
             <div className="flex gap-1">
-              <Button size="sm" disabled={isBusy} onClick={() => handleDecision(r, 'APPROVED')}>{t('common.approve')}</Button>
+              <Button size="sm" disabled={isBusy} onClick={() => handleDecision(r, 'APPROVED')}>{approveLabel}</Button>
               <Button size="sm" variant="outline" disabled={isBusy} onClick={() => handleDecision(r, 'RETURNED')}>{isLo ? 'ສົ່ງຄືນແກ້ໄຂ' : 'Return'}</Button>
               <Button size="sm" variant="ghost" disabled={isBusy} onClick={() => handleDecision(r, 'REJECTED')}>{t('common.reject')}</Button>
             </div>
@@ -932,6 +1028,17 @@ export const UnifiedPortalAndInbox: React.FC<{
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
                         <span>{formatVientianeDate(lr.startDate)} → {formatVientianeDate(lr.endDate)}</span>
                         <span>{lr.reason}</span>
+                      </div>
+                      <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80">
+                        <LeaveApprovalProgressStepper
+                          request={lr}
+                          lang={lang}
+                          employees={employees}
+                          units={units}
+                          relationships={relationships}
+                          variant="compact"
+                          isSelfRequest={isOwnLeaveRequest(lr, profile, employees)}
+                        />
                       </div>
                       {lr.createdBy === profile.uid && (lr.status === 'RETURNED' || lr.status === 'SUBMITTED') && (
                         <div className="flex flex-wrap gap-1.5 pt-1">

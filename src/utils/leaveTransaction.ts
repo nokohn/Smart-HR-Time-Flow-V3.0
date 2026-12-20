@@ -1,5 +1,7 @@
 import { apiFetch } from '../services/firestoreService';
+import { isOwnLeaveRequest } from './leaveApprovalWorkflow';
 import type {
+  EmployeeRecord,
   LeaveBalanceRecord,
   LeaveRequestRecord,
   LeaveTypeRecord,
@@ -211,14 +213,15 @@ export async function approveOrRejectLeaveAtomic(params: {
   decision: 'APPROVED' | 'REJECTED' | 'RETURNED';
   leaveTypes: LeaveTypeRecord[];
   leaveBalances: LeaveBalanceRecord[];
+  employees?: EmployeeRecord[];
   reason?: string;
 }): Promise<{ nextStatus: string; nextVersion?: number; balanceDocId?: string; remainingDays?: number }> {
-  const { profile, request, decision, reason } = params;
+  const { profile, request, decision, employees = [], reason } = params;
 
-  if (request.createdBy === profile.uid) {
+  if (isOwnLeaveRequest(request, profile, employees)) {
     throw new LeaveTransactionError(
       'MAKER_CHECKER_VIOLATION',
-      'Maker-checker violation: creator cannot approve or reject own leave request'
+      'Maker-checker violation: no employee may approve, return, or reject their own leave request'
     );
   }
 

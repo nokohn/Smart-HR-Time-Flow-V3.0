@@ -851,6 +851,7 @@ service cloud.firestore {
           (
             userIsLeaveApprover(u, cur.departmentId) &&
             cur.createdBy != request.auth.uid &&
+            cur.employeeId != request.auth.uid &&
             cur.status in ['SUBMITTED', 'IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW'] &&
             req.status in ['IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW', 'APPROVED', 'REJECTED', 'RETURNED'] &&
             req.leaveTypeId == cur.leaveTypeId &&
@@ -860,6 +861,7 @@ service cloud.firestore {
             req.approvedBy == request.auth.uid &&
             (
               req.status != 'APPROVED' || (
+                u.roleTemplate in ['SUPER_ADMIN', 'HR_ADMIN'] &&
                 req.startDate[0:4] == req.endDate[0:4] &&
                 hasCoupledLeaveBalanceDeduction(cur, req)
               )
@@ -1962,6 +1964,107 @@ service cloud.firestore {
             ])
           )
         );
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // EMPLOYEE ACCESS PERMISSIONS (REGISTRY-BACKED USER / ADMIN + HR GOVERNANCE)
+    // =========================================================================
+    function isValidEmployeeAccessPermission(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'employeeId', 'employeeCode', 'fullNameLo',
+          'departmentId', 'accessTier', 'roleTemplate', 'allowedModules',
+          'hrVerificationRequired', 'hrWorkflowScope', 'assignmentSource',
+          'hrVerifiedStatus', 'accountSyncStatus', 'status', 'createdAt',
+          'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'employeeId', 'employeeCode', 'fullNameLo', 'fullNameEn',
+          'departmentId', 'jobPositionTitle', 'positionId', 'linkedUserId', 'email',
+          'accessTier', 'roleTemplate', 'allowedModules', 'departmentScopes', 'canViewSensitive',
+          'hrVerificationRequired', 'hrWorkflowScope', 'assignmentSource',
+          'hrVerifiedStatus', 'hrVerifiedBy', 'hrVerifiedAt', 'accountSyncStatus',
+          'notes', 'status', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.employeeId is string && isValidId(data.employeeId) &&
+        data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 32 &&
+        data.fullNameLo is string && data.fullNameLo.size() >= 1 && data.fullNameLo.size() <= 200 &&
+        (!('fullNameEn' in data) || (data.fullNameEn is string && data.fullNameEn.size() <= 200)) &&
+        (!('jobPositionTitle' in data) || (data.jobPositionTitle is string && data.jobPositionTitle.size() <= 200)) &&
+        (!('positionId' in data) || (data.positionId is string && data.positionId.size() <= 64)) &&
+        (!('linkedUserId' in data) || (data.linkedUserId is string && data.linkedUserId.size() <= 128)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        data.accessTier in ['USER', 'ADMIN'] &&
+        data.roleTemplate in [
+          'SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'PAYROLL_ADMIN',
+          'DOCUMENT_ADMIN', 'PROCUREMENT_ADMIN', 'CONTRACT_ADMIN', 'ASSET_ADMIN',
+          'FLEET_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER', 'AUDITOR', 'EMPLOYEE_USER'
+        ] &&
+        data.allowedModules is list && data.allowedModules.size() <= 25 &&
+        (data.allowedModules.size() == 0 || data.allowedModules[0] is string) &&
+        (!('departmentScopes' in data) || (data.departmentScopes is list && data.departmentScopes.size() <= 20 && (data.departmentScopes.size() == 0 || data.departmentScopes[0] is string))) &&
+        (!('canViewSensitive' in data) || data.canViewSensitive is bool) &&
+        data.hrVerificationRequired is bool &&
+        data.hrWorkflowScope is list && data.hrWorkflowScope.size() <= 12 &&
+        (data.hrWorkflowScope.size() == 0 || data.hrWorkflowScope[0] is string) &&
+        data.assignmentSource in ['POSITION_AUTO', 'MANUAL_OVERRIDE'] &&
+        data.hrVerifiedStatus in ['PENDING_HR', 'HR_VERIFIED'] &&
+        (!('hrVerifiedBy' in data) || (data.hrVerifiedBy is string && data.hrVerifiedBy.size() <= 128)) &&
+        (!('hrVerifiedAt' in data) || (data.hrVerifiedAt is string && data.hrVerifiedAt.size() <= 64)) &&
+        data.accountSyncStatus in ['SYNCED', 'PENDING_ACCOUNT_LINK', 'OUT_OF_SYNC'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        data.status in ['ACTIVE', 'SUSPENDED', 'ARCHIVED'] &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /employee_access_permissions/{permissionId} {
+      allow get: if isAssignedActiveUser() && isValidId(permissionId) && (
+        isSuperAdmin() ||
+        isHrAdmin() ||
+        userRecord().roleTemplate == 'AUDITOR' ||
+        existing().linkedUserId == request.auth.uid ||
+        isDepartmentAdmin(existing().departmentId)
+      );
+      allow list: if isAssignedActiveUser() && (
+        isSuperAdmin() ||
+        isHrAdmin() ||
+        userRecord().roleTemplate == 'AUDITOR' ||
+        resource.data.linkedUserId == request.auth.uid ||
+        isDepartmentAdmin(resource.data.departmentId)
+      );
+      allow create: if isNotAuditor() &&
+        (isSuperAdmin() || isHrAdmin()) &&
+        isValidId(permissionId) &&
+        isValidEmployeeAccessPermission(incoming()) &&
+        incoming().id == permissionId &&
+        incoming().employeeId == permissionId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().version == 1 &&
+        (isSuperAdmin() || incoming().roleTemplate != 'SUPER_ADMIN');
+      allow update: if isNotAuditor() &&
+        (isSuperAdmin() || isHrAdmin()) &&
+        isValidId(permissionId) &&
+        isValidEmployeeAccessPermission(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        (isSuperAdmin() || (existing().roleTemplate != 'SUPER_ADMIN' && incoming().roleTemplate != 'SUPER_ADMIN')) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'employeeCode', 'fullNameLo', 'fullNameEn', 'departmentId', 'jobPositionTitle',
+          'positionId', 'linkedUserId', 'email', 'accessTier', 'roleTemplate',
+          'allowedModules', 'departmentScopes', 'canViewSensitive',
+          'hrVerificationRequired', 'hrWorkflowScope', 'assignmentSource',
+          'hrVerifiedStatus', 'hrVerifiedBy', 'hrVerifiedAt', 'accountSyncStatus',
+          'notes', 'status', 'updatedAt', 'updatedBy', 'version'
+        ]);
       allow delete: if false;
     }
   }

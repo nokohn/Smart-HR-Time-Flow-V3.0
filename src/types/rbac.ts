@@ -15,13 +15,14 @@ export const ROLE_MODULE_MATRIX: Record<RoleTemplate, MainModuleId[]> = {
     'reports',
     'admin',
     'audit',
+    'access-permissions',
     'user-access',
     'security-system',
     'system-settings',
     'approvals',
     'portal'
   ],
-  HR_ADMIN: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'imports', 'reports', 'audit', 'user-access', 'approvals', 'portal'],
+  HR_ADMIN: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'imports', 'reports', 'audit', 'access-permissions', 'user-access', 'approvals', 'portal'],
   DEPARTMENT_ADMIN: [
     'hub',
     'dashboard',
@@ -57,7 +58,7 @@ export const ROLE_MODULE_MATRIX: Record<RoleTemplate, MainModuleId[]> = {
     'approvals',
     'portal'
   ],
-  AUDITOR: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'procurement', 'contracts', 'assets', 'fleet', 'imports', 'reports', 'admin', 'audit', 'user-access', 'security-system', 'portal'],
+  AUDITOR: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'procurement', 'contracts', 'assets', 'fleet', 'imports', 'reports', 'admin', 'audit', 'access-permissions', 'user-access', 'security-system', 'portal'],
   EMPLOYEE_USER: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'portal', 'approvals']
 };
 

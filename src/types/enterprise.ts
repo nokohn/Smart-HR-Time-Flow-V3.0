@@ -56,6 +56,7 @@ export type MainModuleId =
   | 'reports'
   | 'admin'
   | 'audit'
+  | 'access-permissions'
   | 'user-access'
   | 'security-system'
   | 'system-settings'
@@ -672,6 +673,8 @@ export interface LeaveRequestRecord {
   reason: string;
   status: 'DRAFT' | 'SUBMITTED' | 'DEPARTMENT_REVIEW' | 'HR_REVIEW' | 'APPROVED' | 'RETURNED' | 'REJECTED' | 'CANCELLED';
   approvedBy?: string;
+  approvedByUids?: string[];
+  reviewerNotes?: string;
   createdAt: string;
   updatedAt?: string;
   createdBy: string;
@@ -1257,4 +1260,45 @@ export interface UserAccessLogRecord {
   createdAt: string;
   updatedAt?: string;
   createdBy: string;
+}
+
+export type HrVerificationWorkflowKey =
+  | 'LEAVE'
+  | 'TRANSFER'
+  | 'ATTENDANCE_CORRECTION'
+  | 'KPI'
+  | 'BENEFIT'
+  | 'BUSINESS_TRIP';
+
+export interface EmployeeAccessPermissionRecord {
+  id: string;
+  organizationId: string;
+  employeeId: string;
+  employeeCode: string;
+  fullNameLo: string;
+  fullNameEn?: string;
+  departmentId: string;
+  jobPositionTitle?: string;
+  positionId?: string;
+  linkedUserId?: string;
+  email?: string;
+  accessTier: UserCategory;
+  roleTemplate: RoleTemplate;
+  allowedModules: MainModuleId[];
+  departmentScopes: string[];
+  canViewSensitive: boolean;
+  hrVerificationRequired: boolean;
+  hrWorkflowScope: HrVerificationWorkflowKey[];
+  assignmentSource: 'POSITION_AUTO' | 'MANUAL_OVERRIDE';
+  hrVerifiedStatus: 'PENDING_HR' | 'HR_VERIFIED';
+  hrVerifiedBy?: string;
+  hrVerifiedAt?: string;
+  accountSyncStatus: 'SYNCED' | 'PENDING_ACCOUNT_LINK' | 'OUT_OF_SYNC';
+  notes?: string;
+  status: 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED';
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  updatedBy?: string;
+  version: number;
 }

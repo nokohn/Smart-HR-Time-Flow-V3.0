@@ -269,6 +269,7 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
       const autoSyncModules: MainModuleId[] = [
         'personal-profile',
         'audit',
+        'access-permissions',
         'user-access',
         'security-system',
         'system-settings'

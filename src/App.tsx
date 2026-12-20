@@ -35,6 +35,7 @@ import type {
   DepartmentBudgetRecord,
   DeviceSyncLogRecord,
   DocumentRecord,
+  EmployeeAccessPermissionRecord,
   EmployeeAppointment,
   EmployeeKpiTargetRecord,
   EmployeePersonalProfileRecord,
@@ -119,6 +120,11 @@ const SystemSettingsModule = React.lazy(() =>
     default: m.SystemSettingsModule
   }))
 );
+const AccessPermissionsModule = React.lazy(() =>
+  import('./features/governance/AccessPermissionsModule').then((m) => ({
+    default: m.AccessPermissionsModule
+  }))
+);
 
 export default function App() {
   const { i18n, t } = useTranslation();
@@ -191,6 +197,7 @@ export default function App() {
   const [integrationEvents, setIntegrationEvents] = React.useState<IntegrationEventRecord[]>([]);
   const [systemSettings, setSystemSettings] = React.useState<SystemSettingRecord[]>([]);
   const [userAccessLogs, setUserAccessLogs] = React.useState<UserAccessLogRecord[]>([]);
+  const [accessPermissions, setAccessPermissions] = React.useState<EmployeeAccessPermissionRecord[]>([]);
   const [currentSessionId, setCurrentSessionId] = React.useState<string | null>(null);
   const activeSessionRef = React.useRef<{ uid: string; sessionId: string } | null>(null);
   const baselineTokenVersionRef = React.useRef<number | null>(null);
@@ -440,12 +447,22 @@ export default function App() {
         }
         setProfile((prev) => {
           if (!prev) return live;
-          const clampedModules =
-            live.departmentId === 'UNASSIGNED' && live.roleTemplate === 'EMPLOYEE_USER'
-              ? (['hub', 'personal-profile', 'portal'] as MainModuleId[])
-              : live.allowedModules.includes('personal-profile')
-              ? live.allowedModules
-              : ([...live.allowedModules, 'personal-profile'] as MainModuleId[]);
+          const isUnassignedEmp =
+            live.departmentId === 'UNASSIGNED' && live.roleTemplate === 'EMPLOYEE_USER';
+          let clampedModules: MainModuleId[] = isUnassignedEmp
+            ? ['hub', 'personal-profile', 'portal']
+            : [...live.allowedModules];
+          if (!isUnassignedEmp) {
+            if (!clampedModules.includes('personal-profile')) {
+              clampedModules.push('personal-profile');
+            }
+            if (
+              ['SUPER_ADMIN', 'HR_ADMIN', 'AUDITOR'].includes(live.roleTemplate) &&
+              !clampedModules.includes('access-permissions')
+            ) {
+              clampedModules.push('access-permissions');
+            }
+          }
           return {
             ...live,
             allowedModules: clampedModules,
@@ -755,6 +772,13 @@ export default function App() {
           setUserAccessLogs
         )
       );
+      unsubs.push(
+        subscribeScopedCollection<EmployeeAccessPermissionRecord>(
+          'employee_access_permissions',
+          orgScope,
+          setAccessPermissions
+        )
+      );
     } else {
       unsubs.push(
         subscribeScopedCollection<UserAccessLogRecord>(
@@ -763,6 +787,23 @@ export default function App() {
           setUserAccessLogs
         )
       );
+      if (profile.roleTemplate === 'DEPARTMENT_ADMIN') {
+        unsubs.push(
+          subscribeScopedCollection<EmployeeAccessPermissionRecord>(
+            'employee_access_permissions',
+            [where('departmentId', '==', profile.departmentId)],
+            setAccessPermissions
+          )
+        );
+      } else {
+        unsubs.push(
+          subscribeScopedCollection<EmployeeAccessPermissionRecord>(
+            'employee_access_permissions',
+            [where('linkedUserId', '==', profile.uid)],
+            setAccessPermissions
+          )
+        );
+      }
     }
 
     if (isHr || profile.category === 'ADMIN') {
@@ -982,6 +1023,7 @@ export default function App() {
             systemSettings={systemSettings}
             userAccessLogs={userAccessLogs}
             personalProfiles={personalProfiles}
+            accessPermissions={accessPermissions}
           />
         )}
 
@@ -1137,6 +1179,27 @@ export default function App() {
           />
         )}
 
+        {activeModule === 'access-permissions' && (
+          <AccessPermissionsModule
+            profile={profile}
+            lang={lang}
+            selectedDepartment={selectedDepartment}
+            units={units}
+            positions={positions}
+            relationships={relationships}
+            employees={employees}
+            users={users}
+            accessPermissions={accessPermissions}
+            leaveRequests={leaveRequests}
+            leaveTypes={leaveTypes}
+            leaveBalances={leaveBalances}
+            transfers={transfers}
+            businessTrips={businessTrips}
+            kpiCheckins={kpiCheckins}
+            onNavigate={(mod) => setActiveModule(mod)}
+          />
+        )}
+
         {activeModule === 'user-access' && (
           <UserAccessTrackingModule
             profile={profile}
@@ -1177,6 +1240,8 @@ export default function App() {
             lang={lang}
             selectedDepartment={selectedDepartment}
             onNavigate={(m) => setActiveModule(m)}
+            units={units}
+            relationships={relationships}
             employees={employees}
             transfers={transfers}
             leaveRequests={leaveRequests}

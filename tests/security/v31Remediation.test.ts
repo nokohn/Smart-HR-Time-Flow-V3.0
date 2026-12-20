@@ -1003,7 +1003,22 @@ describe('Smart-HR-Time Flow V3.1 — Critical Security, Policy & Workflow Remed
         actor: makeActor({ uid: 'uid-exec-1', roleTemplate: 'EXECUTIVE_USER', departmentId: 'BOD' })
       });
       expect(wfCheck.allowed).toBe(true);
-      expect(wfCheck.nextStatus).toBe('APPROVED');
+      expect(wfCheck.nextStatus).toBe('HR_REVIEW');
+      expect(wfCheck.hrVerificationPending).toBe(true);
+
+      const hrFinalCheck = evaluateWorkflowTransition({
+        module: payload.module as 'LEAVE',
+        recordId: payload.recordId,
+        departmentId: payload.departmentId,
+        currentStatus: wfCheck.nextStatus!,
+        action: payload.action,
+        creatorUid: payload.creatorUid,
+        approvedByUids: wfCheck.nextApprovedByUids,
+        actor: makeActor({ uid: 'uid-hr-final', roleTemplate: 'HR_ADMIN', departmentId: 'HR' })
+      });
+      expect(hrFinalCheck.allowed).toBe(true);
+      expect(hrFinalCheck.nextStatus).toBe('APPROVED');
+      expect(hrFinalCheck.hrVerificationPending).toBe(false);
 
       const nextBal = computeAtomicLeaveBalanceUpdate({
         request: {

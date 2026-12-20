@@ -1,5 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
 import {
   authenticate,
@@ -74,11 +74,24 @@ function asyncHandler<T extends Request = AuthenticatedRequest>(
   };
 }
 
+const authenticatedRateLimitKey = (req: Request): string => {
+  const authReq = req as AuthenticatedRequest;
+  if (authReq.authContext?.uid) {
+    return `uid:${authReq.authContext.uid}`;
+  }
+  return ipKeyGenerator(req.ip || req.socket?.remoteAddress || '127.0.0.1');
+};
+
 const qrVerifyLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: authenticatedRateLimitKey,
+  validate: {
+    forwardedHeader: false,
+    xForwardedForHeader: false
+  },
   message: { valid: false, error: 'Too many QR verification attempts; retry shortly.' }
 });
 
@@ -87,6 +100,11 @@ const exportLimiter = rateLimit({
   max: 20,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: authenticatedRateLimitKey,
+  validate: {
+    forwardedHeader: false,
+    xForwardedForHeader: false
+  },
   message: { error: 'Too many export requests; retry shortly.' }
 });
 

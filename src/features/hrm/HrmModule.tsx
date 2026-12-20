@@ -242,6 +242,7 @@ export const HrmModule: React.FC<{
         profile={profile}
         lang={lang}
         units={props.units}
+        relationships={props.relationships}
         selectedDepartment={props.selectedDepartment}
         employees={employees}
         attendanceEvents={attendanceEvents}

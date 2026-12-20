@@ -38,7 +38,7 @@ const STATUS_MAP: Record<string, { lo: string; en: string }> = {
 
   // Review stages
   DEPARTMENT_REVIEW: { lo: 'ລໍຖ້າພະແນກກວດສອບ', en: 'Department Review' },
-  HR_REVIEW: { lo: 'ລໍຖ້າ HR ກວດສອບ', en: 'HR Review' },
+  HR_REVIEW: { lo: 'ລໍຖ້າ HR ຢັ້ງຢືນ', en: 'Pending HR Verification' },
   FINANCE_REVIEW: { lo: 'ລໍຖ້າການເງິນກວດສອບ', en: 'Finance Review' },
   SUPERVISOR_REVIEW: { lo: 'ລໍຖ້າຫົວໜ້າກວດສອບ', en: 'Supervisor Review' },
   BUDGET_REVIEW: { lo: 'ລໍຖ້າກວດສອບງົບປະມານ', en: 'Budget Review' },
@@ -277,6 +277,7 @@ const MODULE_NAME_MAP: Record<string, { lo: string; en: string }> = {
   reports: { lo: 'ລາຍງານ', en: 'Reports' },
   admin: { lo: 'ຄຸ້ມຄອງລະບົບ', en: 'Admin' },
   audit: { lo: 'ບັນທຶກການກວດສອບ', en: 'Audit Log' },
+  'access-permissions': { lo: 'ກຳນົດສິດນຳໃຊ້', en: 'Access & Permissions' },
   'user-access': { lo: 'ຕິດຕາມຜູ້ເຂົ້າໃຊ້ລະບົບ', en: 'User Access Tracking' },
   'security-system': { lo: 'ລະບົບຄວາມປອດໄພ (Security System)', en: 'Security System' },
   'system-settings': { lo: 'ຕັ້ງຄ່າລະບົບ', en: 'System Settings' },

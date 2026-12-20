@@ -20,6 +20,7 @@ import {
   GraduationCap,
   HeartHandshake,
   Inbox,
+  KeyRound,
   LayoutDashboard,
   LayoutGrid,
   Network,
@@ -134,6 +135,13 @@ export const MAIN_MODULE_ICONS: Record<MainModuleId, ModuleIconMeta> = {
     sidebarBadge: 'bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/25',
     sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
     surfaceBadge: 'bg-gradient-to-br from-[#1E1B4B] to-[#4338CA] text-white shadow-xs',
+    accentText: 'text-[#4338CA] dark:text-indigo-400'
+  },
+  'access-permissions': {
+    icon: KeyRound,
+    sidebarBadge: 'bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/30',
+    sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
+    surfaceBadge: 'bg-gradient-to-br from-[#0B2447] to-[#4338CA] text-white shadow-xs',
     accentText: 'text-[#4338CA] dark:text-indigo-400'
   },
   'user-access': {

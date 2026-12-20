@@ -63,9 +63,24 @@ export interface WorkflowTransitionResult {
   nextApprovedByUids?: string[];
   delegatedByUid?: string;
   escalatedToRole?: string;
+  hrVerificationPending?: boolean;
   error?: string;
   serverTimestampUtc: string;
 }
+
+export const HR_VERIFICATION_MODULES: ReadonlySet<WorkflowModule> = new Set<WorkflowModule>([
+  'LEAVE',
+  'TRANSFER',
+  'ATTENDANCE_CORRECTION',
+  'KPI',
+  'BENEFIT',
+  'BUSINESS_TRIP'
+]);
+
+export const HR_VERIFIER_ROLES: ReadonlySet<string> = new Set<string>([
+  'SUPER_ADMIN',
+  'HR_ADMIN'
+]);
 
 const TERMINAL_STATUSES = new Set([
   'COMPLETED',
@@ -293,6 +308,34 @@ export function evaluateWorkflowTransition(input: WorkflowTransitionInput): Work
       return deny('DUPLICATE_APPROVAL_BLOCKED', 'Actor has already approved this record');
     }
     const nextApprovers = [...existingApprovers, input.actor.uid];
+
+    // Mandatory HR verification gate for HR-related workflows (Leave, Transfer, Attendance Correction, KPI, Benefit, Business Trip)
+    if (HR_VERIFICATION_MODULES.has(input.module) && !HR_VERIFIER_ROLES.has(input.actor.roleTemplate)) {
+      if (input.currentStatus === 'HR_REVIEW') {
+        return deny(
+          'HR_VERIFICATION_REQUIRED',
+          `HR workflow (${input.module}) is awaiting final verification by HR_ADMIN or SUPER_ADMIN`
+        );
+      }
+      recordSecurityEvent({
+        category: 'WORKFLOW',
+        action: `${input.module}_APPROVE_PENDING_HR`,
+        outcome: 'ALLOWED',
+        actorUid: input.actor.uid,
+        departmentId: input.departmentId,
+        detail: `${input.recordId}: ${input.currentStatus} -> HR_REVIEW (awaiting HR confirmation)`
+      });
+      return {
+        allowed: true,
+        code: 'OK',
+        nextStatus: 'HR_REVIEW',
+        nextApprovedByUids: nextApprovers,
+        hrVerificationPending: true,
+        delegatedByUid: hasValidDelegation ? input.delegation?.delegatorUid : undefined,
+        serverTimestampUtc
+      };
+    }
+
     const requiredApprovers = Math.max(1, Math.min(5, Math.round(input.requiredApprovers ?? 1)));
     const nextStatus = nextApprovers.length >= requiredApprovers ? 'APPROVED' : 'IN_REVIEW';
 
@@ -310,6 +353,7 @@ export function evaluateWorkflowTransition(input: WorkflowTransitionInput): Work
       code: 'OK',
       nextStatus,
       nextApprovedByUids: nextApprovers,
+      hrVerificationPending: false,
       delegatedByUid: hasValidDelegation ? input.delegation?.delegatorUid : undefined,
       serverTimestampUtc
     };

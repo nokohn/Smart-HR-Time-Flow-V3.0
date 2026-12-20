@@ -17,7 +17,7 @@ import {
   ModulePieChartCard,
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
-import { OrgHierarchyTree } from '../../components/charts/OrgHierarchyTree';
+import { OrgHierarchyTree, getOrgNodeTheme } from '../../components/charts/OrgHierarchyTree';
 import {
   apiFetch,
   formatDepartmentCode,
@@ -306,9 +306,9 @@ export const OrganizationModule: React.FC<{
         activeId={activeTab}
         onChange={setActiveTab}
         items={[
-          { id: 'departments', label: lang === 'lo' ? 'ພະແນກ & ຫ້ອງການ' : 'Departments & Offices' },
-          { id: 'org-chart', label: lang === 'lo' ? 'ຜັງອົງກອນ & ສາຍລາຍງານ' : 'Organization Chart & Hierarchy' },
-          { id: 'positions', label: lang === 'lo' ? 'ທະບຽນຕຳແໜ່ງງານ' : 'Job Position Registry' }
+          { id: 'departments', label: lang === 'lo' ? 'ພະແນກ & ຫ້ອງການ' : 'Departments & Offices', accent: 'teal' },
+          { id: 'org-chart', label: lang === 'lo' ? 'ຜັງອົງກອນ & ສາຍລາຍງານ' : 'Organization Chart & Hierarchy', accent: 'blue' },
+          { id: 'positions', label: lang === 'lo' ? 'ທະບຽນຕຳແໜ່ງງານ' : 'Job Position Registry', accent: 'amber' }
         ]}
       />
 
@@ -443,8 +443,36 @@ export const OrganizationModule: React.FC<{
             keyExtractor={(r) => r.id}
             emptyTitle={t('common.noData')}
             columns={[
-              { key: 'unit', header: lang === 'lo' ? 'ໜ່ວຍງານ' : 'Unit', render: (r) => <span className="font-mono-tabular font-semibold">{formatDepartmentCode(r.unitId)}</span> },
-              { key: 'parent', header: lang === 'lo' ? 'ລາຍງານຕໍ່' : 'Reports To', render: (r) => <span className="font-mono-tabular">{formatDepartmentCode(r.reportsToUnitId)}</span> },
+              {
+                key: 'unit',
+                header: lang === 'lo' ? 'ໜ່ວຍງານ' : 'Unit',
+                render: (r) => {
+                  const code = formatDepartmentCode(r.unitId);
+                  const unitRec = units.find((u) => u.id === r.unitId || u.code === code);
+                  const theme = getOrgNodeTheme(code, unitRec?.unitType);
+                  return (
+                    <span className="inline-flex items-center gap-2 font-mono-tabular font-semibold text-slate-900 dark:text-slate-100">
+                      <span aria-hidden="true" className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: theme.swatchHex }} />
+                      <span>{code}</span>
+                    </span>
+                  );
+                }
+              },
+              {
+                key: 'parent',
+                header: lang === 'lo' ? 'ລາຍງານຕໍ່' : 'Reports To',
+                render: (r) => {
+                  const code = formatDepartmentCode(r.reportsToUnitId);
+                  const unitRec = units.find((u) => u.id === r.reportsToUnitId || u.code === code);
+                  const theme = getOrgNodeTheme(code, unitRec?.unitType);
+                  return (
+                    <span className="inline-flex items-center gap-2 font-mono-tabular font-medium text-slate-800 dark:text-slate-200">
+                      <span aria-hidden="true" className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: theme.swatchHex }} />
+                      <span>{code}</span>
+                    </span>
+                  );
+                }
+              },
               { key: 'date', header: t('common.effectiveDate'), render: (r) => <span className="font-mono-tabular">{r.effectiveDate}</span> },
               { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.approvalStatus} /> }
             ]}
