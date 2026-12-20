@@ -21,7 +21,9 @@ import {
   type AuthoritativeWorkflowRecord
 } from '../../server/services/workflowRecordLoader.ts';
 import {
+  buildCanonicalDailyAttendanceId,
   commitAtomicGpsAttendance,
+  commitAtomicWebAttendance,
   formatVientianeWorkDate,
   issueDurableQrSession,
   QrStoreUnavailableError,
@@ -36,6 +38,15 @@ import {
   MAX_ZIP_ENTRIES,
   MAX_ZIP_UNCOMPRESSED_BYTES
 } from '../../server/imports/excelParser.ts';
+import {
+  buildAllowedCorsOrigins,
+  isCorsOriginAllowed,
+  resolveTrustProxyHops
+} from '../../server.ts';
+import {
+  isValidIsoTimestamp,
+  isValidTimeHHMM
+} from '../../server/services/domainEngines.ts';
 
 function makeDecodedToken(uid: string, email: string, emailVerified = true): DecodedIdToken {
   const now = Math.floor(Date.now() / 1000);
@@ -301,6 +312,7 @@ describe('Smart-HR-Time Flow V3.2.1 — Security Integrity & Release Gate Remedi
         };
 
         setWorkflowRecordLoaderTestHooks({
+          loadIdempotency: async () => ({ status: 'NOT_FOUND' }),
           loadRecord: async () => ({ status: 'FOUND', record: activeLeaveRecord }),
           loadLeaveBalance: async () => ({
             balance: {
@@ -681,15 +693,15 @@ describe('Smart-HR-Time Flow V3.2.1 — Security Integrity & Release Gate Remedi
   // V321-011: Honest /ready Capabilities & Clean Public Assets
   // =========================================================================
   describe('V321-011: Honest Readiness Reporting & Public Asset Hygiene', () => {
-    it('reports version 3.2.1 and honest capabilities without leaking secrets on /api/v1/ready', async () => {
+    it('reports version 3.2.2 and honest capabilities without leaking secrets on /api/v1/ready', async () => {
       const app = await startTestApp();
       try {
         const health = await reqJson(app.baseUrl, 'GET', '/api/v1/health');
         expect(health.status).toBe(200);
-        expect(health.body.version).toBe('3.2.1');
+        expect(health.body.version).toBe('3.2.2');
 
         const ready = await reqJson(app.baseUrl, 'GET', '/api/v1/ready');
-        expect(ready.body.version).toBe('3.2.1');
+        expect(ready.body.version).toBe('3.2.2');
         expect(ready.body.checks.storageCustomClaims).toBe('NOT_CONFIGURED_STARTER_TIER');
         expect(ready.body.checks.namedDatabaseConfigured).toBe(true);
         expect(['ENABLED', 'DISABLED_STARTER_TIER']).toContain(ready.body.checks.tokenRevocationCheck);
@@ -1048,6 +1060,183 @@ describe('Smart-HR-Time Flow V3.2.1 — Security Integrity & Release Gate Remedi
       } finally {
         await app.close();
       }
+    });
+  });
+
+  // =========================================================================
+  // V3.2.2 Release Hardening Regression Suite
+  // =========================================================================
+  describe('V3.2.2 Release Hardening: Proxy/CORS, Canonical Attendance, Schedule Validation & Client Hygiene', () => {
+    it('defaults TRUST_PROXY_HOPS to 0 and enforces strict HTTPS production CORS allowlist without Host fallback', () => {
+      const prevTrust = process.env.TRUST_PROXY_HOPS;
+      const prevAppUrl = process.env.APP_URL;
+      const prevCors = process.env.ALLOWED_CORS_ORIGINS;
+      try {
+        delete process.env.TRUST_PROXY_HOPS;
+        expect(resolveTrustProxyHops()).toBe(0);
+
+        process.env.APP_URL = 'https://hr.lhse.la';
+        process.env.ALLOWED_CORS_ORIGINS = 'http://insecure.example.com,https://portal.lhse.la';
+        const prodAllowed = buildAllowedCorsOrigins(true);
+        expect(prodAllowed.has('https://hr.lhse.la')).toBe(true);
+        expect(prodAllowed.has('https://portal.lhse.la')).toBe(true);
+        expect(prodAllowed.has('http://insecure.example.com')).toBe(false);
+
+        // Production MUST reject spoofed Host header match when origin is not in allowlist
+        expect(
+          isCorsOriginAllowed('https://evil.example.com', 'evil.example.com', 'https', true)
+        ).toBe(false);
+        expect(
+          isCorsOriginAllowed('https://hr.lhse.la', 'evil.example.com', 'https', true)
+        ).toBe(true);
+      } finally {
+        if (prevTrust === undefined) delete process.env.TRUST_PROXY_HOPS;
+        else process.env.TRUST_PROXY_HOPS = prevTrust;
+        if (prevAppUrl === undefined) delete process.env.APP_URL;
+        else process.env.APP_URL = prevAppUrl;
+        if (prevCors === undefined) delete process.env.ALLOWED_CORS_ORIGINS;
+        else process.env.ALLOWED_CORS_ORIGINS = prevCors;
+      }
+    });
+
+    it('rejects obsolete /api/v1/attendance/qr-verify in production with 410 and unifies canonical daily attendance IDs', async () => {
+      const prevEnv = process.env.NODE_ENV;
+      const app = await startTestApp();
+      try {
+        const hrProfile: TrustedUserRecord = {
+          uid: 'uid-hr-v322',
+          roleTemplate: 'HR_ADMIN',
+          departmentId: 'ADM-FIN',
+          departmentScopes: ['ADM-FIN', 'DEV'],
+          canViewSensitive: true,
+          status: 'ACTIVE',
+          tokenVersion: 1
+        };
+        setAuthTestHooks({
+          verifyToken: async () => makeDecodedToken('uid-hr-v322', 'hr@lhse.la', true),
+          resolveProfile: async (): Promise<ProfileLookupResult> => ({ status: 'FOUND', profile: hrProfile })
+        });
+
+        process.env.NODE_ENV = 'production';
+        const obsolete = await reqJson(app.baseUrl, 'POST', '/api/v1/attendance/qr-verify', {
+          headers: { Authorization: 'Bearer tok-hr' },
+          body: { id: 'qr-1', departmentId: 'DEV', nonce: '12345678', expiresAt: '2026-12-31T00:00:00Z', signature: 'a'.repeat(32) }
+        });
+        expect(obsolete.status).toBe(410);
+        expect(obsolete.body.code).toBe('OBSOLETE_QR_ENDPOINT');
+
+        // Canonical daily ID is identical across WEB, QR, and verified GPS for same employee/date/eventType
+        const id1 = buildCanonicalDailyAttendanceId('emp-dev-1', '2026-06-15', 'CHECK_IN');
+        const id2 = buildCanonicalDailyAttendanceId('emp-dev-1', '2026-06-15', 'CHECK_IN');
+        expect(id1).toBe(id2);
+        expect(id1).toBe('att-daily_emp-dev-1_2026-06-15_CHECK_IN');
+
+        // Web check-in commits atomically with canonical ID
+        setEmployeeIdentityVerifierTestHook(async () => ({ ok: true, employeeDepartmentId: 'DEV' }));
+        setQrDurableStoreTestHook({
+          createSession: async () => ({ ok: true }),
+          getSession: async () => ({ status: 'NOT_FOUND' }),
+          consumeSession: async () => ({ status: 'CONSUMED' }),
+          recordAtomicAttendance: async () => ({ status: 'COMMITTED' })
+        });
+        const webCommit = await commitAtomicWebAttendance({
+          employeeId: 'emp-dev-1',
+          eventType: 'CHECK_IN',
+          actor: {
+            uid: 'uid-emp-dev',
+            email: 'emp@lhse.la',
+            emailVerified: true,
+            roleTemplate: 'EMPLOYEE_USER',
+            departmentId: 'DEV',
+            departmentScopes: ['DEV'],
+            canViewSensitive: false,
+            status: 'ACTIVE',
+            idToken: 'tok-emp',
+            token: makeDecodedToken('uid-emp-dev', 'emp@lhse.la', true)
+          },
+          nowMs: Date.parse('2026-06-15T01:00:00Z')
+        });
+        expect(webCommit.ok).toBe(true);
+        expect(webCommit.attendanceEventId).toBe(id1);
+      } finally {
+        process.env.NODE_ENV = prevEnv;
+        await app.close();
+      }
+    });
+
+    it('rejects impossible HH:MM shift times and malformed/rolled-over ISO timestamps on /api/v1/schedules/calculate', async () => {
+      expect(isValidTimeHHMM('08:00')).toBe(true);
+      expect(isValidTimeHHMM('23:59')).toBe(true);
+      expect(isValidTimeHHMM('25:00')).toBe(false);
+      expect(isValidTimeHHMM('12:99')).toBe(false);
+      expect(isValidIsoTimestamp('2026-06-15T08:00:00Z')).toBe(true);
+      expect(isValidIsoTimestamp('2026-02-31T08:00:00Z')).toBe(false);
+      expect(isValidIsoTimestamp('not-a-date')).toBe(false);
+
+      const app = await startTestApp();
+      try {
+        const empProfile: TrustedUserRecord = {
+          uid: 'uid-emp-sched',
+          roleTemplate: 'EMPLOYEE_USER',
+          departmentId: 'DEV',
+          departmentScopes: ['DEV'],
+          canViewSensitive: false,
+          status: 'ACTIVE',
+          tokenVersion: 1
+        };
+        setAuthTestHooks({
+          verifyToken: async () => makeDecodedToken('uid-emp-sched', 'emp@lhse.la', true),
+          resolveProfile: async (): Promise<ProfileLookupResult> => ({ status: 'FOUND', profile: empProfile })
+        });
+
+        const badTime = await reqJson(app.baseUrl, 'POST', '/api/v1/schedules/calculate', {
+          headers: { Authorization: 'Bearer tok-emp' },
+          body: {
+            shift: { startTime: '25:00', endTime: '17:00', isOvernight: false, breakMinutes: 60, graceMinutes: 10 },
+            workDate: '2026-06-15',
+            checkInIso: '2026-06-15T01:00:00Z',
+            checkOutIso: '2026-06-15T10:00:00Z'
+          }
+        });
+        expect(badTime.status).toBe(400);
+
+        const badDate = await reqJson(app.baseUrl, 'POST', '/api/v1/schedules/calculate', {
+          headers: { Authorization: 'Bearer tok-emp' },
+          body: {
+            shift: { startTime: '08:00', endTime: '17:00', isOvernight: false, breakMinutes: 60, graceMinutes: 10 },
+            workDate: '2026-06-15',
+            checkInIso: '2026-02-31T01:00:00Z',
+            checkOutIso: '2026-06-15T10:00:00Z'
+          }
+        });
+        expect(badDate.status).toBe(400);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('enforces client security hygiene: no localStorage feed persistence, no raw ErrorBoundary exception, no employees[0] fallback or synthetic pin-* IDs', () => {
+      const smartNoticeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/smartNotice.ts'), 'utf8');
+      expect(smartNoticeSrc).not.toContain('window.localStorage.setItem(FEED_STORAGE_KEY');
+
+      const errorBoundarySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/security/ErrorBoundary.tsx'), 'utf8');
+      expect(errorBoundarySrc).not.toContain('{this.state.message}');
+
+      const attSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/features/hrm/AttendanceTimeModule.tsx'), 'utf8');
+      expect(attSrc).not.toContain('|| employees[0]');
+      expect(attSrc).not.toContain('pin-${evt.devicePin}');
+      expect(attSrc).toContain('/api/v1/attendance/web-checkin');
+
+      const payrollSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/features/hrm/PayrollKpiTrainingTravelModule.tsx'), 'utf8');
+      expect(payrollSrc).not.toContain('|| employees[0]');
+
+      const syncRunnerSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useBiometricAutoSyncRunner.ts'), 'utf8');
+      expect(syncRunnerSrc).not.toContain('pin-${evt.devicePin}');
+      expect(syncRunnerSrc).not.toContain('Math.max(res.recordsCommitted, committedCount)');
+
+      const storageRules = fs.readFileSync(path.resolve(process.cwd(), 'storage.rules'), 'utf8');
+      expect(storageRules).toContain("'lhseDeptScopes' in request.auth.token");
+      expect(storageRules).toContain('isValidLhseDept(request.auth.token.lhseDept)');
     });
   });
 });

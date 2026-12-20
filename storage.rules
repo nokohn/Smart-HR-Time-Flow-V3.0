@@ -11,22 +11,31 @@ service firebase.storage {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
-    // V3.2.1 (V321-008): Cloud Storage Rules cannot invoke firestore.get() against a named
+    function isValidLhseDept(dept) {
+      return dept in ['ADM-FIN', 'B-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD'];
+    }
+
+    // V3.2.2: Cloud Storage Rules cannot invoke firestore.get() against a named
     // Firestore database (ai-studio-4708e5cc-40e8-4052-8fc4-ec9d528d2d10).
-    // Fail-closed policy: require verified active LHSE custom claims provisioned via Admin IAM:
-    //   lhseStatus == 'ACTIVE', valid lhseRole, assigned lhseDept != 'UNASSIGNED',
-    //   and numeric lhseTokenVersion >= 1 for revocation rotation.
+    // Fail-closed policy: guard all custom claim keys with 'in' before access,
+    // require lhseStatus == 'ACTIVE', valid lhseRole, official LHSE lhseDept,
+    // and numeric lhseTokenVersion >= 1 for revocation rotation.
     // On Starter Tier where custom claims are not yet provisioned, Storage access remains safely denied.
     function hasActiveLhseClaims() {
       return isVerifiedStaff() &&
+        'lhseStatus' in request.auth.token &&
         request.auth.token.lhseStatus == 'ACTIVE' &&
+        'lhseRole' in request.auth.token &&
         request.auth.token.lhseRole in [
           'SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'PAYROLL_ADMIN',
           'DOCUMENT_ADMIN', 'PROCUREMENT_ADMIN', 'CONTRACT_ADMIN', 'ASSET_ADMIN',
           'FLEET_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER', 'AUDITOR', 'EMPLOYEE_USER'
         ] &&
+        'lhseDept' in request.auth.token &&
         request.auth.token.lhseDept is string &&
         request.auth.token.lhseDept != 'UNASSIGNED' &&
+        isValidLhseDept(request.auth.token.lhseDept) &&
+        'lhseTokenVersion' in request.auth.token &&
         request.auth.token.lhseTokenVersion is number &&
         request.auth.token.lhseTokenVersion >= 1;
     }
@@ -46,7 +55,7 @@ service firebase.storage {
       return hasActiveLhseClaims() && (
         isCrossDeptStorageReader() ||
         request.auth.token.lhseDept == deptId ||
-        (request.auth.token.lhseDeptScopes is list && deptId in request.auth.token.lhseDeptScopes)
+        ('lhseDeptScopes' in request.auth.token && request.auth.token.lhseDeptScopes is list && deptId in request.auth.token.lhseDeptScopes)
       );
     }
 
@@ -56,7 +65,7 @@ service firebase.storage {
         !(request.auth.token.lhseRole in ['AUDITOR', 'EXECUTIVE_USER']) && (
           isCrossDeptStorageAdmin() ||
           request.auth.token.lhseDept == deptId ||
-          (request.auth.token.lhseDeptScopes is list && deptId in request.auth.token.lhseDeptScopes)
+          ('lhseDeptScopes' in request.auth.token && request.auth.token.lhseDeptScopes is list && deptId in request.auth.token.lhseDeptScopes)
         );
     }
 
@@ -72,10 +81,6 @@ service firebase.storage {
         (domain == 'attendance' && request.auth.token.lhseRole in ['HR_ADMIN', 'DEPARTMENT_ADMIN']) ||
         (domain == 'avatars' && !(request.auth.token.lhseRole in ['AUDITOR']))
       );
-    }
-
-    function isValidLhseDept(dept) {
-      return dept in ['ADM-FIN', 'B-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD'];
     }
 
     function isValidDomain(domain) {

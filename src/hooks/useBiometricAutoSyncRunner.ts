@@ -25,6 +25,7 @@ import {
   useBiometricAutoSyncState
 } from '../utils/biometricAutoSyncStore';
 import { dispatchSmartNotice } from '../utils/smartNotice';
+import { isLocalBridgeUrl, pullLocalK50AttLog } from '../utils/zktecoLanBridge';
 
 interface SyncApiResponse {
   status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
@@ -127,27 +128,83 @@ export function useBiometricAutoSyncRunner(params: {
         .filter(Boolean)
         .slice(0, 2000);
 
-      const res = await apiFetch<SyncApiResponse>('/api/v1/attendance/devices/sync', activeProfile, {
-        method: 'POST',
-        body: JSON.stringify({
-          deviceId: device.id,
-          departmentId: device.departmentId || activeProfile.departmentId || 'ADM-FIN',
-          deviceIdentifier: device.deviceIdentifier,
-          deviceModel: device.model,
-          modality,
-          connectionStatus: device.connectionStatus,
-          gatewayEndpoint: device.gatewayEndpoint || '',
-          syncTrigger: 'SCHEDULED',
-          retryCount: 0,
-          maxRetries: 3,
-          forceOverride: false,
-          existingIdempotencyKeys: existingKeys
-        })
-      });
+      let res: SyncApiResponse;
+      if (isLocalBridgeUrl(device.gatewayEndpoint)) {
+        const bridgeStartedAt = new Date().toISOString();
+        const pull = await pullLocalK50AttLog(device.gatewayEndpoint || '');
+        const bridgeCompletedAt = new Date().toISOString();
+        if (!pull.ok) {
+          res = {
+            status: 'FAILED',
+            recordsFetched: 0,
+            recordsCommitted: 0,
+            duplicatesSkipped: 0,
+            nextRetryCount: 0,
+            biometricTemplatesCollected: 0,
+            errorCode: 'LOCAL_BRIDGE_UNREACHABLE',
+            errorMessage: pull.error || 'Office PC K50 bridge (127.0.0.1) is not running.',
+            parsedEvents: [],
+            startedAt: bridgeStartedAt,
+            completedAt: bridgeCompletedAt,
+            latencyMs: pull.latencyMs
+          };
+        } else if (!pull.rawBatchText.trim()) {
+          res = {
+            status: 'SUCCESS',
+            recordsFetched: 0,
+            recordsCommitted: 0,
+            duplicatesSkipped: 0,
+            nextRetryCount: 0,
+            biometricTemplatesCollected: 0,
+            parsedEvents: [],
+            startedAt: bridgeStartedAt,
+            completedAt: bridgeCompletedAt,
+            latencyMs: pull.latencyMs
+          };
+        } else {
+          res = await apiFetch<SyncApiResponse>('/api/v1/attendance/devices/sync', activeProfile, {
+            method: 'POST',
+            body: JSON.stringify({
+              deviceId: device.id,
+              departmentId: device.departmentId || activeProfile.departmentId || 'ADM-FIN',
+              deviceIdentifier: device.deviceIdentifier,
+              deviceModel: device.model,
+              modality,
+              connectionStatus: device.connectionStatus,
+              gatewayEndpoint: '',
+              syncTrigger: 'SCHEDULED',
+              retryCount: 0,
+              maxRetries: 3,
+              forceOverride: false,
+              rawBatchText: pull.rawBatchText,
+              existingIdempotencyKeys: existingKeys
+            })
+          });
+        }
+      } else {
+        res = await apiFetch<SyncApiResponse>('/api/v1/attendance/devices/sync', activeProfile, {
+          method: 'POST',
+          body: JSON.stringify({
+            deviceId: device.id,
+            departmentId: device.departmentId || activeProfile.departmentId || 'ADM-FIN',
+            deviceIdentifier: device.deviceIdentifier,
+            deviceModel: device.model,
+            modality,
+            connectionStatus: device.connectionStatus,
+            gatewayEndpoint: device.gatewayEndpoint || '',
+            syncTrigger: 'SCHEDULED',
+            retryCount: 0,
+            maxRetries: 3,
+            forceOverride: false,
+            existingIdempotencyKeys: existingKeys
+          })
+        });
+      }
 
       const nowIso = new Date().toISOString();
       const existingKeySet = new Set(existingKeys);
       let committedCount = 0;
+      let unmatchedSkipped = 0;
 
       if (res.parsedEvents && res.parsedEvents.length > 0) {
         const emps = employeesRef.current;
@@ -159,7 +216,6 @@ export function useBiometricAutoSyncRunner(params: {
             evt.timestampIso
           );
           if (existingKeySet.has(idempKey)) continue;
-          existingKeySet.add(idempKey);
 
           const matchedEmp = emps.find(
             (e) =>
@@ -167,14 +223,18 @@ export function useBiometricAutoSyncRunner(params: {
               e.sourceRefNo === evt.devicePin ||
               e.id === evt.devicePin
           );
-          const empId = matchedEmp?.id || `pin-${evt.devicePin}`;
+          if (!matchedEmp) {
+            unmatchedSkipped += 1;
+            continue;
+          }
+          existingKeySet.add(idempKey);
           const attId = `att-${idempKey.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 56)}`;
 
           await saveScopedDoc('attendance_events', attId, {
             id: attId,
             organizationId: 'LHSE',
-            departmentId: matchedEmp?.departmentId || device.departmentId || activeProfile.departmentId,
-            employeeId: empId,
+            departmentId: matchedEmp.departmentId,
+            employeeId: matchedEmp.id,
             eventType: evt.eventType,
             sourceMethod: 'ZKTECO_K50',
             eventTimestamp: evt.timestampIso,
@@ -190,6 +250,22 @@ export function useBiometricAutoSyncRunner(params: {
         }
       }
 
+      const effectiveStatus =
+        res.status === 'FAILED'
+          ? 'FAILED'
+          : unmatchedSkipped > 0 && committedCount === 0 && res.duplicatesSkipped === 0
+            ? 'FAILED'
+            : unmatchedSkipped > 0
+              ? 'PARTIAL'
+              : res.status;
+      const effectiveErrorCode =
+        res.errorCode || (unmatchedSkipped > 0 ? 'UNMATCHED_DEVICE_PINS' : undefined);
+      const effectiveErrorMessage =
+        res.errorMessage ||
+        (unmatchedSkipped > 0
+          ? `${unmatchedSkipped} device punch(es) skipped: PIN did not match any active LHSE employee record.`
+          : undefined);
+
       const logId = `synclog-auto-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const logPayload: Record<string, unknown> = {
         id: logId,
@@ -200,9 +276,9 @@ export function useBiometricAutoSyncRunner(params: {
         deviceModel: device.model,
         modality,
         syncTrigger: 'SCHEDULED',
-        status: res.status,
+        status: effectiveStatus,
         recordsFetched: res.recordsFetched,
-        recordsCommitted: Math.max(res.recordsCommitted, committedCount),
+        recordsCommitted: committedCount,
         duplicatesSkipped: res.duplicatesSkipped,
         retryCount: res.nextRetryCount,
         maxRetries: 3,
@@ -213,35 +289,35 @@ export function useBiometricAutoSyncRunner(params: {
         createdAt: nowIso,
         createdBy: activeProfile.uid
       };
-      if (res.errorCode) logPayload.errorCode = res.errorCode;
-      if (res.errorMessage) logPayload.errorMessage = res.errorMessage.slice(0, 480);
+      if (effectiveErrorCode) logPayload.errorCode = effectiveErrorCode;
+      if (effectiveErrorMessage) logPayload.errorMessage = effectiveErrorMessage.slice(0, 480);
 
       await saveScopedDoc('device_sync_logs', logId, logPayload);
 
       await updateScopedDoc('devices', device.id, {
         lastSyncAt: res.completedAt || nowIso,
-        lastSyncStatus: res.status === 'SUCCESS' ? 'SUCCESS' : 'FAILED',
-        lastSyncError: res.errorMessage ? res.errorMessage.slice(0, 480) : ''
+        lastSyncStatus: effectiveStatus === 'FAILED' ? 'FAILED' : 'SUCCESS',
+        lastSyncError: effectiveErrorMessage ? effectiveErrorMessage.slice(0, 480) : ''
       });
 
-      const finalCommitted = Math.max(res.recordsCommitted, committedCount);
+      const finalCommitted = committedCount;
       await writeAuditLog(
         activeProfile,
         'DEVICE_AUTO_SYNC',
         'DEVICE_SYNC_LOG',
         logId,
-        res.status === 'SUCCESS' ? 'SUCCESS' : 'FAILED',
-        `${device.deviceIdentifier} (${modality}) AUTO -> ${res.status} (${finalCommitted} committed)`,
+        effectiveStatus === 'FAILED' ? 'FAILED' : 'SUCCESS',
+        `${device.deviceIdentifier} (${modality}) AUTO -> ${effectiveStatus} (${finalCommitted} committed, ${unmatchedSkipped} unmatched skipped)`,
         device.departmentId || activeProfile.departmentId
       );
 
       updateBiometricAutoSyncState((prev) => {
         const prevDev = prev.byDevice[device.id] || { consecutiveFailures: 0 };
-        const succeeded = res.status === 'SUCCESS';
+        const succeeded = effectiveStatus === 'SUCCESS' || effectiveStatus === 'PARTIAL';
         return {
           ...prev,
           lastCycleAt: res.completedAt || nowIso,
-          lastCycleSummary: `${device.deviceIdentifier}: ${res.status} (+${finalCommitted})`,
+          lastCycleSummary: `${device.deviceIdentifier}: ${effectiveStatus} (+${finalCommitted})`,
           totalAutoCycles: prev.totalAutoCycles + 1,
           totalAutoCommitted: prev.totalAutoCommitted + finalCommitted,
           byDevice: {
@@ -249,9 +325,9 @@ export function useBiometricAutoSyncRunner(params: {
             [device.id]: {
               syncing: false,
               lastAttemptMs: Date.now(),
-              lastOutcome: res.status,
+              lastOutcome: effectiveStatus,
               lastCommitted: finalCommitted,
-              lastError: succeeded ? undefined : res.errorMessage || res.errorCode,
+              lastError: succeeded ? undefined : effectiveErrorMessage || effectiveErrorCode,
               consecutiveFailures: succeeded ? 0 : prevDev.consecutiveFailures + 1,
               cooldownUntilMs: undefined
             }

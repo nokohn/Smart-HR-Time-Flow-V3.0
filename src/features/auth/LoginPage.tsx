@@ -40,14 +40,14 @@ export const LoginPage: React.FC<{
 
   return (
     <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 flex flex-col justify-between p-4 sm:p-8">
-      <div className="flex items-center justify-between max-w-5xl w-full mx-auto">
-        <div className="flex items-center gap-2.5 text-[#0B2447] dark:text-slate-100">
-          <LhseLogo size={34} className="rounded-full bg-white shadow-xs" />
-          <span className="font-bold text-base tracking-tight whitespace-nowrap">
+      <div className="flex flex-wrap items-center justify-between gap-3 max-w-5xl w-full mx-auto">
+        <div className="flex items-center gap-2.5 min-w-0 text-[#0B2447] dark:text-slate-100">
+          <LhseLogo size={34} className="rounded-full bg-white shadow-xs shrink-0" />
+          <span className="font-bold text-sm sm:text-base tracking-tight leading-tight break-words">
             {t('app.name')}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Button variant="outline" size="sm" onClick={onToggleLang}>
             <Globe className="w-4 h-4" />
             <span>{lang === 'lo' ? 'ພາສາລາວ' : 'English'}</span>

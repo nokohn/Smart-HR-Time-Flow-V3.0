@@ -1,17 +1,23 @@
 import React from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
   Cpu,
+  Download,
   Eye,
   Fingerprint,
+  Laptop,
   Plus,
   RefreshCw,
   RotateCcw,
   ScanFace,
   Settings2,
   ShieldCheck,
-  Upload
+  Terminal,
+  Upload,
+  Wifi
 } from 'lucide-react';
 import {
   Button,
@@ -46,6 +52,20 @@ import {
   FINGERPRINT_DEVICE_PRESETS,
   parseSyncScheduleMinutes
 } from '../../utils/biometricAutoSync';
+import {
+  buildK50DiagnosticCommand,
+  buildLocalBridgeEndpoint,
+  buildWindowsK50BridgeScript,
+  isLocalBridgeUrl,
+  isValidBridgeLoopbackPort,
+  isValidIpv4Address,
+  isValidTcpPort,
+  probeLocalK50Bridge,
+  pullLocalK50AttLog,
+  sanitizeDeviceIdentifier,
+  triggerScriptDownload,
+  type LocalBridgeHealthResult
+} from '../../utils/zktecoLanBridge';
 
 interface SyncApiResponse {
   status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
@@ -137,6 +157,19 @@ export const DeviceSyncLogViewer: React.FC<{
   const [devStatus, setDevStatus] = React.useState<AttendanceDeviceRecord['connectionStatus']>('ONLINE');
   const [devSchedule, setDevSchedule] = React.useState('Every 5m');
   const [devAutoSyncEnabled, setDevAutoSyncEnabled] = React.useState(true);
+
+  // Office PC Local LAN Bridge (ZKTeco K50) Setup & Connect Modal
+  const [k50WizardOpen, setK50WizardOpen] = React.useState(false);
+  const [k50Ip, setK50Ip] = React.useState('192.168.1.201');
+  const [k50Port, setK50Port] = React.useState('4370');
+  const [k50BridgePort, setK50BridgePort] = React.useState('4371');
+  const [k50DeviceId, setK50DeviceId] = React.useState('ZK-K50-LHSE-01');
+  const [k50DeptId, setK50DeptId] = React.useState(profile.departmentId || 'ADM-FIN');
+  const [k50Schedule, setK50Schedule] = React.useState('Every 5m');
+  const [k50Probing, setK50Probing] = React.useState(false);
+  const [k50Saving, setK50Saving] = React.useState(false);
+  const [k50Health, setK50Health] = React.useState<LocalBridgeHealthResult | null>(null);
+  const [copiedCmdKey, setCopiedCmdKey] = React.useState<string | null>(null);
 
   const sortedLogs = React.useMemo(
     () =>
@@ -298,40 +331,104 @@ export const DeviceSyncLogViewer: React.FC<{
         parentLog?.modality ||
         (device.model.toLowerCase().includes('face') ? 'FACE_RECOGNITION' : 'FINGERPRINT');
 
-      const res = await apiFetch<SyncApiResponse>('/api/v1/attendance/devices/sync', profile, {
-        method: 'POST',
-        body: JSON.stringify({
-          deviceId: device.id,
-          departmentId: device.departmentId || profile.departmentId || 'ADM-FIN',
-          deviceIdentifier: device.deviceIdentifier,
-          deviceModel: device.model,
-          modality,
-          connectionStatus: device.connectionStatus,
-          gatewayEndpoint: device.gatewayEndpoint || '',
-          syncTrigger,
-          retryCount: parentLog?.retryCount || 0,
-          maxRetries: parentLog?.maxRetries || 3,
-          forceOverride: Boolean(forceOverride),
-          rawBatchText: rawBatchText?.trim() || undefined,
-          existingIdempotencyKeys: existingEventKeys.slice(0, 2000)
-        })
-      });
+      let res: SyncApiResponse;
+      if (!rawBatchText?.trim() && isLocalBridgeUrl(device.gatewayEndpoint)) {
+        const bridgeStartedAt = new Date().toISOString();
+        const pull = await pullLocalK50AttLog(device.gatewayEndpoint || '');
+        const bridgeCompletedAt = new Date().toISOString();
+        if (!pull.ok) {
+          res = {
+            status: 'FAILED',
+            recordsFetched: 0,
+            recordsCommitted: 0,
+            duplicatesSkipped: 0,
+            nextRetryCount: syncTrigger === 'MANUAL_RETRY' ? (parentLog?.retryCount || 0) + 1 : 0,
+            biometricTemplatesCollected: 0,
+            errorCode: 'LOCAL_BRIDGE_UNREACHABLE',
+            errorMessage:
+              pull.error ||
+              (lang === 'lo'
+                ? 'ບໍ່ສາມາດເຊື່ອມຕໍ່ຕົວເຊື່ອມຕໍ່ K50 ໃນຄອມຫ້ອງການ (127.0.0.1) ໄດ້ ກະລຸນາເປີດ LHSE-K50-Bridge.ps1 ກ່ອນ.'
+                : 'Cannot reach Office PC K50 bridge (127.0.0.1). Please run LHSE-K50-Bridge.ps1 first.'),
+            parsedEvents: [],
+            startedAt: bridgeStartedAt,
+            completedAt: bridgeCompletedAt,
+            latencyMs: pull.latencyMs
+          };
+        } else if (!pull.rawBatchText.trim()) {
+          res = {
+            status: 'SUCCESS',
+            recordsFetched: 0,
+            recordsCommitted: 0,
+            duplicatesSkipped: 0,
+            nextRetryCount: parentLog?.retryCount || 0,
+            biometricTemplatesCollected: 0,
+            parsedEvents: [],
+            startedAt: bridgeStartedAt,
+            completedAt: bridgeCompletedAt,
+            latencyMs: pull.latencyMs
+          };
+        } else {
+          res = await apiFetch<SyncApiResponse>('/api/v1/attendance/devices/sync', profile, {
+            method: 'POST',
+            body: JSON.stringify({
+              deviceId: device.id,
+              departmentId: device.departmentId || profile.departmentId || 'ADM-FIN',
+              deviceIdentifier: device.deviceIdentifier,
+              deviceModel: device.model,
+              modality,
+              connectionStatus: device.connectionStatus,
+              gatewayEndpoint: '',
+              syncTrigger,
+              retryCount: parentLog?.retryCount || 0,
+              maxRetries: parentLog?.maxRetries || 3,
+              forceOverride: Boolean(forceOverride),
+              rawBatchText: pull.rawBatchText,
+              existingIdempotencyKeys: existingEventKeys.slice(0, 2000)
+            })
+          });
+        }
+      } else {
+        res = await apiFetch<SyncApiResponse>('/api/v1/attendance/devices/sync', profile, {
+          method: 'POST',
+          body: JSON.stringify({
+            deviceId: device.id,
+            departmentId: device.departmentId || profile.departmentId || 'ADM-FIN',
+            deviceIdentifier: device.deviceIdentifier,
+            deviceModel: device.model,
+            modality,
+            connectionStatus: device.connectionStatus,
+            gatewayEndpoint: device.gatewayEndpoint || '',
+            syncTrigger,
+            retryCount: parentLog?.retryCount || 0,
+            maxRetries: parentLog?.maxRetries || 3,
+            forceOverride: Boolean(forceOverride),
+            rawBatchText: rawBatchText?.trim() || undefined,
+            existingIdempotencyKeys: existingEventKeys.slice(0, 2000)
+          })
+        });
+      }
 
       const now = new Date().toISOString();
 
       // Commit any newly parsed punch events from gateway/buffered batch (zero biometric templates!)
+      let committedCount = 0;
+      let unmatchedSkipped = 0;
       if (res.parsedEvents && res.parsedEvents.length > 0) {
         for (const evt of res.parsedEvents) {
           const matchedEmp =
             employees.find((e) => e.employeeCode === evt.devicePin || e.sourceRefNo === evt.devicePin || e.id === evt.devicePin);
-          const empId = matchedEmp?.id || `pin-${evt.devicePin}`;
+          if (!matchedEmp) {
+            unmatchedSkipped += 1;
+            continue;
+          }
           const idempKey = `${evt.devicePin}_${evt.workDate}_${evt.eventType}_${evt.timestampIso}`;
           const attId = `att-${idempKey.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 56)}`;
           await saveScopedDoc('attendance_events', attId, {
             id: attId,
             organizationId: 'LHSE',
-            departmentId: matchedEmp?.departmentId || device.departmentId || profile.departmentId,
-            employeeId: empId,
+            departmentId: matchedEmp.departmentId,
+            employeeId: matchedEmp.id,
             eventType: evt.eventType,
             sourceMethod: 'ZKTECO_K50',
             eventTimestamp: evt.timestampIso,
@@ -342,8 +439,25 @@ export const DeviceSyncLogViewer: React.FC<{
             createdAt: now,
             createdBy: profile.uid
           });
+          committedCount += 1;
         }
       }
+
+      const effectiveStatus =
+        res.status === 'FAILED'
+          ? 'FAILED'
+          : unmatchedSkipped > 0 && committedCount === 0 && res.duplicatesSkipped === 0
+            ? 'FAILED'
+            : unmatchedSkipped > 0
+              ? 'PARTIAL'
+              : res.status;
+      const effectiveErrorCode =
+        res.errorCode || (unmatchedSkipped > 0 ? 'UNMATCHED_DEVICE_PINS' : undefined);
+      const effectiveErrorMessage =
+        res.errorMessage ||
+        (unmatchedSkipped > 0
+          ? `${unmatchedSkipped} punch row(s) skipped because device PIN did not match an active LHSE employee record.`
+          : undefined);
 
       // Create new real-time sync log document in Firestore
       const newLogId = `dsync-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -356,9 +470,9 @@ export const DeviceSyncLogViewer: React.FC<{
         deviceModel: device.model,
         modality,
         syncTrigger,
-        status: res.status,
+        status: effectiveStatus,
         recordsFetched: res.recordsFetched,
-        recordsCommitted: res.recordsCommitted,
+        recordsCommitted: committedCount,
         duplicatesSkipped: res.duplicatesSkipped,
         retryCount: res.nextRetryCount,
         maxRetries: parentLog?.maxRetries || 3,
@@ -369,8 +483,8 @@ export const DeviceSyncLogViewer: React.FC<{
         createdAt: now,
         createdBy: profile.uid
       };
-      if (res.errorCode) newLog.errorCode = res.errorCode;
-      if (res.errorMessage) newLog.errorMessage = res.errorMessage;
+      if (effectiveErrorCode) newLog.errorCode = effectiveErrorCode;
+      if (effectiveErrorMessage) newLog.errorMessage = effectiveErrorMessage.slice(0, 480);
       if (parentLog) {
         newLog.parentLogId = parentLog.id;
         newLog.retriedByUid = profile.uid;
@@ -382,16 +496,16 @@ export const DeviceSyncLogViewer: React.FC<{
       // Update parent log retry metadata if this was a retry of an existing failed log
       if (parentLog) {
         const parentUpdate: Record<string, unknown> = {
-          status: res.status === 'SUCCESS' ? 'SUCCESS' : res.status,
+          status: effectiveStatus,
           retryCount: res.nextRetryCount,
           retriedByUid: profile.uid,
           retriedAt: now,
           completedAt: res.completedAt,
           latencyMs: res.latencyMs
         };
-        if (res.status === 'SUCCESS') {
+        if (effectiveStatus === 'SUCCESS' || effectiveStatus === 'PARTIAL') {
           parentUpdate.recordsFetched = Math.max(parentLog.recordsFetched || 0, res.recordsFetched);
-          parentUpdate.recordsCommitted = (parentLog.recordsCommitted || 0) + res.recordsCommitted;
+          parentUpdate.recordsCommitted = (parentLog.recordsCommitted || 0) + committedCount;
           parentUpdate.duplicatesSkipped = (parentLog.duplicatesSkipped || 0) + res.duplicatesSkipped;
         } else if (res.errorCode) {
           parentUpdate.errorCode = res.errorCode;
@@ -473,6 +587,188 @@ export const DeviceSyncLogViewer: React.FC<{
     }
   };
 
+  const openK50OfficeWizard = () => {
+    const existingK50 = devices.find(
+      (d) =>
+        d.model.toLowerCase().includes('k50') ||
+        isLocalBridgeUrl(d.gatewayEndpoint)
+    );
+    if (existingK50) {
+      setK50DeviceId(existingK50.deviceIdentifier || 'ZK-K50-LHSE-01');
+      setK50DeptId(existingK50.departmentId || profile.departmentId || 'ADM-FIN');
+      if (existingK50.gatewayEndpoint && isLocalBridgeUrl(existingK50.gatewayEndpoint)) {
+        try {
+          const u = new URL(existingK50.gatewayEndpoint);
+          if (u.port) setK50BridgePort(u.port);
+        } catch {
+          // keep default bridge port
+        }
+      }
+    } else {
+      setK50DeviceId(`ZK-K50-LHSE-${String(devices.length + 1).padStart(2, '0')}`);
+      setK50DeptId(profile.departmentId || 'ADM-FIN');
+    }
+    setK50Health(null);
+    setK50WizardOpen(true);
+  };
+
+  const parsedK50Port = Number(k50Port);
+  const parsedBridgePort = Number(k50BridgePort);
+  const k50IpValid = isValidIpv4Address(k50Ip);
+  const k50PortValid = isValidTcpPort(parsedK50Port);
+  const k50BridgePortValid = isValidBridgeLoopbackPort(parsedBridgePort);
+  const k50ConfigValid = k50IpValid && k50PortValid && k50BridgePortValid;
+  const k50BridgeEndpoint = buildLocalBridgeEndpoint(k50BridgePortValid ? parsedBridgePort : 4371);
+  const k50RunCommand = 'powershell -ExecutionPolicy Bypass -File "$HOME\\Downloads\\LHSE-K50-Bridge.ps1"';
+  const k50DiagCommand = k50IpValid && k50PortValid ? buildK50DiagnosticCommand(k50Ip, parsedK50Port) : '';
+
+  const handleCopySnippet = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCmdKey(key);
+      window.setTimeout(() => setCopiedCmdKey((prev) => (prev === key ? null : prev)), 2000);
+      pushToast('success', lang === 'lo' ? 'ຄັດລອກຄຳສັ່ງແລ້ວ' : 'Command copied');
+    } catch {
+      pushToast('error', lang === 'lo' ? 'ບໍ່ສາມາດຄັດລອກອັດຕະໂນມັດໄດ້' : 'Unable to copy to clipboard');
+    }
+  };
+
+  const handleSaveK50AndDownloadBridge = async () => {
+    if (!canManageHr || !k50ConfigValid) return;
+    setK50Saving(true);
+    try {
+      const safeDevId = sanitizeDeviceIdentifier(k50DeviceId);
+      const existing = devices.find(
+        (d) =>
+          d.deviceIdentifier.toLowerCase() === safeDevId.toLowerCase() ||
+          isLocalBridgeUrl(d.gatewayEndpoint)
+      );
+      const now = new Date().toISOString();
+      const idSlug =
+        existing?.id ||
+        `dev-${safeDevId.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}-${Date.now().toString().slice(-4)}`;
+
+      const payload: Record<string, unknown> = {
+        id: idSlug,
+        organizationId: 'LHSE',
+        departmentId: k50DeptId,
+        deviceIdentifier: safeDevId,
+        model: 'ZKTeco K50',
+        modality: 'FINGERPRINT',
+        gatewayEndpoint: k50BridgeEndpoint,
+        firmwareVersion: existing?.firmwareVersion || 'ZKTeco K50 TCP 4370 (Office LAN Bridge)',
+        protocol: `Office PC LAN Bridge (${k50Ip.trim()}:${parsedK50Port})`,
+        connectionStatus: 'ONLINE',
+        syncSchedule: k50Schedule,
+        autoSyncEnabled: k50Schedule !== 'Manual',
+        lastSyncStatus: existing?.lastSyncStatus || 'PENDING',
+        createdAt: existing?.createdAt || now,
+        createdBy: existing?.createdBy || profile.uid,
+        version: (existing?.version || 0) + 1
+      };
+      if (existing?.lastSyncAt) payload.lastSyncAt = existing.lastSyncAt;
+      if (existing?.lastSyncError) payload.lastSyncError = existing.lastSyncError;
+
+      await saveScopedDoc('devices', idSlug, payload);
+      await writeAuditLog(
+        profile,
+        existing ? 'DEVICE_UPDATED' : 'DEVICE_REGISTERED',
+        'ATTENDANCE_DEVICE',
+        idSlug,
+        'SUCCESS',
+        `${safeDevId} (ZKTeco K50 Office LAN Bridge ${k50Ip.trim()}:${parsedK50Port})`,
+        k50DeptId
+      );
+
+      const script = buildWindowsK50BridgeScript({
+        ip: k50Ip.trim(),
+        port: parsedK50Port,
+        bridgePort: parsedBridgePort,
+        deviceIdentifier: safeDevId,
+        allowedOrigin: window.location.origin
+      });
+      triggerScriptDownload('LHSE-K50-Bridge.ps1', script);
+      pushToast(
+        'success',
+        lang === 'lo'
+          ? 'ບັນທຶກເຄື່ອງ ZKTeco K50 ແລະ ດາວໂຫຼດຕົວເຊື່ອມຕໍ່ LHSE-K50-Bridge.ps1 ສຳເລັດແລ້ວ'
+          : 'Saved ZKTeco K50 terminal and downloaded LHSE-K50-Bridge.ps1'
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error
+          ? err.message
+          : lang === 'lo'
+          ? 'ບໍ່ສາມາດບັນທຶກການຕັ້ງຄ່າເຄື່ອງ K50 ໄດ້'
+          : 'Failed to save ZKTeco K50 terminal'
+      );
+    } finally {
+      setK50Saving(false);
+    }
+  };
+
+  const handleProbeK50Bridge = async () => {
+    if (!k50BridgePortValid) return;
+    setK50Probing(true);
+    try {
+      const result = await probeLocalK50Bridge(k50BridgeEndpoint);
+      setK50Health(result);
+      if (result.reachable && result.tcpOk) {
+        pushToast(
+          'success',
+          lang === 'lo'
+            ? `ເຊື່ອມຕໍ່ K50 (${result.ip}:${result.port}) ສຳເລັດ (${result.latencyMs ?? 0}ms)`
+            : `Connected to K50 (${result.ip}:${result.port}) in ${result.latencyMs ?? 0}ms`
+        );
+      } else if (result.reachable && !result.tcpOk) {
+        pushToast(
+          'error',
+          lang === 'lo'
+            ? `ຕົວເຊື່ອມຕໍ່ໃນຄອມພ້ອມແລ້ວ ແຕ່ຍັງຕິດຕໍ່ TCP ${result.ip}:${result.port} ບໍ່ໄດ້`
+            : `Office bridge is running, but K50 TCP ${result.ip}:${result.port} did not respond`
+        );
+      } else {
+        pushToast(
+          'error',
+          lang === 'lo'
+            ? 'ຍັງບໍ່ພົບ LHSE-K50-Bridge.ps1 ເປີດຢູ່ໃນຄອມພິວເຕີນີ້'
+            : 'LHSE-K50-Bridge.ps1 is not running on this PC yet'
+        );
+      }
+    } finally {
+      setK50Probing(false);
+    }
+  };
+
+  const handleSyncFromK50BridgeNow = async () => {
+    const safeDevId = sanitizeDeviceIdentifier(k50DeviceId);
+    const targetDevice: AttendanceDeviceRecord =
+      devices.find(
+        (d) =>
+          d.deviceIdentifier.toLowerCase() === safeDevId.toLowerCase() ||
+          isLocalBridgeUrl(d.gatewayEndpoint)
+      ) || {
+        id: `dev-${safeDevId.toLowerCase()}`,
+        organizationId: 'LHSE',
+        departmentId: k50DeptId,
+        deviceIdentifier: safeDevId,
+        model: 'ZKTeco K50',
+        modality: 'FINGERPRINT',
+        gatewayEndpoint: k50BridgeEndpoint,
+        connectionStatus: 'ONLINE',
+        syncSchedule: k50Schedule,
+        autoSyncEnabled: k50Schedule !== 'Manual',
+        createdAt: new Date().toISOString(),
+        createdBy: profile.uid,
+        version: 1
+      };
+    await executeDeviceSync({
+      device: targetDevice,
+      syncTrigger: 'MANUAL_SYNC'
+    });
+  };
+
   return (
     <section
       id={id}
@@ -516,6 +812,14 @@ export const DeviceSyncLogViewer: React.FC<{
             </Button>
           )}
           {canManageHr && (
+            <Button size="sm" variant="outline" onClick={openK50OfficeWizard}>
+              <Laptop className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'lo' ? 'ເຊື່ອມຕໍ່ K50 ຈາກຄອມຫ້ອງການ' : 'Connect Office K50'}
+              </span>
+            </Button>
+          )}
+          {canManageHr && (
             <Button size="sm" onClick={() => openRegisterDevice()}>
               <Plus className="w-3.5 h-3.5" />
               <span>
@@ -544,9 +848,15 @@ export const DeviceSyncLogViewer: React.FC<{
                 : 'No biometric or face-recognition terminals registered yet.'}
             </span>
             {canManageHr && (
-              <Button size="sm" variant="outline" onClick={() => openRegisterDevice()}>
-                <Plus className="w-3.5 h-3.5" /> {lang === 'lo' ? 'ລົງທະບຽນອຸປະກອນ' : 'Register Terminal'}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" onClick={openK50OfficeWizard}>
+                  <Laptop className="w-3.5 h-3.5" />{' '}
+                  {lang === 'lo' ? 'ເຊື່ອມຕໍ່ K50 ຈາກຄອມຫ້ອງການ' : 'Connect Office K50'}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => openRegisterDevice()}>
+                  <Plus className="w-3.5 h-3.5" /> {lang === 'lo' ? 'ລົງທະບຽນອຸປະກອນ' : 'Register Terminal'}
+                </Button>
+              </div>
             )}
           </div>
         ) : (
@@ -1048,6 +1358,246 @@ export const DeviceSyncLogViewer: React.FC<{
             <Button type="submit">{lang === 'lo' ? 'ບັນທຶກ' : 'Save Terminal'}</Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Office PC ZKTeco K50 Local LAN Bridge Setup & Live Connect Modal */}
+      <Modal
+        open={k50WizardOpen}
+        onClose={() => setK50WizardOpen(false)}
+        title={
+          lang === 'lo'
+            ? 'ເຊື່ອມຕໍ່ເຄື່ອງສະແກນ ZKTeco K50 ຈາກຄອມພິວເຕີຫ້ອງການ'
+            : 'Connect Office ZKTeco K50 via Local LAN Bridge'
+        }
+      >
+        <div className="space-y-5">
+          {/* Step 1: Configure K50 LAN IP & Register Device */}
+          <div className="space-y-3">
+            <div className="space-y-0.5">
+              <h4 className="text-sm font-bold text-slate-950 dark:text-white">
+                <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400 mr-1.5">01.</span>
+                {lang === 'lo' ? 'ປ້ອນ IP ເຄື່ອງ K50 ແລະ ດາວໂຫຼດຕົວເຊື່ອມຕໍ່' : 'Enter K50 LAN IP & Download Bridge'}
+              </h4>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {lang === 'lo'
+                  ? 'ລະບົບຈະລົງທະບຽນເຄື່ອງ ZKTeco K50 ໄວ້ໃນແອັບ ແລະ ສ້າງໄຟລ໌ PowerShell ສຳລັບເປີດເທິງຄອມຫ້ອງການໂດຍບໍ່ຕ້ອງຕິດຕັ້ງໂປຣແກຣມເພີ່ມ.'
+                  : 'Registers the ZKTeco K50 terminal and downloads a zero-install Windows PowerShell bridge scoped strictly to this office PC (127.0.0.1).'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Input
+                label={lang === 'lo' ? 'IP ຂອງເຄື່ອງ K50 *' : 'K50 LAN IP Address *'}
+                value={k50Ip}
+                onChange={(e) => setK50Ip(e.target.value)}
+                placeholder="192.168.1.201"
+                error={
+                  k50Ip && !k50IpValid
+                    ? lang === 'lo'
+                      ? 'ຮູບແບບ IPv4 ບໍ່ຖືກຕ້ອງ (ເຊັ່ນ 192.168.1.201)'
+                      : 'Enter a valid IPv4 address (e.g. 192.168.1.201)'
+                    : undefined
+                }
+              />
+              <Input
+                label={lang === 'lo' ? 'TCP Port ຂອງ K50 *' : 'K50 TCP Port *'}
+                value={k50Port}
+                onChange={(e) => setK50Port(e.target.value.replace(/[^0-9]/g, ''))}
+                placeholder="4370"
+                error={
+                  k50Port && !k50PortValid
+                    ? lang === 'lo'
+                      ? 'Port ຕ້ອງຢູ່ລະຫວ່າງ 1–65535'
+                      : 'Port must be 1–65535'
+                    : undefined
+                }
+              />
+              <Input
+                label={lang === 'lo' ? 'Local Bridge Port' : 'Local Bridge Port'}
+                value={k50BridgePort}
+                onChange={(e) => setK50BridgePort(e.target.value.replace(/[^0-9]/g, ''))}
+                placeholder="4371"
+                error={
+                  k50BridgePort && !k50BridgePortValid
+                    ? lang === 'lo'
+                      ? 'ຕ້ອງຢູ່ລະຫວ່າງ 1024–65535'
+                      : 'Must be 1024–65535'
+                    : undefined
+                }
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Input
+                label={lang === 'lo' ? 'ລະຫັດອຸປະກອນ' : 'Device ID'}
+                value={k50DeviceId}
+                onChange={(e) => setK50DeviceId(e.target.value)}
+                placeholder="ZK-K50-LHSE-01"
+              />
+              <Select
+                label={lang === 'lo' ? 'ພະແນກຮັບຜິດຊອບ' : 'Department'}
+                value={k50DeptId}
+                onChange={(e) => setK50DeptId(e.target.value)}
+                options={
+                  units.length > 0
+                    ? units.map((u) => ({
+                        value: u.departmentId || u.id,
+                        label: `${u.code} — ${lang === 'en' ? u.nameEn || u.nameLo : u.nameLo}`
+                      }))
+                    : [{ value: profile.departmentId || 'ADM-FIN', label: formatDepartmentCode(profile.departmentId || 'ADM-FIN') }]
+                }
+              />
+              <Select
+                label={lang === 'lo' ? 'ຮອບຊິງຄ໌ອັດຕະໂນມັດ' : 'Auto-Sync Interval'}
+                value={k50Schedule}
+                onChange={(e) => setK50Schedule(e.target.value)}
+                options={AUTO_SYNC_SCHEDULE_OPTIONS.map((o) => ({
+                  value: o.value,
+                  label: lang === 'lo' ? o.labelLo : o.labelEn
+                }))}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button
+                type="button"
+                disabled={!k50ConfigValid || k50Saving}
+                onClick={handleSaveK50AndDownloadBridge}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>
+                  {k50Saving
+                    ? lang === 'lo'
+                      ? 'ກຳລັງບັນທຶກ...'
+                      : 'Saving...'
+                    : lang === 'lo'
+                    ? 'ບັນທຶກອຸປະກອນ & ດາວໂຫຼດ LHSE-K50-Bridge.ps1'
+                    : 'Save Device & Download LHSE-K50-Bridge.ps1'}
+                </span>
+              </Button>
+            </div>
+          </div>
+
+          {/* Step 2: Run on Office PC PowerShell */}
+          <div className="space-y-2.5 border-t border-slate-200 dark:border-slate-800 pt-4">
+            <h4 className="text-sm font-bold text-slate-950 dark:text-white">
+              <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400 mr-1.5">02.</span>
+              {lang === 'lo' ? 'ເປີດ PowerShell ເທິງຄອມຫ້ອງການແລ້ວວາງຄຳສັ່ງນີ້' : 'Run in Windows PowerShell on this Office PC'}
+            </h4>
+            <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2">
+              <code className="text-xs font-mono-tabular text-slate-800 dark:text-slate-200 break-all">
+                {k50RunCommand}
+              </code>
+              <button
+                type="button"
+                onClick={() => handleCopySnippet('run', k50RunCommand)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold text-[#0755AD] dark:text-sky-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+              >
+                {copiedCmdKey === 'run' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedCmdKey === 'run' ? (lang === 'lo' ? 'ແລ້ວ' : 'Copied') : (lang === 'lo' ? 'ຄັດລອກ' : 'Copy')}</span>
+              </button>
+            </div>
+
+            {k50DiagCommand && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 px-3 py-1.5">
+                <div className="min-w-0 flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                  <Terminal className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate font-mono-tabular">{k50DiagCommand}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCopySnippet('diag', k50DiagCommand)}
+                  className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-[#0755AD] dark:hover:text-sky-400 shrink-0 cursor-pointer"
+                >
+                  {copiedCmdKey === 'diag' ? (lang === 'lo' ? 'ຄັດລອກແລ້ວ' : 'Copied') : (lang === 'lo' ? 'ຄັດລອກ Ping/TCP' : 'Copy Ping/TCP')}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Step 3: Live Connection Test & Sync Now */}
+          <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4">
+            <h4 className="text-sm font-bold text-slate-950 dark:text-white">
+              <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400 mr-1.5">03.</span>
+              {lang === 'lo' ? 'ທົດສອບການເຊື່ອມຕໍ່ & ດຶງຂໍ້ມູນເຂົ້າລະບົບ' : 'Test Connection & Pull Attendance Data'}
+            </h4>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!k50BridgePortValid || k50Probing}
+                onClick={handleProbeK50Bridge}
+              >
+                <Wifi className={`w-3.5 h-3.5 ${k50Probing ? 'animate-pulse' : ''}`} />
+                <span>
+                  {k50Probing
+                    ? lang === 'lo'
+                      ? 'ກຳລັງທົດສອບ...'
+                      : 'Testing...'
+                    : lang === 'lo'
+                    ? 'ທົດສອບ Ping & TCP 4370'
+                    : 'Test Ping & TCP Connection'}
+                </span>
+              </Button>
+              <Button
+                type="button"
+                disabled={!k50ConfigValid || busyKey !== null}
+                onClick={handleSyncFromK50BridgeNow}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${busyKey !== null ? 'animate-spin' : ''}`} />
+                <span>
+                  {lang === 'lo' ? 'ດຶງຂໍ້ມູນຈາກ K50 ດຽວນີ້' : 'Pull & Sync K50 Now'}
+                </span>
+              </Button>
+            </div>
+
+            {k50Health && (
+              <div
+                className={`p-3 rounded-md border text-xs space-y-1.5 ${
+                  k50Health.reachable && k50Health.tcpOk
+                    ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                    : 'border-amber-200 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tabular font-semibold">
+                  <span>
+                    {lang === 'lo' ? 'Bridge ຄອມຫ້ອງການ:' : 'PC Bridge:'}{' '}
+                    {k50Health.reachable ? 'OK (127.0.0.1)' : 'OFFLINE'}
+                  </span>
+                  <span>·</span>
+                  <span>Ping: {k50Health.pingOk ? 'OK' : 'NO REPLY'}</span>
+                  <span>·</span>
+                  <span>
+                    TCP {k50Health.port ?? parsedK50Port}: {k50Health.tcpOk ? 'OPEN' : 'UNREACHABLE'}
+                  </span>
+                  {typeof k50Health.latencyMs === 'number' && (
+                    <>
+                      <span>·</span>
+                      <span>{k50Health.latencyMs}ms</span>
+                    </>
+                  )}
+                </div>
+                {k50Health.error && <p className="text-xs">{k50Health.error}</p>}
+              </div>
+            )}
+
+            <div className="text-xs text-slate-600 dark:text-slate-400 flex items-start gap-2 pt-1">
+              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#15966B]" />
+              <span>
+                {lang === 'lo'
+                  ? 'ຄວາມປອດໄພ: ຕົວເຊື່ອມຕໍ່ເປີດສະເພາະ 127.0.0.1 ໃນຄອມນີ້ເທົ່ານັ້ນ, ບໍ່ເກັບລະຫັດຜ່ານ/Token ໃນໄຟລ໌ ແລະ ດຶງສະເພາະ PIN + ເວລາເຂົ້າ-ອອກວຽກ.'
+                  : 'Security: The bridge listens strictly on 127.0.0.1, requires no stored credentials or API keys, and reads only employee PINs and punch timestamps.'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
+            <Button variant="outline" type="button" onClick={() => setK50WizardOpen(false)}>
+              {lang === 'lo' ? 'ປິດ' : 'Close'}
+            </Button>
+          </div>
+        </div>
       </Modal>
 
       {/* Diagnostic & Buffered Retry Inspection Modal */}

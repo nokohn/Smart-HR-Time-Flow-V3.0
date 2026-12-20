@@ -219,7 +219,11 @@ export const AttendanceTimeModule: React.FC<{
     }
   };
 
-  const selfEmp = employees.find((e) => e.linkedUserId === profile.uid || e.email === profile.email) || employees[0];
+  const selfEmp = employees.find(
+    (e) =>
+      e.linkedUserId === profile.uid ||
+      (Boolean(profile.email) && Boolean(e.email) && e.email!.toLowerCase() === profile.email.toLowerCase())
+  );
   const recordedAttendanceIdsRef = React.useRef<Set<string>>(new Set());
 
   const resolveSafeDepartmentId = (deptId?: string) => {
@@ -227,50 +231,83 @@ export const AttendanceTimeModule: React.FC<{
     return candidate.length >= 2 ? candidate : 'ADM-FIN';
   };
 
-  const toSafeAttendanceDocId = (rawKey: string) =>
-    `att-${rawKey.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 120)}`;
+  const getVientianeWorkDate = (now = new Date()) =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Vientiane',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(now);
 
   const handleWebClock = async (eventType: 'CHECK_IN' | 'CHECK_OUT') => {
     if (isReadOnlyUnassigned) {
       pushToast('error', isLo ? 'ບັນຊີລໍຖ້າກຳນົດພະແນກ (Read-Only): ບໍ່ສາມາດລົງເວລາໄດ້ເທື່ອ' : 'Read-only onboarding account: administrator must assign an LHSE department first');
       return;
     }
-    const workDate = new Date().toISOString().slice(0, 10);
-    const empId = selfEmp?.id || profile.uid;
-    const idempotencyKey = `${empId}_${workDate}_${eventType}`;
-    const docId = toSafeAttendanceDocId(idempotencyKey);
-    let existing = attendanceEvents.some((a) => a.id === docId) || recordedAttendanceIdsRef.current.has(docId);
+    if (!selfEmp) {
+      pushToast(
+        'error',
+        isLo
+          ? 'ບໍ່ພົບຂໍ້ມູນທະບຽນພະນັກງານທີ່ເຊື່ອມໂຍງກັບບັນຊີນີ້: ກະລຸນາແຈ້ງຝ່າຍບຸກຄະລາກອນ'
+          : 'No linked LHSE employee registry record found for this account; please contact HR.'
+      );
+      return;
+    }
+    const workDate = getVientianeWorkDate();
+    const empId = selfEmp.id;
+    const canonicalDocId = `att-daily_${empId.replace(/[^a-zA-Z0-9_\-]/g, '_')}_${workDate}_${eventType}`;
+    let existing = attendanceEvents.some(
+      (a) => a.id === canonicalDocId || (a.employeeId === empId && a.workDate === workDate && a.eventType === eventType)
+    ) || recordedAttendanceIdsRef.current.has(canonicalDocId);
     if (!existing) {
       const serverToday = await fetchMyWorkDateAttendanceEvents(profile.uid, workDate);
-      existing = serverToday.some((a) => a.id === docId);
+      existing = serverToday.some(
+        (a) => a.id === canonicalDocId || (a.employeeId === empId && a.workDate === workDate && a.eventType === eventType)
+      );
     }
     if (existing) {
-      recordedAttendanceIdsRef.current.add(docId);
+      recordedAttendanceIdsRef.current.add(canonicalDocId);
       pushToast('info', isLo ? `ມີການບັນທຶກ ${translateDomainEnum(eventType, lang)} ຊ້ຳສຳລັບວັນທີ ${workDate} ແລ້ວ` : `Duplicate ${eventType} already recorded for ${workDate}`);
       return;
     }
-    recordedAttendanceIdsRef.current.add(docId);
-    const now = new Date().toISOString();
+    recordedAttendanceIdsRef.current.add(canonicalDocId);
     try {
-      await saveScopedDoc('attendance_events', docId, {
-        id: docId,
-        organizationId: 'LHSE',
-        departmentId: resolveSafeDepartmentId(),
-        employeeId: empId,
-        eventType,
-        sourceMethod: 'WEB',
-        eventTimestamp: now,
-        workDate,
-        attendanceStatus: 'PRESENT',
-        idempotencyKey,
-        createdAt: now,
-        createdBy: profile.uid
+      const res = await apiFetch<{
+        valid: boolean;
+        code?: string;
+        error?: string;
+        workDate?: string;
+        attendanceEventId?: string;
+      }>('/api/v1/attendance/web-checkin', profile, {
+        method: 'POST',
+        body: JSON.stringify({
+          employeeId: empId,
+          eventType
+        })
       });
-      await writeAuditLog(profile, `WEB_${eventType}`, 'ATTENDANCE', docId, 'SUCCESS', workDate);
+      if (!res.valid) {
+        recordedAttendanceIdsRef.current.delete(canonicalDocId);
+        if (res.code === 'ATTENDANCE_DUPLICATE') {
+          recordedAttendanceIdsRef.current.add(canonicalDocId);
+          pushToast('info', isLo ? `ມີການບັນທຶກ ${translateDomainEnum(eventType, lang)} ຊ້ຳສຳລັບວັນທີ ${res.workDate || workDate} ແລ້ວ` : res.error || `Duplicate ${eventType} already recorded`);
+          return;
+        }
+        pushToast('error', res.error || (isLo ? 'ບັນທຶກການລົງເວລາບໍ່ສຳເລັດ' : 'Failed to record attendance'));
+        return;
+      }
+      if (res.attendanceEventId) {
+        recordedAttendanceIdsRef.current.add(res.attendanceEventId);
+      }
       pushToast('success', isLo ? `ບັນທຶກ ${translateDomainEnum(eventType, lang)} ສຳເລັດແລ້ວ` : `${eventType} recorded`);
     } catch (err) {
-      recordedAttendanceIdsRef.current.delete(docId);
-      pushToast('error', err instanceof Error ? err.message : isLo ? 'ບັນທຶກການລົງເວລາບໍ່ສຳເລັດ' : 'Failed to record attendance');
+      recordedAttendanceIdsRef.current.delete(canonicalDocId);
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('ATTENDANCE_DUPLICATE') || msg.toLowerCase().includes('already recorded')) {
+        recordedAttendanceIdsRef.current.add(canonicalDocId);
+        pushToast('info', isLo ? `ມີການບັນທຶກ ${translateDomainEnum(eventType, lang)} ຊ້ຳສຳລັບວັນທີ ${workDate} ແລ້ວ` : msg);
+        return;
+      }
+      pushToast('error', msg || (isLo ? 'ບັນທຶກການລົງເວລາບໍ່ສຳເລັດ' : 'Failed to record attendance'));
     }
   };
 
@@ -603,6 +640,7 @@ export const AttendanceTimeModule: React.FC<{
       const existingAttIds = new Set(attendanceEvents.map((e) => e.id));
       let committed = 0;
       let dupSkipped = 0;
+      let unmatchedSkipped = 0;
 
       for (const evt of parsed.events) {
         const key = `${evt.devicePin}_${evt.workDate}_${evt.eventType}_${evt.timestampIso}`;
@@ -611,17 +649,21 @@ export const AttendanceTimeModule: React.FC<{
           dupSkipped++;
           continue;
         }
-        existingKeys.add(key);
-        existingAttIds.add(attId);
-        recordedAttendanceIdsRef.current.add(attId);
         const matchedEmp = employees.find(
           (e) => e.employeeCode === evt.devicePin || e.sourceRefNo === evt.devicePin || e.id === evt.devicePin
         );
+        if (!matchedEmp) {
+          unmatchedSkipped++;
+          continue;
+        }
+        existingKeys.add(key);
+        existingAttIds.add(attId);
+        recordedAttendanceIdsRef.current.add(attId);
         await saveScopedDoc('attendance_events', attId, {
           id: attId,
           organizationId: 'LHSE',
-          departmentId: resolveSafeDepartmentId(matchedEmp?.departmentId),
-          employeeId: matchedEmp?.id || `pin-${evt.devicePin}`,
+          departmentId: matchedEmp.departmentId,
+          employeeId: matchedEmp.id,
           eventType: evt.eventType,
           sourceMethod: 'USB_IMPORT',
           eventTimestamp: evt.timestampIso,
@@ -637,6 +679,12 @@ export const AttendanceTimeModule: React.FC<{
 
       const now = new Date().toISOString();
       const syncId = `dsync-usb-${Date.now()}`;
+      const usbSyncStatus =
+        parsed.events.length === 0 || (committed === 0 && dupSkipped === 0 && unmatchedSkipped > 0)
+          ? 'FAILED'
+          : unmatchedSkipped > 0
+            ? 'PARTIAL'
+            : 'SUCCESS';
       if (canManageHr) {
         const usbSyncPayload: Record<string, unknown> = {
           id: syncId,
@@ -647,7 +695,7 @@ export const AttendanceTimeModule: React.FC<{
           deviceModel: devices[0]?.model || 'ZKTeco K50',
           modality: 'USB_FALLBACK',
           syncTrigger: 'USB_FALLBACK',
-          status: parsed.events.length > 0 ? 'SUCCESS' : 'FAILED',
+          status: usbSyncStatus,
           recordsFetched: parsed.events.length,
           recordsCommitted: committed,
           duplicatesSkipped: dupSkipped,
@@ -663,12 +711,20 @@ export const AttendanceTimeModule: React.FC<{
         if (parsed.events.length === 0) {
           usbSyncPayload.errorCode = 'EMPTY_USB_FILE';
           usbSyncPayload.errorMessage = `No valid attendance rows found in ${file.name}`;
+        } else if (unmatchedSkipped > 0) {
+          usbSyncPayload.errorCode = 'UNMATCHED_DEVICE_PINS';
+          usbSyncPayload.errorMessage = `${unmatchedSkipped} punch row(s) skipped because device PIN did not match an active LHSE employee record.`;
         }
         await saveScopedDoc('device_sync_logs', syncId, usbSyncPayload);
       }
 
       setUsbSummary({ totalParsed: parsed.totalParsed ?? parsed.count, sampleCount: committed });
-      pushToast('success', isLo ? `ອ່ານຂໍ້ມູນ USB ສຳເລັດ ${parsed.events.length} ແຖວ (ບັນທຶກໃໝ່ ${committed}, ຂ້າມຊ້ຳ ${dupSkipped})` : `Parsed ${parsed.events.length} ZKTeco USB rows (${committed} committed, ${dupSkipped} duplicates skipped)`);
+      pushToast(
+        unmatchedSkipped > 0 ? 'info' : 'success',
+        isLo
+          ? `ອ່ານຂໍ້ມູນ USB ສຳເລັດ ${parsed.events.length} ແຖວ (ບັນທຶກໃໝ່ ${committed}, ຂ້າມຊ້ຳ ${dupSkipped}, PIN ບໍ່ກົງທະບຽນ ${unmatchedSkipped})`
+          : `Parsed ${parsed.events.length} ZKTeco USB rows (${committed} committed, ${dupSkipped} duplicates, ${unmatchedSkipped} unmatched PINs skipped)`
+      );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : isLo ? 'ອ່ານໄຟລ໌ USB ບໍ່ສຳເລັດ' : 'USB log parse failed');
     }
@@ -702,6 +758,16 @@ export const AttendanceTimeModule: React.FC<{
   const handleSaveShift = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageHr) return;
+    const hhmmRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!hhmmRegex.test(sStart.trim()) || !hhmmRegex.test(sEnd.trim())) {
+      pushToast(
+        'error',
+        isLo
+          ? 'ເວລາເຂົ້າ/ອອກກະບໍ່ຖືກຕ້ອງ (ຕ້ອງເປັນຮູບແບບ 00:00 ຫາ 23:59)'
+          : 'Invalid shift start/end time (must be valid HH:MM from 00:00 to 23:59)'
+      );
+      return;
+    }
     const id = `sh-${Date.now()}`;
     await saveScopedDoc('shift_templates', id, {
       id,
@@ -710,8 +776,8 @@ export const AttendanceTimeModule: React.FC<{
       code: sCode.trim(),
       nameLo: sNameLo.trim(),
       nameEn: sNameLo.trim(),
-      startTime: sStart,
-      endTime: sEnd,
+      startTime: sStart.trim(),
+      endTime: sEnd.trim(),
       isOvernight: sOvernight,
       breakMinutes: Number(sBreak) || 0,
       graceMinutes: Number(sGrace) || 0,

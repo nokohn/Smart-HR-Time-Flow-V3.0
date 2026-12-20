@@ -116,6 +116,13 @@ export interface DurableQrStoreAdapter {
     auditFields: Record<string, unknown>;
     idToken?: string;
   }) => Promise<{ status: 'COMMITTED' | 'CONFLICT' | 'DUPLICATE' | 'FORBIDDEN' | 'UNAVAILABLE'; error?: string }>;
+  recordAtomicAttendance?: (params: {
+    attendanceDocId: string;
+    attendanceFields: Record<string, unknown>;
+    auditLogId: string;
+    auditFields: Record<string, unknown>;
+    idToken?: string;
+  }) => Promise<{ status: 'COMMITTED' | 'DUPLICATE' | 'FORBIDDEN' | 'UNAVAILABLE'; error?: string }>;
 }
 
 const MAX_ACTIVE_SESSIONS = 2000;
@@ -124,8 +131,9 @@ const consumedNonces = new Map<string, number>(); // key `${id}:${nonce}` -> exp
 
 type EmployeeIdentityVerifier = (
   employeeId: string,
-  actor: AuthenticatedContext
-) => Promise<{ ok: boolean; error?: string }>;
+  actor: AuthenticatedContext,
+  options?: { allowKioskDelegation?: boolean; sessionDepartmentId?: string; sessionOfficeId?: string }
+) => Promise<{ ok: boolean; error?: string; employeeDepartmentId?: string }>;
 
 let durableStoreTestHook: DurableQrStoreAdapter | null = null;
 let employeeIdentityVerifierTestHook: EmployeeIdentityVerifier | null = null;
@@ -144,28 +152,32 @@ export function setEmployeeIdentityVerifierTestHook(verifier: EmployeeIdentityVe
   employeeIdentityVerifierTestHook = verifier;
 }
 
+const INACTIVE_EMPLOYMENT_STATUSES = new Set(['TERMINATED', 'RESIGNED', 'RETIRED', 'SUSPENDED', 'INACTIVE', 'ARCHIVED']);
+
 /**
- * V3.2.1 (V321-003): Prevents standard users from forging QR/GPS check-ins on behalf of another employeeId.
- * - HR/Super/Department Admins may record kiosk attendance for staff within authorized departments.
- * - Self check-in with employeeId === actor.uid is allowed directly.
- * - Self check-in with a distinct employee document ID is verified against Firestore `employees/{employeeId}`
- *   to confirm `linkedUserId === actor.uid` or matching verified email.
+ * V3.2.2 (322-02): Verifies active linked employee identity & department BEFORE any attendance write.
+ * - Never grants blind admin bypass across arbitrary employee IDs.
+ * - Self check-in requires either employeeId === actor.uid (with assigned dept) OR an active
+ *   Firestore `employees/{employeeId}` record linked to actor.uid / verified email.
+ * - Delegated attendance for another employee is permitted ONLY for explicitly scoped QR kiosk
+ *   delegation by SUPER_ADMIN / HR_ADMIN / DEPARTMENT_ADMIN within authorized department scope.
  */
 export async function verifyAttendanceEmployeeIdentity(
   employeeId: string,
-  actor: AuthenticatedContext
-): Promise<{ ok: boolean; error?: string }> {
+  actor: AuthenticatedContext,
+  options?: { allowKioskDelegation?: boolean; sessionDepartmentId?: string; sessionOfficeId?: string }
+): Promise<{ ok: boolean; error?: string; employeeDepartmentId?: string }> {
   if (employeeIdentityVerifierTestHook) {
-    return employeeIdentityVerifierTestHook(employeeId, actor);
+    return employeeIdentityVerifierTestHook(employeeId, actor, options);
   }
   if (!employeeId || !/^[a-zA-Z0-9_\-]{1,128}$/.test(employeeId)) {
     return { ok: false, error: 'Invalid employee identifier' };
   }
-  if (['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(actor.roleTemplate)) {
-    return { ok: true };
+  if (!actor.departmentId || actor.departmentId === 'UNASSIGNED' || actor.status !== 'ACTIVE') {
+    return { ok: false, error: 'Active assigned LHSE department required before recording attendance' };
   }
   if (employeeId === actor.uid) {
-    return { ok: true };
+    return { ok: true, employeeDepartmentId: actor.departmentId };
   }
   if (!actor.idToken) {
     return { ok: false, error: 'Employee identity cannot be verified without caller token' };
@@ -185,20 +197,56 @@ export async function verifyAttendanceEmployeeIdentity(
       signal: controller.signal
     });
     if (!res.ok) {
-      return { ok: false, error: 'Cannot record attendance for another employee identity' };
+      return { ok: false, error: 'Cannot verify target employee record for attendance check-in' };
     }
     const json = (await res.json()) as { fields?: Record<string, any> };
     const f = decodeFirestoreDocumentFields(json.fields);
+    const empStatus = String(f.employmentStatus || f.status || 'ACTIVE').trim().toUpperCase();
+    const accountStatus = String(f.accountStatus || 'ACTIVE').trim().toUpperCase();
+    if (INACTIVE_EMPLOYMENT_STATUSES.has(empStatus) || INACTIVE_EMPLOYMENT_STATUSES.has(accountStatus)) {
+      return { ok: false, error: 'Target employee record is not active for attendance recording' };
+    }
+
+    const empDept = typeof f.departmentId === 'string' ? f.departmentId.trim() : '';
+    if (!empDept || empDept === 'UNASSIGNED') {
+      return { ok: false, error: 'Target employee does not have an assigned LHSE department' };
+    }
+
     const linkedUid = typeof f.linkedUserId === 'string' ? f.linkedUserId.trim() : '';
     const empEmail = typeof f.email === 'string' ? f.email.trim().toLowerCase() : '';
     const actorEmail = (actor.email || '').trim().toLowerCase();
     const isOwner =
       (linkedUid && linkedUid === actor.uid) ||
       (empEmail && actorEmail && empEmail === actorEmail);
-    if (!isOwner) {
+
+    if (isOwner) {
+      const ownerDeptMatches =
+        empDept === actor.departmentId ||
+        actor.departmentScopes.includes(empDept) ||
+        ['SUPER_ADMIN', 'HR_ADMIN'].includes(actor.roleTemplate);
+      if (!ownerDeptMatches) {
+        return { ok: false, error: 'Linked employee department does not match active account scope' };
+      }
+      return { ok: true, employeeDepartmentId: empDept };
+    }
+
+    // Delegated recording for another employee is strictly restricted to explicit QR kiosk delegation
+    const canDelegateKiosk =
+      Boolean(options?.allowKioskDelegation) &&
+      ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(actor.roleTemplate) &&
+      authorizeDepartment(empDept, actor);
+
+    if (!canDelegateKiosk) {
       return { ok: false, error: 'Employee identity mismatch: cannot record attendance for another employee' };
     }
-    return { ok: true };
+    if (
+      options?.sessionDepartmentId &&
+      options.sessionOfficeId !== 'VTE-HQ' &&
+      empDept !== options.sessionDepartmentId
+    ) {
+      return { ok: false, error: 'Delegated employee department does not match QR kiosk department scope' };
+    }
+    return { ok: true, employeeDepartmentId: empDept };
   } catch {
     return { ok: false, error: 'Unable to verify employee identity for attendance check-in' };
   } finally {
@@ -207,7 +255,7 @@ export async function verifyAttendanceEmployeeIdentity(
 }
 
 /**
- * V3.2.1 (V321-003): Authoritative Asia/Vientiane (UTC+7) YYYY-MM-DD work date derivation.
+ * V3.2.1 / V3.2.2 (322-02): Authoritative Asia/Vientiane (UTC+7) YYYY-MM-DD work date derivation.
  * Prevents midnight UTC vs Vientiane (+7h) date drift on attendance records.
  */
 export function formatVientianeWorkDate(nowMs: number = Date.now()): string {
@@ -221,7 +269,24 @@ export function formatVientianeWorkDate(nowMs: number = Date.now()): string {
 }
 
 function toSafeAttendanceDocId(rawKey: string): string {
-  return `att-${rawKey.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 116)}`;
+  const clean = rawKey.replace(/[^a-zA-Z0-9_\-]/g, '_');
+  if (clean.length <= 116) {
+    return `att-${clean}`;
+  }
+  const suffix = crypto.createHash('sha256').update(rawKey).digest('hex').slice(0, 12);
+  return `att-${clean.slice(0, 103)}_${suffix}`;
+}
+
+/**
+ * V3.2.2 (322-02): Canonical daily attendance ID shared across verified WEB, QR, and verified GPS check-in/out.
+ * Guarantees at most one verified CHECK_IN and one verified CHECK_OUT per employee per Asia/Vientiane day.
+ */
+export function buildCanonicalDailyAttendanceId(
+  employeeId: string,
+  workDate: string,
+  eventType: 'CHECK_IN' | 'CHECK_OUT'
+): string {
+  return toSafeAttendanceDocId(`daily_${employeeId}_${workDate}_${eventType}`);
 }
 
 function pruneExpiredSessions(nowMs: number): void {
@@ -351,6 +416,9 @@ const firestoreDurableAdapter: DurableQrStoreAdapter = {
 
   async consumeSession({ sessionId, consumedAt, consumedByUid, updateTime, idToken }) {
     if (!idToken) return { status: 'UNAVAILABLE', error: 'Missing caller ID token' };
+    if (!updateTime) {
+      return { status: 'CONFLICT', error: 'QR session updateTime precondition is required for atomic consumption' };
+    }
     const cfg = getServerFirebaseConfig();
     if (!cfg.projectId) return { status: 'UNAVAILABLE', error: 'Firebase project configuration missing' };
     const docBase = `projects/${cfg.projectId}/databases/${cfg.databaseId}/documents`;
@@ -379,7 +447,7 @@ const firestoreDurableAdapter: DurableQrStoreAdapter = {
               updateMask: {
                 fieldPaths: ['status', 'consumedAt', 'consumedByUid', 'updatedAt']
               },
-              currentDocument: updateTime ? { updateTime } : { exists: true }
+              currentDocument: { updateTime }
             }
           ]
         }),
@@ -414,6 +482,9 @@ const firestoreDurableAdapter: DurableQrStoreAdapter = {
     idToken
   }) {
     if (!idToken) return { status: 'UNAVAILABLE', error: 'Missing caller ID token' };
+    if (!updateTime) {
+      return { status: 'CONFLICT', error: 'QR session updateTime precondition is required for atomic attendance commit' };
+    }
     const cfg = getServerFirebaseConfig();
     if (!cfg.projectId) return { status: 'UNAVAILABLE', error: 'Firebase project configuration missing' };
     const docBase = `projects/${cfg.projectId}/databases/${cfg.databaseId}/documents`;
@@ -442,7 +513,7 @@ const firestoreDurableAdapter: DurableQrStoreAdapter = {
               updateMask: {
                 fieldPaths: ['status', 'consumedAt', 'consumedByUid', 'updatedAt']
               },
-              currentDocument: updateTime ? { updateTime } : { exists: true }
+              currentDocument: { updateTime }
             },
             {
               update: {
@@ -1036,6 +1107,7 @@ export async function verifyAndCommitAtomicQrAttendance(params: {
   employeeId: string;
   eventType: 'CHECK_IN' | 'CHECK_OUT';
   actor: AuthenticatedContext;
+  allowKioskDelegation?: boolean;
   nowMs?: number;
 }): Promise<QrVerificationResult> {
   const nowMs = params.nowMs ?? Date.now();
@@ -1157,7 +1229,11 @@ export async function verifyAndCommitAtomicQrAttendance(params: {
     };
   }
 
-  const identityCheck = await verifyAttendanceEmployeeIdentity(params.employeeId, params.actor);
+  const identityCheck = await verifyAttendanceEmployeeIdentity(params.employeeId, params.actor, {
+    allowKioskDelegation: Boolean(params.allowKioskDelegation),
+    sessionDepartmentId: doc.departmentId,
+    sessionOfficeId: doc.officeId
+  });
   if (!identityCheck.ok) {
     recordSecurityEvent({
       category: 'QR',
@@ -1179,11 +1255,12 @@ export async function verifyAndCommitAtomicQrAttendance(params: {
   }
 
   const safeDeptId =
-    params.actor.departmentId && params.actor.departmentId !== 'UNASSIGNED'
+    identityCheck.employeeDepartmentId ||
+    (params.actor.departmentId && params.actor.departmentId !== 'UNASSIGNED'
       ? params.actor.departmentId
-      : doc.departmentId;
-  const idempotencyKey = `${params.employeeId}_${workDate}_QR_${params.eventType}`;
-  const attendanceDocId = toSafeAttendanceDocId(idempotencyKey);
+      : doc.departmentId);
+  const idempotencyKey = `daily_${params.employeeId}_${workDate}_${params.eventType}`;
+  const attendanceDocId = buildCanonicalDailyAttendanceId(params.employeeId, workDate, params.eventType);
   const auditLogId = `aud-qr-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
 
   const attendanceFields: Record<string, unknown> = {
@@ -1352,7 +1429,9 @@ export async function commitAtomicGpsAttendance(params: {
     };
   }
 
-  const identityCheck = await verifyAttendanceEmployeeIdentity(params.employeeId, params.actor);
+  const identityCheck = await verifyAttendanceEmployeeIdentity(params.employeeId, params.actor, {
+    allowKioskDelegation: false
+  });
   if (!identityCheck.ok) {
     recordSecurityEvent({
       category: 'GPS',
@@ -1374,10 +1453,13 @@ export async function commitAtomicGpsAttendance(params: {
     };
   }
 
-  const safeDeptId = params.actor.departmentId;
-  const suffix = effectiveVerified ? 'GPS_VERIFIED' : 'GPS_PROVISIONAL';
-  const idempotencyKey = `${params.employeeId}_${workDate}_${suffix}_${params.eventType}`;
-  const attendanceDocId = toSafeAttendanceDocId(idempotencyKey);
+  const safeDeptId = identityCheck.employeeDepartmentId || params.actor.departmentId;
+  const idempotencyKey = effectiveVerified
+    ? `daily_${params.employeeId}_${workDate}_${params.eventType}`
+    : `${params.employeeId}_${workDate}_GPS_PROVISIONAL_${params.eventType}`;
+  const attendanceDocId = effectiveVerified
+    ? buildCanonicalDailyAttendanceId(params.employeeId, workDate, params.eventType)
+    : toSafeAttendanceDocId(idempotencyKey);
   const auditLogId = `aud-gps-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   const docBase = `projects/${cfg.projectId}/databases/${cfg.databaseId}/documents`;
 
@@ -1504,6 +1586,262 @@ export async function commitAtomicGpsAttendance(params: {
       statusCode: 503,
       code: 'ATTENDANCE_STORE_UNAVAILABLE',
       error: err instanceof Error ? err.message : 'Firestore GPS commit error',
+      serverTimestampUtc,
+      workDate
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * V3.2.2 (322-01 / 322-02): Server-authoritative atomic WEB check-in / check-out.
+ * Uses server UTC timestamp, exact Asia/Vientiane (+07:00) workDate, verified active
+ * linked employee & department, and canonical daily attendance ID shared with QR & verified GPS.
+ */
+export async function commitAtomicWebAttendance(params: {
+  actor: AuthenticatedContext;
+  employeeId: string;
+  eventType: 'CHECK_IN' | 'CHECK_OUT';
+  nowMs?: number;
+}): Promise<AtomicAttendanceCommitResult> {
+  const nowMs = params.nowMs ?? Date.now();
+  const serverTimestampUtc = new Date(nowMs).toISOString();
+  const workDate = formatVientianeWorkDate(nowMs);
+
+  if (!params.actor.idToken) {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: 'ATTENDANCE_FORBIDDEN',
+      error: 'Missing verified caller token for web attendance commit',
+      serverTimestampUtc,
+      workDate
+    };
+  }
+  const cfg = getServerFirebaseConfig();
+  if (!cfg.projectId) {
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'ATTENDANCE_STORE_UNAVAILABLE',
+      error: 'Firebase configuration missing',
+      serverTimestampUtc,
+      workDate
+    };
+  }
+  if (!params.actor.departmentId || params.actor.departmentId === 'UNASSIGNED') {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: 'ATTENDANCE_FORBIDDEN',
+      error: 'Assigned LHSE department required before recording attendance',
+      serverTimestampUtc,
+      workDate
+    };
+  }
+
+  const identityCheck = await verifyAttendanceEmployeeIdentity(params.employeeId, params.actor, {
+    allowKioskDelegation: false
+  });
+  if (!identityCheck.ok) {
+    recordSecurityEvent({
+      category: 'AUTH',
+      action: 'WEB_EMPLOYEE_IDENTITY_MISMATCH',
+      outcome: 'BLOCKED',
+      actorUid: params.actor.uid,
+      departmentId: params.actor.departmentId,
+      targetId: params.employeeId,
+      reasonCode: 'EMPLOYEE_IDENTITY_MISMATCH',
+      detail: `Blocked WEB attendance for unauthorized employeeId ${params.employeeId}`
+    });
+    return {
+      ok: false,
+      statusCode: 403,
+      code: 'EMPLOYEE_IDENTITY_MISMATCH',
+      error: identityCheck.error || 'Employee identity mismatch',
+      serverTimestampUtc,
+      workDate
+    };
+  }
+
+  const safeDeptId = identityCheck.employeeDepartmentId || params.actor.departmentId;
+  const idempotencyKey = `daily_${params.employeeId}_${workDate}_${params.eventType}`;
+  const attendanceDocId = buildCanonicalDailyAttendanceId(params.employeeId, workDate, params.eventType);
+  const auditLogId = `aud-web-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const docBase = `projects/${cfg.projectId}/databases/${cfg.databaseId}/documents`;
+
+  const attendanceFields: Record<string, unknown> = {
+    id: attendanceDocId,
+    organizationId: 'LHSE',
+    departmentId: safeDeptId,
+    employeeId: params.employeeId,
+    eventType: params.eventType,
+    sourceMethod: 'WEB',
+    eventTimestamp: serverTimestampUtc,
+    workDate,
+    attendanceStatus: 'PRESENT',
+    idempotencyKey,
+    createdAt: serverTimestampUtc,
+    createdBy: params.actor.uid
+  };
+
+  const auditFields: Record<string, unknown> = {
+    id: auditLogId,
+    organizationId: 'LHSE',
+    departmentId: safeDeptId,
+    actorUid: params.actor.uid,
+    actorEmail: params.actor.email,
+    actorRole: params.actor.roleTemplate,
+    action: `WEB_${params.eventType}`,
+    resourceType: 'ATTENDANCE',
+    resourceId: attendanceDocId,
+    outcome: 'SUCCESS',
+    detail: `Server WEB ${params.eventType} (${workDate})`,
+    createdAt: serverTimestampUtc,
+    createdBy: params.actor.uid
+  };
+
+  if (durableStoreTestHook?.recordAtomicAttendance) {
+    const hookRes = await durableStoreTestHook.recordAtomicAttendance({
+      attendanceDocId,
+      attendanceFields,
+      auditLogId,
+      auditFields,
+      idToken: params.actor.idToken
+    });
+    if (hookRes.status === 'COMMITTED') {
+      return {
+        ok: true,
+        statusCode: 200,
+        code: 'COMMITTED',
+        attendanceEventId: attendanceDocId,
+        auditLogId,
+        serverTimestampUtc,
+        workDate,
+        attendanceStatus: 'PRESENT',
+        isProvisional: false
+      };
+    }
+    if (hookRes.status === 'DUPLICATE') {
+      return {
+        ok: false,
+        statusCode: 409,
+        code: 'ATTENDANCE_DUPLICATE',
+        error: hookRes.error || `Attendance ${params.eventType} already recorded for ${workDate}`,
+        serverTimestampUtc,
+        workDate
+      };
+    }
+    if (hookRes.status === 'FORBIDDEN') {
+      return {
+        ok: false,
+        statusCode: 403,
+        code: 'ATTENDANCE_FORBIDDEN',
+        error: hookRes.error || 'Firestore security rules denied web attendance commit',
+        serverTimestampUtc,
+        workDate
+      };
+    }
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'ATTENDANCE_STORE_UNAVAILABLE',
+      error: hookRes.error || 'Firestore web attendance commit unavailable',
+      serverTimestampUtc,
+      workDate
+    };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`https://firestore.googleapis.com/v1/${docBase}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.actor.idToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: `${docBase}/attendance_events/${attendanceDocId}`,
+              fields: encodeFirestoreFields(attendanceFields)
+            },
+            currentDocument: { exists: false }
+          },
+          {
+            update: {
+              name: `${docBase}/audit_logs/${auditLogId}`,
+              fields: encodeFirestoreFields(auditFields)
+            },
+            currentDocument: { exists: false }
+          }
+        ]
+      }),
+      signal: controller.signal
+    });
+
+    if (res.status === 409 || res.status === 400) {
+      const txt = await res.text().catch(() => '');
+      if (txt.includes('ALREADY_EXISTS')) {
+        return {
+          ok: false,
+          statusCode: 409,
+          code: 'ATTENDANCE_DUPLICATE',
+          error: `Attendance ${params.eventType} already recorded for ${workDate}`,
+          serverTimestampUtc,
+          workDate
+        };
+      }
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'ATTENDANCE_FORBIDDEN',
+        error: 'Web attendance commit rejected',
+        serverTimestampUtc,
+        workDate
+      };
+    }
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        statusCode: 403,
+        code: 'ATTENDANCE_FORBIDDEN',
+        error: 'Firestore security rules denied web attendance commit',
+        serverTimestampUtc,
+        workDate
+      };
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        statusCode: 503,
+        code: 'ATTENDANCE_STORE_UNAVAILABLE',
+        error: `Firestore web attendance commit failed (HTTP ${res.status})`,
+        serverTimestampUtc,
+        workDate
+      };
+    }
+
+    return {
+      ok: true,
+      statusCode: 200,
+      code: 'COMMITTED',
+      attendanceEventId: attendanceDocId,
+      auditLogId,
+      serverTimestampUtc,
+      workDate,
+      attendanceStatus: 'PRESENT',
+      isProvisional: false
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'ATTENDANCE_STORE_UNAVAILABLE',
+      error: err instanceof Error ? err.message : 'Firestore web attendance commit error',
       serverTimestampUtc,
       workDate
     };

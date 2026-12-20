@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlertCircle,
   Archive,
   Award,
   Briefcase,
@@ -29,12 +30,12 @@ import {
   ShieldCheck,
   Trash2,
   UserCheck,
-  Users
+  Users,
+  X
 } from 'lucide-react';
 import {
   Button,
   ConfirmationDialog,
-  Drawer,
   Input,
   ModuleBanner,
   Select,
@@ -113,6 +114,66 @@ type PersonalProfileTab = 'overview' | 'employment' | 'qualifications' | 'snapsh
 type DetailViewMode = 'a4' | 'tabs';
 type DrawerMode = 'CREATE' | 'EDIT';
 type CreateProfileSource = 'REGISTRY' | 'NEW_EMPLOYEE';
+type EditorSectionId = 'photo' | 'identity' | 'personal' | 'contact' | 'address' | 'emergency';
+
+const EDITOR_FIELD_TO_SECTION: Record<string, EditorSectionId> = {
+  photoDataUrl: 'photo',
+  employeeId: 'identity',
+  employeeCode: 'identity',
+  fullNameLo: 'identity',
+  fullNameEn: 'identity',
+  nickname: 'personal',
+  nationality: 'personal',
+  maritalStatus: 'personal',
+  bloodGroup: 'personal',
+  phone: 'contact',
+  secondaryPhone: 'contact',
+  personalEmail: 'contact',
+  currentVillage: 'address',
+  currentDistrict: 'address',
+  currentProvince: 'address',
+  permanentAddress: 'address',
+  emergencyContactName: 'emergency',
+  emergencyContactRelation: 'emergency',
+  emergencyContactPhone: 'emergency',
+  emergencyContactAddress: 'emergency',
+  preferredLanguage: 'emergency',
+  shortBio: 'emergency'
+};
+
+function serializeEditorSnapshot(
+  state: PersonalProfileFormInput,
+  departmentId: string,
+  linkedEmpId: string,
+  source: CreateProfileSource
+): string {
+  return JSON.stringify({
+    employeeCode: state.employeeCode || '',
+    fullNameLo: state.fullNameLo || '',
+    fullNameEn: state.fullNameEn || '',
+    photoDataUrl: state.photoDataUrl || '',
+    nickname: state.nickname || '',
+    personalEmail: state.personalEmail || '',
+    phone: state.phone || '',
+    secondaryPhone: state.secondaryPhone || '',
+    nationality: state.nationality || '',
+    maritalStatus: state.maritalStatus || '',
+    bloodGroup: state.bloodGroup || '',
+    currentVillage: state.currentVillage || '',
+    currentDistrict: state.currentDistrict || '',
+    currentProvince: state.currentProvince || '',
+    permanentAddress: state.permanentAddress || '',
+    emergencyContactName: state.emergencyContactName || '',
+    emergencyContactRelation: state.emergencyContactRelation || '',
+    emergencyContactPhone: state.emergencyContactPhone || '',
+    emergencyContactAddress: state.emergencyContactAddress || '',
+    preferredLanguage: state.preferredLanguage || 'lo',
+    shortBio: state.shortBio || '',
+    departmentId: departmentId || '',
+    linkedEmpId: linkedEmpId || '',
+    source
+  });
+}
 
 interface UnifiedProfileRow {
   rowKey: string;
@@ -414,9 +475,203 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
   const [downloadingPdf, setDownloadingPdf] = React.useState(false);
   const [printingA4, setPrintingA4] = React.useState(false);
   const [archiveTarget, setArchiveTarget] = React.useState<UnifiedProfileRow | null>(null);
+  const [activeEditorSection, setActiveEditorSection] = React.useState<EditorSectionId>('photo');
+  const [initialEditorSnapshot, setInitialEditorSnapshot] = React.useState<string>('');
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = React.useState(false);
 
   const detailSectionRef = React.useRef<HTMLDivElement | null>(null);
   const photoInputRef = React.useRef<HTMLInputElement | null>(null);
+  const pendingScrollSectionRef = React.useRef<EditorSectionId | null>(null);
+  const editorScrollContainerRef = React.useRef<HTMLDivElement | null>(null);
+  const editorSectionRefs = React.useRef<Record<EditorSectionId, HTMLElement | null>>({
+    photo: null,
+    identity: null,
+    personal: null,
+    contact: null,
+    address: null,
+    emergency: null
+  });
+
+  const editorSections = React.useMemo<
+    Array<{ id: EditorSectionId; num: string; label: string; shortLabel: string }>
+  >(
+    () => [
+      {
+        id: 'photo',
+        num: '01',
+        label: isLo ? 'ຮູບພະນັກງານ' : 'Employee Photo',
+        shortLabel: isLo ? 'ຮູບພາບ' : 'Photo'
+      },
+      {
+        id: 'identity',
+        num: '02',
+        label: isLo ? 'ຂໍ້ມູນຫຼັກ & ທະບຽນ' : 'Core Identity & Registry',
+        shortLabel: isLo ? 'ຂໍ້ມູນຫຼັກ' : 'Identity'
+      },
+      {
+        id: 'personal',
+        num: '03',
+        label: isLo ? 'ຂໍ້ມູນສ່ວນຕົວພື້ນຖານ' : 'Basic Personal Details',
+        shortLabel: isLo ? 'ສ່ວນຕົວ' : 'Personal'
+      },
+      {
+        id: 'contact',
+        num: '04',
+        label: isLo ? 'ຂໍ້ມູນການຕິດຕໍ່' : 'Contact Details',
+        shortLabel: isLo ? 'ຕິດຕໍ່' : 'Contact'
+      },
+      {
+        id: 'address',
+        num: '05',
+        label: isLo ? 'ທີ່ຢູ່ປັດຈຸບັນ & ຖາວອນ' : 'Residential Address',
+        shortLabel: isLo ? 'ທີ່ຢູ່' : 'Address'
+      },
+      {
+        id: 'emergency',
+        num: '06',
+        label: isLo ? 'ຜູ້ຕິດຕໍ່ສຸກເສີນ & ໝາຍເຫດ' : 'Emergency & Notes',
+        shortLabel: isLo ? 'ສຸກເສີນ' : 'Emergency'
+      }
+    ],
+    [isLo]
+  );
+
+  const currentEditorSnapshot = React.useMemo(
+    () =>
+      serializeEditorSnapshot(
+        formState,
+        formDepartmentId,
+        linkedEmployeeSelection,
+        createSource
+      ),
+    [formState, formDepartmentId, linkedEmployeeSelection, createSource]
+  );
+
+  const isFormDirty =
+    drawerOpen &&
+    initialEditorSnapshot !== '' &&
+    currentEditorSnapshot !== initialEditorSnapshot;
+
+  const sectionErrorCounts = React.useMemo(() => {
+    const counts: Record<EditorSectionId, number> = {
+      photo: 0,
+      identity: 0,
+      personal: 0,
+      contact: 0,
+      address: 0,
+      emergency: 0
+    };
+    Object.keys(formErrors).forEach((field) => {
+      const sec = EDITOR_FIELD_TO_SECTION[field] || 'identity';
+      counts[sec] += 1;
+    });
+    return counts;
+  }, [formErrors]);
+
+  const totalFormErrors = React.useMemo(
+    () => Object.keys(formErrors).length,
+    [formErrors]
+  );
+
+  const firstErrorSection = React.useMemo<EditorSectionId | null>(() => {
+    const firstField = Object.keys(formErrors)[0];
+    if (!firstField) return null;
+    return EDITOR_FIELD_TO_SECTION[firstField] || 'identity';
+  }, [formErrors]);
+
+  const scrollToEditorSection = React.useCallback((sectionId: EditorSectionId) => {
+    setActiveEditorSection(sectionId);
+    const container = editorScrollContainerRef.current;
+    const target = editorSectionRefs.current[sectionId];
+    if (container && target) {
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const offsetTop = targetRect.top - containerRect.top + container.scrollTop - 20;
+      container.scrollTo({
+        top: Math.max(0, offsetTop),
+        behavior: 'smooth'
+      });
+    }
+  }, []);
+
+  const closeEditorImmediately = React.useCallback(() => {
+    setConfirmDiscardOpen(false);
+    setDrawerOpen(false);
+    setInitialEditorSnapshot('');
+    setFormErrors({});
+    setSaveError(null);
+  }, []);
+
+  const handleRequestCloseEditor = React.useCallback(() => {
+    if (saving) return;
+    if (isFormDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    closeEditorImmediately();
+  }, [saving, isFormDirty, closeEditorImmediately]);
+
+  // Lock background page scroll & bind Escape key while full-screen editor pop-up is open
+  React.useEffect(() => {
+    if (!drawerOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      if (confirmDiscardOpen) {
+        if (!saving) setConfirmDiscardOpen(false);
+        return;
+      }
+      handleRequestCloseEditor();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [drawerOpen, confirmDiscardOpen, saving, handleRequestCloseEditor]);
+
+  // Auto-scroll to targeted section (or top) when full-screen editor opens
+  React.useEffect(() => {
+    if (!drawerOpen) return;
+    const targetSection = pendingScrollSectionRef.current;
+    pendingScrollSectionRef.current = null;
+    const frame = window.requestAnimationFrame(() => {
+      if (targetSection) {
+        scrollToEditorSection(targetSection);
+      } else {
+        setActiveEditorSection('photo');
+        editorScrollContainerRef.current?.scrollTo({ top: 0 });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [drawerOpen, scrollToEditorSection]);
+
+  const handleEditorScroll = React.useCallback(() => {
+    const container = editorScrollContainerRef.current;
+    if (!container) return;
+    const containerTop = container.getBoundingClientRect().top;
+    const orderedIds: EditorSectionId[] = [
+      'photo',
+      'identity',
+      'personal',
+      'contact',
+      'address',
+      'emergency'
+    ];
+    let current: EditorSectionId = 'photo';
+    for (const id of orderedIds) {
+      const el = editorSectionRefs.current[id];
+      if (!el) continue;
+      if (el.getBoundingClientRect().top - containerTop <= 110) {
+        current = id;
+      }
+    }
+    setActiveEditorSection((prev) => (prev === current ? prev : current));
+  }, []);
 
   // Filtered directory rows for the table
   const filteredRows = React.useMemo(() => {
@@ -792,11 +1047,12 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
     }));
   }, [employees, unlinkedEmployees, isHrOrSuper, profile.departmentId]);
 
-  // Open CREATE drawer
+  // Open CREATE full-screen editor pop-up
   const openCreateDrawer = () => {
     if (!canCreateNew) return;
     setFormErrors({});
     setSaveError(null);
+    setConfirmDiscardOpen(false);
     setDrawerMode('CREATE');
     setEditingRow(null);
 
@@ -806,41 +1062,56 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
           : departmentSelectOptions[0]?.value || profile.departmentId)
       : profile.departmentId;
 
+    let nextSource: CreateProfileSource = 'REGISTRY';
+    let nextLinked = '';
+    let nextDept = defaultDept;
+    let nextFormState: PersonalProfileFormInput = createEmptyFormState(lang, isLo);
+
     if (!isAdminManager) {
       // Self-service initial creation for own profile
-      setCreateSource('REGISTRY');
-      setLinkedEmployeeSelection(ownEmployee?.id || '');
-      setFormState({
+      nextSource = 'REGISTRY';
+      nextLinked = ownEmployee?.id || '';
+      nextDept = ownEmployee?.departmentId || profile.departmentId;
+      nextFormState = {
         ...createEmptyFormState(lang, isLo),
         employeeCode: cleanPlaceholder(ownEmployee?.employeeCode),
         fullNameLo: cleanPlaceholder(ownEmployee?.fullNameLo || profile.displayName || profile.email),
         fullNameEn: cleanPlaceholder(ownEmployee?.fullNameEn),
         phone: cleanPlaceholder(ownEmployee?.phone)
-      });
-      setFormDepartmentId(ownEmployee?.departmentId || profile.departmentId);
+      };
     } else if (unlinkedEmployees.length > 0) {
       // Auto-select the first unlinked employee from Employee Registry so the form is immediately ready
       const firstEmp = unlinkedEmployees[0];
-      setCreateSource('REGISTRY');
-      setLinkedEmployeeSelection(firstEmp.id);
-      setFormDepartmentId(firstEmp.departmentId || defaultDept);
-      setFormState({
+      nextSource = 'REGISTRY';
+      nextLinked = firstEmp.id;
+      nextDept = firstEmp.departmentId || defaultDept;
+      nextFormState = {
         ...createEmptyFormState(lang, isLo),
         employeeCode: cleanPlaceholder(firstEmp.employeeCode),
         fullNameLo: cleanPlaceholder(firstEmp.fullNameLo),
         fullNameEn: cleanPlaceholder(firstEmp.fullNameEn),
         phone: cleanPlaceholder(firstEmp.phone)
-      });
+      };
     } else {
       // No unlinked employees left -> open directly in NEW_EMPLOYEE mode with editable identity fields
-      setCreateSource('NEW_EMPLOYEE');
-      setLinkedEmployeeSelection('');
-      setFormDepartmentId(defaultDept);
-      setFormState({
+      nextSource = 'NEW_EMPLOYEE';
+      nextLinked = '';
+      nextDept = defaultDept;
+      nextFormState = {
         ...createEmptyFormState(lang, isLo),
         employeeCode: suggestNextEmployeeCode()
-      });
+      };
     }
+
+    setCreateSource(nextSource);
+    setLinkedEmployeeSelection(nextLinked);
+    setFormDepartmentId(nextDept);
+    setFormState(nextFormState);
+    setInitialEditorSnapshot(
+      serializeEditorSnapshot(nextFormState, nextDept, nextLinked, nextSource)
+    );
+    pendingScrollSectionRef.current = null;
+    setActiveEditorSection('photo');
     setDrawerOpen(true);
   };
 
@@ -873,23 +1144,19 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
     }
   };
 
-  // Open EDIT drawer for a specific row (or active row)
-  const openEditDrawerForRow = (row: UnifiedProfileRow | null) => {
+  // Open EDIT full-screen editor pop-up for a specific row (or active row), optionally scrolling to a target section
+  const openEditDrawerForRow = (
+    row: UnifiedProfileRow | null,
+    targetSection?: EditorSectionId
+  ) => {
     if (!canEditRow(row)) return;
     const pp = row?.personalProfile || (row === null ? activePersonalProfile : null);
     const emp = row?.employee || (row === null ? activeEmployee : null);
     const rowIsSelf = row ? row.isSelf : isViewingSelf;
 
-    setFormErrors({});
-    setSaveError(null);
-    setDrawerMode('EDIT');
-    setCreateSource('REGISTRY');
-    setEditingRow(row);
-    setLinkedEmployeeSelection(emp?.id || pp?.employeeId || '');
-    setFormDepartmentId(
-      emp?.departmentId || pp?.departmentId || profile.departmentId
-    );
-    setFormState({
+    const nextLinked = emp?.id || pp?.employeeId || '';
+    const nextDept = emp?.departmentId || pp?.departmentId || profile.departmentId;
+    const nextFormState: PersonalProfileFormInput = {
       employeeCode: cleanPlaceholder(emp?.employeeCode || pp?.employeeCode),
       fullNameLo:
         cleanPlaceholder(emp?.fullNameLo || pp?.fullNameLo) ||
@@ -913,7 +1180,22 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
       emergencyContactAddress: cleanPlaceholder(pp?.emergencyContactAddress),
       preferredLanguage: pp?.preferredLanguage || lang,
       shortBio: pp?.shortBio || ''
-    });
+    };
+
+    setFormErrors({});
+    setSaveError(null);
+    setConfirmDiscardOpen(false);
+    setDrawerMode('EDIT');
+    setCreateSource('REGISTRY');
+    setEditingRow(row);
+    setLinkedEmployeeSelection(nextLinked);
+    setFormDepartmentId(nextDept);
+    setFormState(nextFormState);
+    setInitialEditorSnapshot(
+      serializeEditorSnapshot(nextFormState, nextDept, nextLinked, 'REGISTRY')
+    );
+    pendingScrollSectionRef.current = targetSection || null;
+    setActiveEditorSection(targetSection || 'photo');
     setDrawerOpen(true);
   };
 
@@ -1057,6 +1339,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
         : 'Please select an employee from the Registry or switch to "Add New Employee" mode';
       setFormErrors({ employeeId: msg });
       setSaveError(msg);
+      scrollToEditorSection('identity');
       pushToast('error', msg);
       return;
     }
@@ -1104,6 +1387,9 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
         ? 'ກະລຸນາກວດສອບຂໍ້ມູນທີ່ປ້ອນຄືນໃໝ່'
         : 'Please review the highlighted fields';
       setSaveError(summary);
+      if (firstErr) {
+        scrollToEditorSection(EDITOR_FIELD_TO_SECTION[firstErr.field] || 'identity');
+      }
       pushToast('error', summary);
       return;
     }
@@ -1114,6 +1400,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
     if (!resolvedDept || resolvedDept === 'UNASSIGNED') {
       const deptMsg = isLo ? 'ກະລຸນາເລືອກພະແນກ / ໜ່ວຍງານ' : 'Please select a valid department';
       setSaveError(deptMsg);
+      scrollToEditorSection('identity');
       pushToast('error', deptMsg);
       return;
     }
@@ -1400,7 +1687,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
             ? 'Employee registry record and personal profile created successfully'
             : 'Personal profile created successfully'
         );
-        setDrawerOpen(false);
+        closeEditorImmediately();
       } else {
         // EDIT mode
         const existingDoc =
@@ -1437,7 +1724,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
           'success',
           isLo ? 'ບັນທຶກການແກ້ໄຂຂໍ້ມູນສ່ວນຕົວສຳເລັດແລ້ວ' : 'Personal information updated successfully'
         );
-        setDrawerOpen(false);
+        closeEditorImmediately();
       }
     } catch (err) {
       console.error('Failed to save employee personal profile:', err);
@@ -1654,7 +1941,15 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
     {
       id: 'snapshot',
       label: isLo ? 'ສະຫຼຸບລາພັກ, KPI & ເວລາເຮັດວຽກ' : 'Leave, KPI & Attendance'
-    }
+    },
+    ...(canEditCurrentProfile
+      ? [
+          {
+            id: 'edit',
+            label: isLo ? 'ແກ້ໄຂ' : 'Edit'
+          }
+        ]
+      : [])
   ];
 
   const primaryPhoneDisplay = activePersonalProfile?.phone || activeEmployee?.phone || '—';
@@ -2152,7 +2447,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
             </div>
           </div>
 
-          <div className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start sm:self-auto">
+          <div className="inline-flex flex-wrap items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start sm:self-auto">
             <button
               type="button"
               onClick={() => setDetailViewMode('a4')}
@@ -2177,6 +2472,20 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
               <LayoutGrid className="w-3.5 h-3.5" />
               <span>{isLo ? 'ລາຍລະອຽດແບບແທັບ' : 'Detailed Tabs'}</span>
             </button>
+            {canEditCurrentProfile && (
+              <button
+                type="button"
+                onClick={() => openEditDrawerForRow(activeRow)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  drawerOpen && drawerMode === 'EDIT'
+                    ? 'bg-[#0755AD] text-white shadow-xs'
+                    : 'text-[#0755AD] dark:text-sky-400 hover:bg-white/80 dark:hover:bg-slate-900/70'
+                }`}
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>{isLo ? 'ແກ້ໄຂ' : 'Edit'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -2220,7 +2529,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
               {canEditCurrentProfile && (
                 <button
                   type="button"
-                  onClick={() => openEditDrawerForRow(activeRow)}
+                  onClick={() => openEditDrawerForRow(activeRow, 'photo')}
                   title={isLo ? 'ປ່ຽນຮູບພະນັກງານ' : 'Update Photo'}
                   className="absolute -bottom-1.5 -right-1.5 w-8 h-8 rounded-full bg-[#0755AD] text-white border-2 border-white dark:border-slate-900 flex items-center justify-center hover:bg-[#0B2447] transition-colors cursor-pointer no-print"
                 >
@@ -2399,7 +2708,13 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
       <Tabs
         items={tabItems}
         activeId={activeTab}
-        onChange={(id) => setActiveTab(id as PersonalProfileTab)}
+        onChange={(id) => {
+          if (id === 'edit') {
+            openEditDrawerForRow(activeRow);
+            return;
+          }
+          setActiveTab(id as PersonalProfileTab);
+        }}
       />
 
       {/* TAB 1: PERSONAL & CONTACT */}
@@ -2418,7 +2733,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
                 {canEditCurrentProfile && (
                   <button
                     type="button"
-                    onClick={() => openEditDrawerForRow(activeRow)}
+                    onClick={() => openEditDrawerForRow(activeRow, 'identity')}
                     className="text-xs font-semibold text-[#0755AD] dark:text-sky-400 hover:underline cursor-pointer"
                   >
                     {isLo ? 'ແກ້ໄຂ' : 'Edit'}
@@ -2495,7 +2810,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
                 {canEditCurrentProfile && (
                   <button
                     type="button"
-                    onClick={() => openEditDrawerForRow(activeRow)}
+                    onClick={() => openEditDrawerForRow(activeRow, 'contact')}
                     className="text-xs font-semibold text-[#0755AD] dark:text-sky-400 hover:underline cursor-pointer"
                   >
                     {isLo ? 'ແກ້ໄຂ' : 'Edit'}
@@ -2562,7 +2877,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
               {canEditCurrentProfile && (
                 <button
                   type="button"
-                  onClick={() => openEditDrawerForRow(activeRow)}
+                  onClick={() => openEditDrawerForRow(activeRow, 'emergency')}
                   className="text-xs font-semibold text-[#0755AD] dark:text-sky-400 hover:underline cursor-pointer"
                 >
                   {activePersonalProfile?.emergencyContactName
@@ -3232,532 +3547,853 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
         )}
       </div>
 
-      {/* CREATE / EDIT PERSONAL PROFILE DRAWER */}
-      <Drawer
-        open={drawerOpen}
-        onClose={() => !saving && setDrawerOpen(false)}
-        title={
-          drawerMode === 'CREATE'
-            ? isLo
-              ? 'ເພີ່ມຂໍ້ມູນສ່ວນຕົວພະນັກງານໃໝ່'
-              : 'Add Employee Personal Profile'
-            : isLo
-            ? 'ແກ້ໄຂຂໍ້ມູນສ່ວນຕົວພະນັກງານ'
-            : 'Edit Employee Personal Profile'
-        }
-      >
-        <form onSubmit={handleSaveProfile} noValidate className="space-y-5">
-          {/* Photo Uploader */}
-          <div className="space-y-2.5">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {isLo ? 'ຮູບພະນັກງານ' : 'Employee Photo'}
-            </h4>
-            <div className="flex items-center gap-4">
-              <EmployeeAvatar
-                photoDataUrl={formState.photoDataUrl || ''}
-                name={formState.fullNameLo || displayNameLo}
-                size="lg"
-              />
-              <div className="space-y-2">
-                <input
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={handlePhotoFileChange}
-                  className="hidden"
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={photoProcessing || saving}
-                    onClick={() => photoInputRef.current?.click()}
-                  >
-                    <ImagePlus className="w-3.5 h-3.5" />
-                    <span>
-                      {photoProcessing
-                        ? isLo
-                          ? 'ກຳລັງປັບຂະໜາດ...'
-                          : 'Processing...'
-                        : formState.photoDataUrl
-                        ? isLo
-                          ? 'ປ່ຽນຮູບ'
-                          : 'Change Photo'
-                        : isLo
-                        ? 'ອັບໂຫຼດຮູບ'
-                        : 'Upload Photo'}
-                    </span>
-                  </Button>
-                  {formState.photoDataUrl && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={saving}
-                      onClick={() => setFormState((s) => ({ ...s, photoDataUrl: '' }))}
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-[#C52828]" />
-                      <span className="text-[#C52828]">{isLo ? 'ລຶບຮູບ' : 'Remove'}</span>
-                    </Button>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {isLo
-                    ? 'ຮອງຮັບໄຟລ໌ JPG, PNG, WebP (ປັບຂະໜາດອັດຕະໂນມັດ 240×240px)'
-                    : 'Supports JPG, PNG, WebP (auto-cropped to 240×240px)'}
-                </p>
-                {formErrors.photoDataUrl && (
-                  <p className="text-xs font-medium text-[#C52828] dark:text-rose-300">
-                    {formErrors.photoDataUrl}
-                  </p>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Employee Registry Reference & Identity Section */}
-          <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                {isLo
-                  ? 'ຂໍ້ມູນຫຼັກ & ອ້າງອີງທະບຽນພະນັກງານ'
-                  : 'Core Identity & Registry Reference'}
-              </h4>
-              {canOpenRegistry && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    handleOpenEmployeeRegistry();
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0755AD] dark:text-sky-400 hover:underline cursor-pointer"
+      {/* FULL-SCREEN CREATE / EDIT PERSONAL PROFILE POP-UP WORKSPACE */}
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-[2px] md:p-4 lg:p-6 no-print"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              handleRequestCloseEditor();
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="personal-profile-editor-title"
+            className="w-full h-full md:w-[96vw] md:max-w-[1440px] md:h-[94vh] md:rounded-xl bg-white dark:bg-slate-900 border-0 md:border md:border-slate-200 dark:md:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+          >
+            {/* Top Modal Header */}
+            <header className="shrink-0 flex items-center justify-between gap-4 px-5 sm:px-7 py-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="min-w-0 space-y-0.5">
+                <h2
+                  id="personal-profile-editor-title"
+                  className="text-base sm:text-lg font-bold text-slate-950 dark:text-white tracking-tight truncate"
                 >
-                  <Link2 className="w-3.5 h-3.5" />
-                  <span>{isLo ? 'ໄປທະບຽນພະນັກງານ' : 'Open Registry'}</span>
-                </button>
-              )}
-            </div>
-
-            {/* CREATE mode source switcher for Admins: link to existing employee OR add brand-new employee + profile */}
-            {isAdminManager && drawerMode === 'CREATE' && (
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchCreateSource('REGISTRY')}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                    createSource === 'REGISTRY'
-                      ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-                  }`}
-                >
-                  {isLo ? 'ເລືອກຈາກທະບຽນພະນັກງານ' : 'Select from Registry'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchCreateSource('NEW_EMPLOYEE')}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                    createSource === 'NEW_EMPLOYEE'
-                      ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-                  }`}
-                >
-                  {isLo ? '+ ເພີ່ມພະນັກງານໃໝ່' : '+ Add New Employee'}
-                </button>
-              </div>
-            )}
-
-            {/* Registry selector (CREATE-REGISTRY mode OR unlinked EDIT mode) */}
-            {isAdminManager &&
-              ((drawerMode === 'CREATE' && createSource === 'REGISTRY') ||
-                (drawerMode === 'EDIT' && !editingRow?.employee)) && (
-                <div className="space-y-2">
-                  {selectableRegistryEmployees.length > 0 ? (
-                    <Select
-                      label={`${
-                        isLo
-                          ? 'ເລືອກພະນັກງານຈາກທະບຽນພະນັກງານ'
-                          : 'Select Employee from Registry'
-                      }${drawerMode === 'CREATE' && createSource === 'REGISTRY' ? ' *' : ''}`}
-                      value={linkedEmployeeSelection}
-                      error={formErrors.employeeId}
-                      onChange={(e) => handleSelectLinkedEmployee(e.target.value)}
-                      options={[
-                        {
-                          value: '',
-                          label: isLo
-                            ? '— ເລືອກພະນັກງານຈາກທະບຽນພະນັກງານ —'
-                            : '— Select an employee from Registry —'
-                        },
-                        ...selectableRegistryEmployees.map(({ emp, isUnlinked }) => ({
-                          value: emp.id,
-                          label: `${emp.employeeCode} · ${emp.fullNameLo} (${formatDepartmentCode(
-                            emp.departmentId
-                          )})${
-                            !isUnlinked
-                              ? isLo
-                                ? ' [ມີຂໍ້ມູນແລ້ວ]'
-                                : ' [Has Profile]'
-                              : ''
-                          }`
-                        }))
-                      ]}
-                    />
-                  ) : (
-                    <div className="p-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-xs text-slate-700 dark:text-slate-300">
-                      {isLo
-                        ? 'ຍັງບໍ່ມີລາຍຊື່ໃນທະບຽນພະນັກງານ — ກະລຸນາປ່ຽນໄປແຖບ "+ ເພີ່ມພະນັກງານໃໝ່" ເພື່ອປ້ອນຂໍ້ມູນ ແລະ ສ້າງໄດ້ທັນທີ.'
-                        : 'No employees in the Registry yet — switch to "+ Add New Employee" to create both records right here.'}
-                    </div>
-                  )}
-                </div>
-              )}
-
-            {/* Referenced Employee Master Summary Banner */}
-            {drawerReferencedEmployee && (
-              <div className="p-3 rounded-md border border-sky-200 dark:border-sky-800/60 bg-sky-50/60 dark:bg-sky-950/30 space-y-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                  <span className="font-semibold text-[#0B2447] dark:text-sky-200">
-                    {isLo ? 'ອ້າງອີງທະບຽນພະນັກງານ:' : 'Linked to Employee Registry:'}
-                  </span>
-                  <span className="font-mono-tabular font-bold text-[#0755AD] dark:text-sky-400">
-                    {drawerReferencedEmployee.employeeCode}
-                  </span>
-                  <span className="text-slate-400">·</span>
-                  <span className="font-semibold text-slate-900 dark:text-white">
-                    {formState.fullNameLo || drawerReferencedEmployee.fullNameLo}
-                  </span>
-                  <span className="text-slate-400">·</span>
-                  <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
-                    {formatDepartmentCode(formDepartmentId || drawerReferencedEmployee.departmentId)}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                  {isAdminManager
+                  {drawerMode === 'CREATE'
                     ? isLo
-                      ? 'ການແກ້ໄຂຊື່-ນາມສະກຸນ, ເບີໂທ ແລະ ພະແນກ ຈະຖືກອັບເດດເຊື່ອມໂຍງໄປທະບຽນພະນັກງານອັດຕະໂນມັດ.'
-                      : 'Updates to full name, phone, and department automatically sync back to the Employee Registry.'
+                      ? 'ເພີ່ມຂໍ້ມູນສ່ວນຕົວພະນັກງານໃໝ່'
+                      : 'Add Employee Personal Profile'
                     : isLo
-                    ? 'ລະຫັດພະນັກງານ, ຊື່-ນາມສະກຸນ ແລະ ພະແນກ ຖືກຄວບຄຸມໂດຍຝ່າຍບຸກຄະລາກອນ.'
-                    : 'Employee code, full name, and department are managed by HR.'}
-                </p>
+                    ? 'ແກ້ໄຂຂໍ້ມູນສ່ວນຕົວພະນັກງານ'
+                    : 'Edit Employee Personal Profile'}
+                </h2>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-mono-tabular font-semibold text-[#0755AD] dark:text-sky-400">
+                    {formState.employeeCode ||
+                      drawerReferencedEmployee?.employeeCode ||
+                      (isLo ? 'ລາຍການໃໝ່' : 'New Record')}
+                  </span>
+                  {(formState.fullNameLo || drawerReferencedEmployee?.fullNameLo) && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-600">·</span>
+                      <span className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[260px] sm:max-w-[380px]">
+                        {formState.fullNameLo || drawerReferencedEmployee?.fullNameLo}
+                      </span>
+                    </>
+                  )}
+                  {(formDepartmentId || drawerReferencedEmployee?.departmentId) && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-600">·</span>
+                      <span className="font-mono-tabular">
+                        {formatDepartmentCode(
+                          formDepartmentId || drawerReferencedEmployee?.departmentId || ''
+                        )}
+                      </span>
+                    </>
+                  )}
+                </div>
               </div>
-            )}
 
-            {/* Core Identity Fields: Editable for Admins in NEW_EMPLOYEE create mode and EDIT mode */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label={`${isLo ? 'ລະຫັດພະນັກງານ' : 'Employee Code'}${isAdminManager ? ' *' : ''}`}
-                value={formState.employeeCode || ''}
-                maxLength={32}
-                disabled={
-                  !isAdminManager ||
-                  Boolean(drawerReferencedEmployee) ||
-                  (drawerMode === 'CREATE' && createSource === 'REGISTRY')
-                }
-                error={formErrors.employeeCode}
-                placeholder="LHSE-0001"
-                onChange={(e) => setFormState((s) => ({ ...s, employeeCode: e.target.value }))}
-              />
-              <Select
-                label={`${isLo ? 'ພະແນກ / ໜ່ວຍງານ' : 'Department'}${isAdminManager ? ' *' : ''}`}
-                value={formDepartmentId}
-                disabled={
-                  !isHrOrSuper || (drawerMode === 'CREATE' && createSource === 'REGISTRY')
-                }
-                onChange={(e) => setFormDepartmentId(e.target.value)}
-                options={departmentSelectOptions}
-              />
-            </div>
-            <Input
-              label={`${isLo ? 'ຊື່ ແລະ ນາມສະກຸນ (ພາສາລາວ)' : 'Full Name (Lao)'}${isAdminManager ? ' *' : ''}`}
-              value={formState.fullNameLo || ''}
-              maxLength={200}
-              disabled={
-                !isAdminManager || (drawerMode === 'CREATE' && createSource === 'REGISTRY')
-              }
-              error={formErrors.fullNameLo}
-              placeholder={isLo ? 'ເຊັ່ນ: ທ້າວ ສົມຊາຍ ພົມມະວົງ' : 'Lao full name'}
-              onChange={(e) => setFormState((s) => ({ ...s, fullNameLo: e.target.value }))}
-            />
-            <Input
-              label={isLo ? 'ຊື່ ແລະ ນາມສະກຸນ (ພາສາອັງກິດ)' : 'Full Name (English)'}
-              value={formState.fullNameEn || ''}
-              maxLength={200}
-              disabled={
-                !isAdminManager || (drawerMode === 'CREATE' && createSource === 'REGISTRY')
-              }
-              error={formErrors.fullNameEn}
-              placeholder="Somchai Phommavong"
-              onChange={(e) => setFormState((s) => ({ ...s, fullNameEn: e.target.value }))}
-            />
-            {!isAdminManager && !drawerReferencedEmployee && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {isLo
-                  ? 'ລະຫັດພະນັກງານ, ຊື່-ນາມສະກຸນ ແລະ ພະແນກ ຖືກຄວບຄຸມໂດຍຝ່າຍບຸກຄະລາກອນ. ທ່ານສາມາດອັບເດດຮູບ, ຂໍ້ມູນຕິດຕໍ່, ທີ່ຢູ່ ແລະ ຜູ້ຕິດຕໍ່ສຸກເສີນໄດ້.'
-                  : 'Code, full name, and department are HR-governed. You may update your photo, contact details, address, and emergency contact.'}
-              </p>
-            )}
-          </div>
-
-          {/* Basic Personal Fields */}
-          <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {isLo ? 'ຂໍ້ມູນສ່ວນຕົວພື້ນຖານ' : 'Basic Personal Details'}
-            </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label={isLo ? 'ຊື່ຫຼິ້ນ' : 'Nickname'}
-                value={formState.nickname || ''}
-                maxLength={80}
-                error={formErrors.nickname}
-                onChange={(e) => setFormState((s) => ({ ...s, nickname: e.target.value }))}
-              />
-              <Input
-                label={isLo ? 'ສັນຊາດ' : 'Nationality'}
-                value={formState.nationality || ''}
-                maxLength={80}
-                error={formErrors.nationality}
-                placeholder={isLo ? 'ເຊັ່ນ: ລາວ' : 'e.g. Lao'}
-                onChange={(e) => setFormState((s) => ({ ...s, nationality: e.target.value }))}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Select
-                label={isLo ? 'ສະຖານະພາບສົມລົດ' : 'Marital Status'}
-                value={formState.maritalStatus || ''}
-                error={formErrors.maritalStatus}
-                onChange={(e) =>
-                  setFormState((s) => ({ ...s, maritalStatus: e.target.value as MaritalStatus }))
-                }
-                options={[
-                  { value: '', label: isLo ? '— ເລືອກ —' : '— Select —' },
-                  { value: 'SINGLE', label: isLo ? 'ໂສດ' : 'Single' },
-                  { value: 'MARRIED', label: isLo ? 'ສົມລົດແລ້ວ' : 'Married' },
-                  { value: 'DIVORCED', label: isLo ? 'ຢ່າຮ້າງ' : 'Divorced' },
-                  { value: 'WIDOWED', label: isLo ? 'ໝ້າຍ' : 'Widowed' },
-                  { value: 'PREFER_NOT_TO_SAY', label: isLo ? 'ບໍ່ປະສົງລະບຸ' : 'Prefer not to say' }
-                ]}
-              />
-              <Select
-                label={isLo ? 'ກຸ່ມເລືອດ' : 'Blood Group'}
-                value={formState.bloodGroup || ''}
-                error={formErrors.bloodGroup}
-                onChange={(e) =>
-                  setFormState((s) => ({ ...s, bloodGroup: e.target.value as BloodGroup }))
-                }
-                options={[
-                  { value: '', label: isLo ? '— ເລືອກ —' : '— Select —' },
-                  { value: 'A+', label: 'A+' },
-                  { value: 'A-', label: 'A-' },
-                  { value: 'B+', label: 'B+' },
-                  { value: 'B-', label: 'B-' },
-                  { value: 'AB+', label: 'AB+' },
-                  { value: 'AB-', label: 'AB-' },
-                  { value: 'O+', label: 'O+' },
-                  { value: 'O-', label: 'O-' },
-                  { value: 'UNKNOWN', label: isLo ? 'ບໍ່ຊາບ' : 'Unknown' }
-                ]}
-              />
-            </div>
-          </div>
-
-          {/* Contact Information */}
-          <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {isLo ? 'ຂໍ້ມູນການຕິດຕໍ່' : 'Contact Details'}
-            </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label={isLo ? 'ເບີໂທລະສັບຫຼັກ' : 'Primary Phone'}
-                value={formState.phone || ''}
-                maxLength={40}
-                error={formErrors.phone}
-                placeholder="+856 20 ..."
-                onChange={(e) => setFormState((s) => ({ ...s, phone: e.target.value }))}
-              />
-              <Input
-                label={isLo ? 'ເບີໂທສຳຮອງ' : 'Secondary Phone'}
-                value={formState.secondaryPhone || ''}
-                maxLength={40}
-                error={formErrors.secondaryPhone}
-                placeholder="+856 20 ..."
-                onChange={(e) => setFormState((s) => ({ ...s, secondaryPhone: e.target.value }))}
-              />
-            </div>
-            <Input
-              label={isLo ? 'ອີເມວສ່ວນຕົວ' : 'Personal Email'}
-              type="email"
-              value={formState.personalEmail || ''}
-              maxLength={200}
-              error={formErrors.personalEmail}
-              placeholder="name@example.com"
-              onChange={(e) => setFormState((s) => ({ ...s, personalEmail: e.target.value }))}
-            />
-          </div>
-
-          {/* Residential Address */}
-          <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {isLo ? 'ທີ່ຢູ່ປັດຈຸບັນ (ບ້ານ / ເມືອງ / ແຂວງ)' : 'Residential Address'}
-            </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Input
-                label={isLo ? 'ບ້ານ' : 'Village'}
-                value={formState.currentVillage || ''}
-                maxLength={120}
-                error={formErrors.currentVillage}
-                onChange={(e) => setFormState((s) => ({ ...s, currentVillage: e.target.value }))}
-              />
-              <Input
-                label={isLo ? 'ເມືອງ' : 'District'}
-                value={formState.currentDistrict || ''}
-                maxLength={120}
-                error={formErrors.currentDistrict}
-                onChange={(e) => setFormState((s) => ({ ...s, currentDistrict: e.target.value }))}
-              />
-              <Input
-                label={isLo ? 'ແຂວງ / ນະຄອນຫຼວງ' : 'Province'}
-                value={formState.currentProvince || ''}
-                maxLength={120}
-                error={formErrors.currentProvince}
-                onChange={(e) => setFormState((s) => ({ ...s, currentProvince: e.target.value }))}
-              />
-            </div>
-            <Input
-              label={isLo ? 'ທີ່ຢູ່ຖາວອນ / ລາຍລະອຽດເພີ່ມເຕີມ' : 'Permanent Address'}
-              value={formState.permanentAddress || ''}
-              maxLength={300}
-              error={formErrors.permanentAddress}
-              onChange={(e) => setFormState((s) => ({ ...s, permanentAddress: e.target.value }))}
-            />
-          </div>
-
-          {/* Emergency Contact */}
-          <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {isLo ? 'ຜູ້ຕິດຕໍ່ກໍລະນີສຸກເສີນ' : 'Emergency Contact'}
-            </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label={isLo ? 'ຊື່ຜູ້ຕິດຕໍ່ສຸກເສີນ' : 'Emergency Contact Name'}
-                value={formState.emergencyContactName || ''}
-                maxLength={160}
-                error={formErrors.emergencyContactName}
-                onChange={(e) =>
-                  setFormState((s) => ({ ...s, emergencyContactName: e.target.value }))
-                }
-              />
-              <Input
-                label={isLo ? 'ຄວາມສຳພັນ' : 'Relationship'}
-                value={formState.emergencyContactRelation || ''}
-                maxLength={80}
-                error={formErrors.emergencyContactRelation}
-                placeholder={isLo ? 'ເຊັ່ນ: ຄູ່ສົມລົດ, ພໍ່/ແມ່, ພີ່ນ້ອງ' : 'e.g. Spouse, Parent'}
-                onChange={(e) =>
-                  setFormState((s) => ({ ...s, emergencyContactRelation: e.target.value }))
-                }
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label={isLo ? 'ເບີໂທສຸກເສີນ' : 'Emergency Phone'}
-                value={formState.emergencyContactPhone || ''}
-                maxLength={40}
-                error={formErrors.emergencyContactPhone}
-                placeholder="+856 20 ..."
-                onChange={(e) =>
-                  setFormState((s) => ({ ...s, emergencyContactPhone: e.target.value }))
-                }
-              />
-              <Input
-                label={isLo ? 'ທີ່ຢູ່ຜູ້ຕິດຕໍ່ສຸກເສີນ' : 'Emergency Address'}
-                value={formState.emergencyContactAddress || ''}
-                maxLength={240}
-                error={formErrors.emergencyContactAddress}
-                onChange={(e) =>
-                  setFormState((s) => ({ ...s, emergencyContactAddress: e.target.value }))
-                }
-              />
-            </div>
-          </div>
-
-          {/* Language & Short Bio */}
-          <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4">
-            <Select
-              label={isLo ? 'ພາສາທີ່ຕ້ອງການໃຊ້ງານ' : 'Preferred Language'}
-              value={formState.preferredLanguage || 'lo'}
-              onChange={(e) =>
-                setFormState((s) => ({
-                  ...s,
-                  preferredLanguage: e.target.value === 'en' ? 'en' : 'lo'
-                }))
-              }
-              options={[
-                { value: 'lo', label: 'ພາສາລາວ (Lao)' },
-                { value: 'en', label: 'English' }
-              ]}
-            />
-            <div className="space-y-1.5">
-              <label
-                htmlFor="personal-short-bio"
-                className="block text-xs font-semibold text-slate-800 dark:text-slate-100"
-              >
-                {isLo ? 'ແນະນຳຕົວ / ໝາຍເຫດສ່ວນຕົວ' : 'Short Bio / Notes'}
-              </label>
-              <textarea
-                id="personal-short-bio"
-                rows={3}
-                maxLength={500}
-                value={formState.shortBio || ''}
-                onChange={(e) => setFormState((s) => ({ ...s, shortBio: e.target.value }))}
-                className="w-full px-3 py-2 text-sm rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#2196D3]/30 focus:border-[#0755AD]"
-              />
-              {formErrors.shortBio && (
-                <p className="text-xs font-medium text-[#C52828] dark:text-rose-300">
-                  {formErrors.shortBio}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="sticky bottom-0 z-10 -mx-5 px-5 py-3 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-            {(saveError || Object.keys(formErrors).length > 0) && (
-              <div className="rounded-md border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs font-medium text-[#C52828] dark:text-rose-300">
-                {saveError || Object.values(formErrors)[0]}
+              <div className="flex items-center gap-3 shrink-0">
+                {isFormDirty && (
+                  <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                    <span>
+                      {isLo ? 'ມີການປ່ຽນແປງທີ່ຍັງບໍ່ບັນທຶກ' : 'Unsaved changes'}
+                    </span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleRequestCloseEditor}
+                  aria-label={isLo ? 'ປິດໜ້າຕ່າງແກ້ໄຂ' : 'Close editor'}
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-            )}
-            <div className="flex items-center justify-end gap-2">
-              <Button
-                variant="outline"
-                type="button"
-                disabled={saving}
-                onClick={() => setDrawerOpen(false)}
+            </header>
+
+            {/* Mobile & Tablet Horizontal Section-Jump Strip */}
+            <nav
+              aria-label={isLo ? 'ໝວດຂໍ້ມູນຟອມ' : 'Form sections'}
+              className="lg:hidden shrink-0 flex items-center gap-1.5 overflow-x-auto px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/50"
+            >
+              {editorSections.map((sec) => {
+                const isActive = activeEditorSection === sec.id;
+                const errCount = sectionErrorCounts[sec.id];
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    onClick={() => scrollToEditorSection(sec.id)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-400 font-semibold border border-slate-200 dark:border-slate-700 shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                    }`}
+                  >
+                    <span className="font-mono-tabular text-[11px] opacity-75">{sec.num}.</span>
+                    <span>{sec.shortLabel}</span>
+                    {errCount > 0 && (
+                      <span className="font-mono-tabular text-[11px] font-bold text-[#C52828] dark:text-rose-400">
+                        ({errCount})
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Desktop Two-Pane Workspace: Left Section-Jump Sidebar + Main Scrollable 2-Column Form */}
+            <div className="flex-1 min-h-0 flex overflow-hidden">
+              {/* Left Section-Jump Sidebar */}
+              <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
+                <div className="px-4 pt-5 pb-2">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    {isLo ? 'ຂ້າມໄປໝວດຂໍ້ມູນ' : 'Jump to section'}
+                  </p>
+                </div>
+                <nav
+                  aria-label={isLo ? 'ເມນູຂ້າມໝວດຂໍ້ມູນ' : 'Section navigation'}
+                  className="flex-1 overflow-y-auto px-3 pb-4 space-y-1"
+                >
+                  {editorSections.map((sec) => {
+                    const isActive = activeEditorSection === sec.id;
+                    const errCount = sectionErrorCounts[sec.id];
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        onClick={() => scrollToEditorSection(sec.id)}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-400 font-semibold border border-slate-200 dark:border-slate-800 shadow-2xs'
+                            : 'text-slate-600 dark:text-slate-300 border border-transparent hover:bg-slate-100/80 dark:hover:bg-slate-800/60 hover:text-slate-950 dark:hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono-tabular text-[11px] opacity-70 shrink-0">
+                            {sec.num}.
+                          </span>
+                          <span className="truncate">{sec.label}</span>
+                        </span>
+                        {errCount > 0 && (
+                          <span className="font-mono-tabular text-[11px] font-bold text-[#C52828] dark:text-rose-400 shrink-0">
+                            {errCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                {/* Sidebar Bottom Utility */}
+                <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                  {canOpenRegistry && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isFormDirty) {
+                          setConfirmDiscardOpen(true);
+                          return;
+                        }
+                        closeEditorImmediately();
+                        handleOpenEmployeeRegistry();
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0755AD] dark:text-sky-400 hover:underline cursor-pointer"
+                    >
+                      <Link2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isLo ? 'ໄປທະບຽນພະນັກງານ' : 'Open Registry'}</span>
+                    </button>
+                  )}
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {isLo ? 'ກົດ Esc ເພື່ອປິດໜ້າຕ່າງ' : 'Press Esc to close'}
+                  </p>
+                </div>
+              </aside>
+
+              {/* Main Scrollable 2-Column Form Canvas */}
+              <div
+                ref={editorScrollContainerRef}
+                onScroll={handleEditorScroll}
+                className="flex-1 min-h-0 overflow-y-auto px-5 py-6 sm:px-8 lg:px-10 bg-white dark:bg-slate-900"
               >
-                {isLo ? 'ຍົກເລີກ' : 'Cancel'}
-              </Button>
-              <Button
-                variant="primary"
-                type="submit"
-                disabled={saving || photoProcessing}
-              >
-                {saving
-                  ? isLo
-                    ? 'ກຳລັງບັນທຶກ...'
-                    : 'Saving...'
-                  : drawerMode === 'CREATE'
-                  ? isLo
-                    ? 'ສ້າງຂໍ້ມູນສ່ວນຕົວ'
-                    : 'Create Profile'
-                  : isLo
-                  ? 'ບັນທຶກການແກ້ໄຂ'
-                  : 'Save Changes'}
-              </Button>
+                <form
+                  id="personal-profile-editor-form"
+                  onSubmit={handleSaveProfile}
+                  noValidate
+                  className="max-w-4xl mx-auto space-y-8 pb-8"
+                >
+                  {/* 01. Employee Photo */}
+                  <section
+                    ref={(el) => {
+                      editorSectionRefs.current.photo = el;
+                    }}
+                    data-section-id="photo"
+                    className="space-y-4 scroll-mt-5"
+                  >
+                    <div className="space-y-0.5">
+                      <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                        <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400 mr-1.5">
+                          01.
+                        </span>
+                        {isLo ? 'ຮູບພະນັກງານ' : 'Employee Photo'}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {isLo
+                          ? 'ໃຊ້ສະແດງໃນບັດຂໍ້ມູນສ່ວນຕົວ ແລະ ຟອມເຈ້ຍ A4 ທາງການ'
+                          : 'Displayed on the employee profile header and official A4 paper form'}
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                      <EmployeeAvatar
+                        photoDataUrl={formState.photoDataUrl || ''}
+                        name={formState.fullNameLo || displayNameLo}
+                        size="lg"
+                      />
+                      <div className="space-y-2">
+                        <input
+                          ref={photoInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          onChange={handlePhotoFileChange}
+                          className="hidden"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={photoProcessing || saving}
+                            onClick={() => photoInputRef.current?.click()}
+                          >
+                            <ImagePlus className="w-3.5 h-3.5" />
+                            <span>
+                              {photoProcessing
+                                ? isLo
+                                  ? 'ກຳລັງປັບຂະໜາດ...'
+                                  : 'Processing...'
+                                : formState.photoDataUrl
+                                ? isLo
+                                  ? 'ປ່ຽນຮູບ'
+                                  : 'Change Photo'
+                                : isLo
+                                ? 'ອັບໂຫຼດຮູບ'
+                                : 'Upload Photo'}
+                            </span>
+                          </Button>
+                          {formState.photoDataUrl && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={saving}
+                              onClick={() => setFormState((s) => ({ ...s, photoDataUrl: '' }))}
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-[#C52828]" />
+                              <span className="text-[#C52828]">{isLo ? 'ລຶບຮູບ' : 'Remove'}</span>
+                            </Button>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {isLo
+                            ? 'ຮອງຮັບໄຟລ໌ JPG, PNG, WebP (ປັບຂະໜາດອັດຕະໂນມັດ 240×240px)'
+                            : 'Supports JPG, PNG, WebP (auto-cropped to 240×240px)'}
+                        </p>
+                        {formErrors.photoDataUrl && (
+                          <p className="text-xs font-medium text-[#C52828] dark:text-rose-300">
+                            {formErrors.photoDataUrl}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* 02. Core Identity & Registry Reference */}
+                  <section
+                    ref={(el) => {
+                      editorSectionRefs.current.identity = el;
+                    }}
+                    data-section-id="identity"
+                    className="space-y-4 border-t border-slate-200 dark:border-slate-800 pt-7 scroll-mt-5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                          <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400 mr-1.5">
+                            02.
+                          </span>
+                          {isLo
+                            ? 'ຂໍ້ມູນຫຼັກ & ອ້າງອີງທະບຽນພະນັກງານ'
+                            : 'Core Identity & Registry Reference'}
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {isLo
+                            ? 'ລະຫັດພະນັກງານ, ພະແນກ ແລະ ຊື່-ນາມສະກຸນ ທີ່ເຊື່ອມໂຍງກັບທະບຽນຫຼັກ'
+                            : 'Employee code, department, and legal names linked to the HR Employee Registry'}
+                        </p>
+                      </div>
+                      {canOpenRegistry && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isFormDirty) {
+                              setConfirmDiscardOpen(true);
+                              return;
+                            }
+                            closeEditorImmediately();
+                            handleOpenEmployeeRegistry();
+                          }}
+                          className="lg:hidden inline-flex items-center gap-1 text-xs font-semibold text-[#0755AD] dark:text-sky-400 hover:underline cursor-pointer"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>{isLo ? 'ໄປທະບຽນພະນັກງານ' : 'Open Registry'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* CREATE mode source switcher for Admins */}
+                    {isAdminManager && drawerMode === 'CREATE' && (
+                      <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 max-w-md">
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchCreateSource('REGISTRY')}
+                          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                            createSource === 'REGISTRY'
+                              ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-400 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                          }`}
+                        >
+                          {isLo ? 'ເລືອກຈາກທະບຽນພະນັກງານ' : 'Select from Registry'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchCreateSource('NEW_EMPLOYEE')}
+                          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                            createSource === 'NEW_EMPLOYEE'
+                              ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-400 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                          }`}
+                        >
+                          {isLo ? '+ ເພີ່ມພະນັກງານໃໝ່' : '+ Add New Employee'}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Registry selector (CREATE-REGISTRY mode OR unlinked EDIT mode) */}
+                    {isAdminManager &&
+                      ((drawerMode === 'CREATE' && createSource === 'REGISTRY') ||
+                        (drawerMode === 'EDIT' && !editingRow?.employee)) && (
+                        <div>
+                          {selectableRegistryEmployees.length > 0 ? (
+                            <Select
+                              label={`${
+                                isLo
+                                  ? 'ເລືອກພະນັກງານຈາກທະບຽນພະນັກງານ'
+                                  : 'Select Employee from Registry'
+                              }${drawerMode === 'CREATE' && createSource === 'REGISTRY' ? ' *' : ''}`}
+                              value={linkedEmployeeSelection}
+                              error={formErrors.employeeId}
+                              onChange={(e) => handleSelectLinkedEmployee(e.target.value)}
+                              options={[
+                                {
+                                  value: '',
+                                  label: isLo
+                                    ? '— ເລືອກພະນັກງານຈາກທະບຽນພະນັກງານ —'
+                                    : '— Select an employee from Registry —'
+                                },
+                                ...selectableRegistryEmployees.map(({ emp, isUnlinked }) => ({
+                                  value: emp.id,
+                                  label: `${emp.employeeCode} · ${emp.fullNameLo} (${formatDepartmentCode(
+                                    emp.departmentId
+                                  )})${
+                                    !isUnlinked
+                                      ? isLo
+                                        ? ' [ມີຂໍ້ມູນແລ້ວ]'
+                                        : ' [Has Profile]'
+                                      : ''
+                                  }`
+                                }))
+                              ]}
+                            />
+                          ) : (
+                            <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-xs text-slate-700 dark:text-slate-300">
+                              {isLo
+                                ? 'ຍັງບໍ່ມີລາຍຊື່ໃນທະບຽນພະນັກງານ — ກະລຸນາປ່ຽນໄປແຖບ "+ ເພີ່ມພະນັກງານໃໝ່" ເພື່ອປ້ອນຂໍ້ມູນ ແລະ ສ້າງໄດ້ທັນທີ.'
+                                : 'No employees in the Registry yet — switch to "+ Add New Employee" to create both records right here.'}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                    {/* Referenced Employee Master Summary */}
+                    {drawerReferencedEmployee && (
+                      <div className="p-3.5 rounded-lg border border-sky-200 dark:border-sky-800/60 bg-sky-50/60 dark:bg-sky-950/30 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <span className="font-semibold text-[#0B2447] dark:text-sky-200">
+                            {isLo ? 'ອ້າງອີງທະບຽນພະນັກງານ:' : 'Linked to Employee Registry:'}
+                          </span>
+                          <span className="font-mono-tabular font-bold text-[#0755AD] dark:text-sky-400">
+                            {drawerReferencedEmployee.employeeCode}
+                          </span>
+                          <span className="text-slate-400">·</span>
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {formState.fullNameLo || drawerReferencedEmployee.fullNameLo}
+                          </span>
+                          <span className="text-slate-400">·</span>
+                          <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                            {formatDepartmentCode(
+                              formDepartmentId || drawerReferencedEmployee.departmentId
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-400">
+                          {isAdminManager
+                            ? isLo
+                              ? 'ການແກ້ໄຂຊື່-ນາມສະກຸນ, ເບີໂທ ແລະ ພະແນກ ຈະຖືກອັບເດດເຊື່ອມໂຍງໄປທະບຽນພະນັກງານອັດຕະໂນມັດ.'
+                              : 'Updates to full name, phone, and department automatically sync back to the Employee Registry.'
+                            : isLo
+                            ? 'ລະຫັດພະນັກງານ, ຊື່-ນາມສະກຸນ ແລະ ພະແນກ ຖືກຄວບຄຸມໂດຍຝ່າຍບຸກຄະລາກອນ.'
+                            : 'Employee code, full name, and department are managed by HR.'}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Core Identity 2-Column Grid */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <Input
+                        label={`${isLo ? 'ລະຫັດພະນັກງານ' : 'Employee Code'}${isAdminManager ? ' *' : ''}`}
+                        value={formState.employeeCode || ''}
+                        maxLength={32}
+                        disabled={
+                          !isAdminManager ||
+                          Boolean(drawerReferencedEmployee) ||
+                          (drawerMode === 'CREATE' && createSource === 'REGISTRY')
+                        }
+                        error={formErrors.employeeCode}
+                        placeholder="LHSE-0001"
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, employeeCode: e.target.value }))
+                        }
+                      />
+                      <Select
+                        label={`${isLo ? 'ພະແນກ / ໜ່ວຍງານ' : 'Department'}${isAdminManager ? ' *' : ''}`}
+                        value={formDepartmentId}
+                        disabled={
+                          !isHrOrSuper || (drawerMode === 'CREATE' && createSource === 'REGISTRY')
+                        }
+                        onChange={(e) => setFormDepartmentId(e.target.value)}
+                        options={departmentSelectOptions}
+                      />
+                      <Input
+                        label={`${isLo ? 'ຊື່ ແລະ ນາມສະກຸນ (ພາສາລາວ)' : 'Full Name (Lao)'}${isAdminManager ? ' *' : ''}`}
+                        value={formState.fullNameLo || ''}
+                        maxLength={200}
+                        disabled={
+                          !isAdminManager || (drawerMode === 'CREATE' && createSource === 'REGISTRY')
+                        }
+                        error={formErrors.fullNameLo}
+                        placeholder={isLo ? 'ເຊັ່ນ: ທ້າວ ສົມຊາຍ ພົມມະວົງ' : 'Lao full name'}
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, fullNameLo: e.target.value }))
+                        }
+                      />
+                      <Input
+                        label={isLo ? 'ຊື່ ແລະ ນາມສະກຸນ (ພາສາອັງກິດ)' : 'Full Name (English)'}
+                        value={formState.fullNameEn || ''}
+                        maxLength={200}
+                        disabled={
+                          !isAdminManager || (drawerMode === 'CREATE' && createSource === 'REGISTRY')
+                        }
+                        error={formErrors.fullNameEn}
+                        placeholder="Somchai Phommavong"
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, fullNameEn: e.target.value }))
+                        }
+                      />
+                    </div>
+                    {!isAdminManager && !drawerReferencedEmployee && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {isLo
+                          ? 'ລະຫັດພະນັກງານ, ຊື່-ນາມສະກຸນ ແລະ ພະແນກ ຖືກຄວບຄຸມໂດຍຝ່າຍບຸກຄະລາກອນ. ທ່ານສາມາດອັບເດດຮູບ, ຂໍ້ມູນຕິດຕໍ່, ທີ່ຢູ່ ແລະ ຜູ້ຕິດຕໍ່ສຸກເສີນໄດ້.'
+                          : 'Code, full name, and department are HR-governed. You may update your photo, contact details, address, and emergency contact.'}
+                      </p>
+                    )}
+                  </section>
+
+                  {/* 03. Basic Personal Details */}
+                  <section
+                    ref={(el) => {
+                      editorSectionRefs.current.personal = el;
+                    }}
+                    data-section-id="personal"
+                    className="space-y-4 border-t border-slate-200 dark:border-slate-800 pt-7 scroll-mt-5"
+                  >
+                    <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                      <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400 mr-1.5">
+                        03.
+                      </span>
+                      {isLo ? 'ຂໍ້ມູນສ່ວນຕົວພື້ນຖານ' : 'Basic Personal Details'}
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <Input
+                        label={isLo ? 'ຊື່ຫຼິ້ນ' : 'Nickname'}
+                        value={formState.nickname || ''}
+                        maxLength={80}
+                        error={formErrors.nickname}
+                        onChange={(e) => setFormState((s) => ({ ...s, nickname: e.target.value }))}
+                      />
+                      <Input
+                        label={isLo ? 'ສັນຊາດ' : 'Nationality'}
+                        value={formState.nationality || ''}
+                        maxLength={80}
+                        error={formErrors.nationality}
+                        placeholder={isLo ? 'ເຊັ່ນ: ລາວ' : 'e.g. Lao'}
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, nationality: e.target.value }))
+                        }
+                      />
+                      <Select
+                        label={isLo ? 'ສະຖານະພາບສົມລົດ' : 'Marital Status'}
+                        value={formState.maritalStatus || ''}
+                        error={formErrors.maritalStatus}
+                        onChange={(e) =>
+                          setFormState((s) => ({
+                            ...s,
+                            maritalStatus: e.target.value as MaritalStatus
+                          }))
+                        }
+                        options={[
+                          { value: '', label: isLo ? '— ເລືອກ —' : '— Select —' },
+                          { value: 'SINGLE', label: isLo ? 'ໂສດ' : 'Single' },
+                          { value: 'MARRIED', label: isLo ? 'ສົມລົດແລ້ວ' : 'Married' },
+                          { value: 'DIVORCED', label: isLo ? 'ຢ່າຮ້າງ' : 'Divorced' },
+                          { value: 'WIDOWED', label: isLo ? 'ໝ້າຍ' : 'Widowed' },
+                          {
+                            value: 'PREFER_NOT_TO_SAY',
+                            label: isLo ? 'ບໍ່ປະສົງລະບຸ' : 'Prefer not to say'
+                          }
+                        ]}
+                      />
+                      <Select
+                        label={isLo ? 'ກຸ່ມເລືອດ' : 'Blood Group'}
+                        value={formState.bloodGroup || ''}
+                        error={formErrors.bloodGroup}
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, bloodGroup: e.target.value as BloodGroup }))
+                        }
+                        options={[
+                          { value: '', label: isLo ? '— ເລືອກ —' : '— Select —' },
+                          { value: 'A+', label: 'A+' },
+                          { value: 'A-', label: 'A-' },
+                          { value: 'B+', label: 'B+' },
+                          { value: 'B-', label: 'B-' },
+                          { value: 'AB+', label: 'AB+' },
+                          { value: 'AB-', label: 'AB-' },
+                          { value: 'O+', label: 'O+' },
+                          { value: 'O-', label: 'O-' },
+                          { value: 'UNKNOWN', label: isLo ? 'ບໍ່ຊາບ' : 'Unknown' }
+                        ]}
+                      />
+                    </div>
+                  </section>
+
+                  {/* 04. Contact Details */}
+                  <section
+                    ref={(el) => {
+                      editorSectionRefs.current.contact = el;
+                    }}
+                    data-section-id="contact"
+                    className="space-y-4 border-t border-slate-200 dark:border-slate-800 pt-7 scroll-mt-5"
+                  >
+                    <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                      <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400 mr-1.5">
+                        04.
+                      </span>
+                      {isLo ? 'ຂໍ້ມູນການຕິດຕໍ່' : 'Contact Details'}
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <Input
+                        label={isLo ? 'ເບີໂທລະສັບຫຼັກ' : 'Primary Phone'}
+                        value={formState.phone || ''}
+                        maxLength={40}
+                        error={formErrors.phone}
+                        placeholder="+856 20 ..."
+                        onChange={(e) => setFormState((s) => ({ ...s, phone: e.target.value }))}
+                      />
+                      <Input
+                        label={isLo ? 'ເບີໂທສຳຮອງ' : 'Secondary Phone'}
+                        value={formState.secondaryPhone || ''}
+                        maxLength={40}
+                        error={formErrors.secondaryPhone}
+                        placeholder="+856 20 ..."
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, secondaryPhone: e.target.value }))
+                        }
+                      />
+                      <div className="md:col-span-2">
+                        <Input
+                          label={isLo ? 'ອີເມວສ່ວນຕົວ' : 'Personal Email'}
+                          type="email"
+                          value={formState.personalEmail || ''}
+                          maxLength={200}
+                          error={formErrors.personalEmail}
+                          placeholder="name@example.com"
+                          onChange={(e) =>
+                            setFormState((s) => ({ ...s, personalEmail: e.target.value }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* 05. Residential Address */}
+                  <section
+                    ref={(el) => {
+                      editorSectionRefs.current.address = el;
+                    }}
+                    data-section-id="address"
+                    className="space-y-4 border-t border-slate-200 dark:border-slate-800 pt-7 scroll-mt-5"
+                  >
+                    <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                      <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400 mr-1.5">
+                        05.
+                      </span>
+                      {isLo ? 'ທີ່ຢູ່ປັດຈຸບັນ & ທີ່ຢູ່ຖາວອນ' : 'Residential Address'}
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <Input
+                        label={isLo ? 'ບ້ານ' : 'Village'}
+                        value={formState.currentVillage || ''}
+                        maxLength={120}
+                        error={formErrors.currentVillage}
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, currentVillage: e.target.value }))
+                        }
+                      />
+                      <Input
+                        label={isLo ? 'ເມືອງ' : 'District'}
+                        value={formState.currentDistrict || ''}
+                        maxLength={120}
+                        error={formErrors.currentDistrict}
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, currentDistrict: e.target.value }))
+                        }
+                      />
+                      <Input
+                        label={isLo ? 'ແຂວງ / ນະຄອນຫຼວງ' : 'Province'}
+                        value={formState.currentProvince || ''}
+                        maxLength={120}
+                        error={formErrors.currentProvince}
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, currentProvince: e.target.value }))
+                        }
+                      />
+                    </div>
+                    <Input
+                      label={isLo ? 'ທີ່ຢູ່ຖາວອນ / ລາຍລະອຽດເພີ່ມເຕີມ' : 'Permanent Address'}
+                      value={formState.permanentAddress || ''}
+                      maxLength={300}
+                      error={formErrors.permanentAddress}
+                      onChange={(e) =>
+                        setFormState((s) => ({ ...s, permanentAddress: e.target.value }))
+                      }
+                    />
+                  </section>
+
+                  {/* 06. Emergency Contact, Preferred Language & Notes */}
+                  <section
+                    ref={(el) => {
+                      editorSectionRefs.current.emergency = el;
+                    }}
+                    data-section-id="emergency"
+                    className="space-y-4 border-t border-slate-200 dark:border-slate-800 pt-7 scroll-mt-5"
+                  >
+                    <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                      <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400 mr-1.5">
+                        06.
+                      </span>
+                      {isLo
+                        ? 'ຜູ້ຕິດຕໍ່ກໍລະນີສຸກເສີນ & ໝາຍເຫດສ່ວນຕົວ'
+                        : 'Emergency Contact & Personal Notes'}
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <Input
+                        label={isLo ? 'ຊື່ຜູ້ຕິດຕໍ່ສຸກເສີນ' : 'Emergency Contact Name'}
+                        value={formState.emergencyContactName || ''}
+                        maxLength={160}
+                        error={formErrors.emergencyContactName}
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, emergencyContactName: e.target.value }))
+                        }
+                      />
+                      <Input
+                        label={isLo ? 'ຄວາມສຳພັນ' : 'Relationship'}
+                        value={formState.emergencyContactRelation || ''}
+                        maxLength={80}
+                        error={formErrors.emergencyContactRelation}
+                        placeholder={isLo ? 'ເຊັ່ນ: ຄູ່ສົມລົດ, ພໍ່/ແມ່, ພີ່ນ້ອງ' : 'e.g. Spouse, Parent'}
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, emergencyContactRelation: e.target.value }))
+                        }
+                      />
+                      <Input
+                        label={isLo ? 'ເບີໂທສຸກເສີນ' : 'Emergency Phone'}
+                        value={formState.emergencyContactPhone || ''}
+                        maxLength={40}
+                        error={formErrors.emergencyContactPhone}
+                        placeholder="+856 20 ..."
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, emergencyContactPhone: e.target.value }))
+                        }
+                      />
+                      <Input
+                        label={isLo ? 'ທີ່ຢູ່ຜູ້ຕິດຕໍ່ສຸກເສີນ' : 'Emergency Address'}
+                        value={formState.emergencyContactAddress || ''}
+                        maxLength={240}
+                        error={formErrors.emergencyContactAddress}
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, emergencyContactAddress: e.target.value }))
+                        }
+                      />
+                      <Select
+                        label={isLo ? 'ພາສາທີ່ຕ້ອງການໃຊ້ງານ' : 'Preferred Language'}
+                        value={formState.preferredLanguage || 'lo'}
+                        onChange={(e) =>
+                          setFormState((s) => ({
+                            ...s,
+                            preferredLanguage: e.target.value === 'en' ? 'en' : 'lo'
+                          }))
+                        }
+                        options={[
+                          { value: 'lo', label: 'ພາສາລາວ (Lao)' },
+                          { value: 'en', label: 'English' }
+                        ]}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="personal-short-bio"
+                        className="block text-xs font-semibold text-slate-800 dark:text-slate-100"
+                      >
+                        {isLo ? 'ແນະນຳຕົວ / ໝາຍເຫດສ່ວນຕົວ' : 'Short Bio / Notes'}
+                      </label>
+                      <textarea
+                        id="personal-short-bio"
+                        rows={3}
+                        maxLength={500}
+                        value={formState.shortBio || ''}
+                        onChange={(e) => setFormState((s) => ({ ...s, shortBio: e.target.value }))}
+                        className="w-full px-3 py-2 text-sm rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#2196D3]/30 focus:border-[#0755AD]"
+                      />
+                      {formErrors.shortBio && (
+                        <p className="text-xs font-medium text-[#C52828] dark:text-rose-300">
+                          {formErrors.shortBio}
+                        </p>
+                      )}
+                    </div>
+                  </section>
+                </form>
+              </div>
             </div>
+
+            {/* Sticky Bottom Action Bar */}
+            <footer className="shrink-0 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 sm:px-7 py-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  {saveError || totalFormErrors > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (firstErrorSection) scrollToEditorSection(firstErrorSection);
+                      }}
+                      className="inline-flex items-center gap-2 text-left text-xs font-medium text-[#C52828] dark:text-rose-300 hover:underline cursor-pointer"
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {saveError || Object.values(formErrors)[0]}
+                      </span>
+                    </button>
+                  ) : isFormDirty ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                      <span>
+                        {isLo
+                          ? 'ມີການປ່ຽນແປງທີ່ຍັງບໍ່ທັນບັນທຶກ — ກົດບັນທຶກເພື່ອຢືນຢັນຂໍ້ມູນ'
+                          : 'You have unsaved changes — click Save to confirm'}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {isLo
+                        ? 'ຂໍ້ມູນທີ່ບັນທຶກຈະອັບເດດເຂົ້າຟອມ A4 ແລະ ທະບຽນອັດຕະໂນມັດ'
+                        : 'Saved updates reflect immediately on the A4 form and linked registry'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 shrink-0">
+                  <Button
+                    variant="outline"
+                    type="button"
+                    disabled={saving}
+                    onClick={handleRequestCloseEditor}
+                  >
+                    {isLo ? 'ຍົກເລີກ' : 'Cancel'}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    type="submit"
+                    form="personal-profile-editor-form"
+                    disabled={saving || photoProcessing}
+                  >
+                    {saving
+                      ? isLo
+                        ? 'ກຳລັງບັນທຶກ...'
+                        : 'Saving...'
+                      : drawerMode === 'CREATE'
+                      ? isLo
+                        ? 'ສ້າງຂໍ້ມູນສ່ວນຕົວ'
+                        : 'Create Profile'
+                      : isLo
+                      ? 'ບັນທຶກການແກ້ໄຂ'
+                      : 'Save Changes'}
+                  </Button>
+                </div>
+              </div>
+            </footer>
           </div>
-        </form>
-      </Drawer>
+        </div>
+      )}
+
+      {/* CONFIRM DISCARD UNSAVED CHANGES DIALOG (rendered after full-screen modal so it layers on top) */}
+      <ConfirmationDialog
+        open={confirmDiscardOpen}
+        title={isLo ? 'ມີຂໍ້ມູນທີ່ຍັງບໍ່ທັນບັນທຶກ' : 'Unsaved Changes'}
+        message={
+          isLo
+            ? 'ທ່ານໄດ້ແກ້ໄຂຂໍ້ມູນບາງສ່ວນແລ້ວແຕ່ຍັງບໍ່ທັນກົດບັນທຶກ. ຕ້ອງການປິດໜ້າຕ່າງ ແລະ ຍົກເລີກການປ່ຽນແປງນີ້ແທ້ບໍ່?'
+            : 'You have unsaved changes in this form. Are you sure you want to close and discard your edits?'
+        }
+        confirmLabel={isLo ? 'ປິດໂດຍບໍ່ບັນທຶກ' : 'Discard & Close'}
+        cancelLabel={isLo ? 'ແກ້ໄຂຕໍ່' : 'Keep Editing'}
+        variant="danger"
+        onConfirm={closeEditorImmediately}
+        onCancel={() => !saving && setConfirmDiscardOpen(false)}
+      />
 
       {/* CONFIRM DELETE (SOFT-DELETE / ARCHIVE) DIALOG */}
       <ConfirmationDialog

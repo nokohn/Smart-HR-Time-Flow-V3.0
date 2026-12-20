@@ -27,20 +27,22 @@ function normalizeOrigin(raw: string | undefined): string | null {
 }
 
 export function resolveTrustProxyHops(): number {
-  const raw = Number(process.env.TRUST_PROXY_HOPS ?? '1');
-  if (!Number.isInteger(raw)) return 1;
+  const raw = Number(process.env.TRUST_PROXY_HOPS ?? '0');
+  if (!Number.isInteger(raw)) return 0;
   return Math.max(0, Math.min(5, raw));
 }
 
 export function buildAllowedCorsOrigins(isProduction: boolean): Set<string> {
   const allowed = new Set<string>();
   const appOrigin = normalizeOrigin(process.env.APP_URL);
-  if (appOrigin) allowed.add(appOrigin);
+  if (appOrigin && (!isProduction || appOrigin.startsWith('https://'))) {
+    allowed.add(appOrigin);
+  }
 
   const extra = (process.env.ALLOWED_CORS_ORIGINS || '')
     .split(',')
     .map((s) => normalizeOrigin(s))
-    .filter((s): s is string => Boolean(s));
+    .filter((s): s is string => typeof s === 'string' && (!isProduction || s.startsWith('https://')));
   for (const origin of extra) allowed.add(origin);
 
   if (!isProduction) {
@@ -63,10 +65,15 @@ export function isCorsOriginAllowed(
   const allowedSet = buildAllowedCorsOrigins(isProduction);
   if (allowedSet.has(normalized)) return true;
 
-  // Allow exact same-origin requests matching the active host header (e.g. Cloud Run preview URL)
+  // In production, enforce exact configured HTTPS origin allowlist only — never trust arbitrary Host / X-Forwarded-Host headers
+  if (isProduction) {
+    return false;
+  }
+
+  // In non-production dev/preview environments, allow exact same-origin requests matching the active host header
   if (reqHost) {
     const cleanHost = reqHost.split(',')[0].trim();
-    const proto = (reqProto || (isProduction ? 'https' : 'http')).split(',')[0].trim();
+    const proto = (reqProto || 'http').split(',')[0].trim();
     const sameOriginHttps = normalizeOrigin(`https://${cleanHost}`);
     const sameOriginProto = normalizeOrigin(`${proto}://${cleanHost}`);
     if (normalized === sameOriginHttps || normalized === sameOriginProto) {
@@ -130,8 +137,9 @@ export function buildCspDirectives(isProduction: boolean): Record<string, string
 
 export function createEnterpriseApp(options?: { isProduction?: boolean; disableRateLimit?: boolean }) {
   const isProduction = options?.isProduction ?? process.env.NODE_ENV === 'production';
+  const trustProxyHops = resolveTrustProxyHops();
   const app = express();
-  app.set('trust proxy', resolveTrustProxyHops());
+  app.set('trust proxy', trustProxyHops);
   app.disable('x-powered-by');
 
   // Correlation ID middleware for traceability across API responses and security logs
@@ -146,7 +154,7 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
     next();
   });
 
-  // Strict security headers & CSP (no wildcard *.run.app in V3.2)
+  // Strict security headers & CSP (no wildcard *.run.app)
   app.use(
     helmet({
       contentSecurityPolicy: {
@@ -160,11 +168,21 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
     })
   );
 
-  // V3.2 (V32-006): Exact CORS allowlist — wildcard *.run.app removed; disallowed OPTIONS rejected with 403
+  // V3.2.2 (322-05): Exact CORS allowlist, no-store API caching, and 403 rejection on ALL disallowed API requests
   app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
     const origin = req.headers.origin;
-    const reqHost = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
-    const reqProto = (req.headers['x-forwarded-proto'] as string | undefined) || req.protocol;
+    const reqHost =
+      trustProxyHops > 0
+        ? (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host
+        : req.headers.host;
+    const reqProto =
+      trustProxyHops > 0
+        ? (req.headers['x-forwarded-proto'] as string | undefined) || req.protocol
+        : req.protocol;
     const allowed = isCorsOriginAllowed(origin, reqHost, reqProto, isProduction);
 
     if (origin && allowed) {
@@ -182,10 +200,8 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
         correlationId: (req as express.Request & { correlationId?: string }).correlationId,
         detail: `Rejected disallowed CORS origin on ${req.method} ${req.path}`
       });
-      if (req.method === 'OPTIONS') {
-        res.status(403).json({ error: 'CORS origin not allowed', code: 'CORS_ORIGIN_DENIED' });
-        return;
-      }
+      res.status(403).json({ error: 'CORS origin not allowed', code: 'CORS_ORIGIN_DENIED' });
+      return;
     }
 
     if (req.method === 'OPTIONS') {
@@ -222,16 +238,20 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
   });
 
   app.use('/api', (err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    const errObj = err as { status?: number; type?: string };
-    const status = typeof errObj?.status === 'number' ? errObj.status : 400;
+    const errObj = err as { status?: number; statusCode?: number; type?: string };
+    const rawStatus = typeof errObj?.status === 'number' ? errObj.status : errObj?.statusCode;
+    const status = typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
     const message =
       errObj?.type === 'entity.too.large'
         ? 'Request payload exceeds allowed size limit'
         : errObj?.type === 'entity.parse.failed'
         ? 'Malformed JSON payload'
+        : status >= 500
+        ? 'Internal API server error'
         : 'API request error';
-    res.status(status >= 400 && status < 600 ? status : 500).json({
+    res.status(status).json({
       error: message,
+      code: status >= 500 ? 'INTERNAL_SERVER_ERROR' : 'API_REQUEST_ERROR',
       correlationId: (req as express.Request & { correlationId?: string }).correlationId
     });
   });
@@ -241,6 +261,12 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
 
 async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production';
+  if (isProduction) {
+    const appOrigin = normalizeOrigin(process.env.APP_URL);
+    if (!appOrigin || !appOrigin.startsWith('https://')) {
+      throw new Error('PRODUCTION_CONFIG_ERROR: APP_URL must be configured as an exact HTTPS origin in production');
+    }
+  }
   const app = createEnterpriseApp({ isProduction });
   const httpServer = http.createServer(app);
 
@@ -266,11 +292,11 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Smart-HR-Time Flow V3.2.0 listening on http://0.0.0.0:${PORT} (env=${isProduction ? 'production' : 'development'})`);
+    console.log(`Smart-HR-Time Flow V3.2.2 listening on http://0.0.0.0:${PORT} (env=${isProduction ? 'production' : 'development'})`);
   });
 
   const shutdown = (signal: string) => {
-    console.log(`Received ${signal}; shutting down Smart-HR-Time Flow V3.2.0 gracefully...`);
+    console.log(`Received ${signal}; shutting down Smart-HR-Time Flow V3.2.2 gracefully...`);
     httpServer.close(() => process.exit(0));
     setTimeout(() => process.exit(1), 5000).unref();
   };

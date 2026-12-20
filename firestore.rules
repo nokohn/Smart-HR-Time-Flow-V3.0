@@ -422,6 +422,11 @@ service cloud.firestore {
         ));
     }
 
+    function isValidEmployeeInDepartment(empId, deptId) {
+      let empPath = /databases/$(database)/documents/employees/$(empId);
+      return exists(empPath) && get(empPath).data.departmentId == deptId;
+    }
+
     match /attendance_events/{eventId} {
       allow get: if isAssignedActiveUser() && isValidId(eventId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource();
@@ -434,6 +439,10 @@ service cloud.firestore {
           !(incoming().sourceMethod in ['USB_IMPORT', 'ZKTECO_K50', 'CORRECTION']) ||
           isHrAdmin() ||
           isDepartmentAdmin(incoming().departmentId)
+        ) &&
+        (
+          !(incoming().sourceMethod in ['USB_IMPORT', 'ZKTECO_K50']) ||
+          isValidEmployeeInDepartment(incoming().employeeId, incoming().departmentId)
         ) &&
         (
           incoming().sourceMethod != 'QR' || (
@@ -715,71 +724,124 @@ service cloud.firestore {
         data.version is number && data.version >= 1 && data.version <= 1000000;
     }
 
-    function hasCoupledLeaveBalanceDeduction(reqData, incomingData) {
-      return 'balanceDocId' in incomingData &&
-        isValidId(incomingData.balanceDocId) &&
-        existsAfter(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)) &&
-        getAfter(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)).data.employeeId == reqData.employeeId &&
-        getAfter(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)).data.leaveTypeId == reqData.leaveTypeId &&
-        getAfter(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)).data.departmentId == reqData.departmentId &&
-        getAfter(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)).data.remaining >= 0 &&
+    function userHasDeptAccess(u, deptId) {
+      return u.roleTemplate in ['SUPER_ADMIN', 'HR_ADMIN'] ||
+        u.departmentId == deptId ||
+        (u.departmentScopes is list && deptId in u.departmentScopes);
+    }
+
+    function userIsLeaveApprover(u, deptId) {
+      return u.roleTemplate in ['SUPER_ADMIN', 'HR_ADMIN', 'EXECUTIVE_USER'] ||
+        (u.roleTemplate == 'DEPARTMENT_ADMIN' && (
+          u.departmentId == deptId ||
+          (u.departmentScopes is list && deptId in u.departmentScopes)
+        ));
+    }
+
+    function canActForLeaveEmployee(empId, deptId, u) {
+      let empPath = /databases/$(database)/documents/employees/$(empId);
+      return empId == request.auth.uid || (
+        exists(empPath) &&
+        matchesLeaveEmployeeRecord(get(empPath).data, deptId, u)
+      );
+    }
+
+    function matchesLeaveEmployeeRecord(emp, deptId, u) {
+      return emp.departmentId == deptId && (
+        ('linkedUserId' in emp && emp.linkedUserId == request.auth.uid) ||
+        u.roleTemplate in ['SUPER_ADMIN', 'HR_ADMIN'] ||
+        (u.roleTemplate == 'DEPARTMENT_ADMIN' && (
+          u.departmentId == deptId ||
+          (u.departmentScopes is list && deptId in u.departmentScopes)
+        ))
+      );
+    }
+
+    function checkExistingBalanceDeduction(balPath, afterBal, daysRequested) {
+      let beforeBal = get(balPath).data;
+      let delta = afterBal.used - beforeBal.used;
+      return delta >= daysRequested - 0.01 &&
+        delta <= daysRequested + 0.01 &&
+        afterBal.version == beforeBal.version + 1;
+    }
+
+    function checkCoupledBalanceAfter(balPath, reqData) {
+      let afterBal = getAfter(balPath).data;
+      return afterBal.employeeId == reqData.employeeId &&
+        afterBal.leaveTypeId == reqData.leaveTypeId &&
+        afterBal.departmentId == reqData.departmentId &&
+        afterBal.remaining >= 0 &&
+        'lastLeaveRequestId' in afterBal &&
+        afterBal.lastLeaveRequestId == reqData.id &&
         (
-          (
-            exists(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)) &&
-            getAfter(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)).data.used >=
-              get(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)).data.used + reqData.daysRequested - 0.01 &&
-            getAfter(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)).data.version ==
-              get(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)).data.version + 1
-          ) || (
-            !exists(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)) &&
-            getAfter(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)).data.used >= reqData.daysRequested - 0.01 &&
-            getAfter(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId)).data.version == 1
+          (exists(balPath) && checkExistingBalanceDeduction(balPath, afterBal, reqData.daysRequested)) ||
+          (!exists(balPath) &&
+            afterBal.used >= reqData.daysRequested - 0.01 &&
+            afterBal.used <= reqData.daysRequested + 0.01 &&
+            afterBal.version == 1
           )
         );
     }
 
-    match /leave_requests/{leaveRequestId} {
-      allow get: if isAssignedActiveUser() && isValidId(leaveRequestId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
-      allow list: if canListScopedResource();
-      allow create: if isNotAuditor() &&
+    function hasCoupledLeaveBalanceDeduction(reqData, incomingData) {
+      return 'balanceDocId' in incomingData &&
+        isValidId(incomingData.balanceDocId) &&
+        checkCoupledBalancePath(/databases/$(database)/documents/leave_balances/$(incomingData.balanceDocId), reqData);
+    }
+
+    function checkCoupledBalancePath(balPath, reqData) {
+      return existsAfter(balPath) && checkCoupledBalanceAfter(balPath, reqData);
+    }
+
+    function canCreateLeaveRequest(leaveRequestId, req) {
+      let u = userRecord();
+      return u.status == 'ACTIVE' &&
+        u.departmentId != 'UNASSIGNED' &&
+        u.roleTemplate != 'AUDITOR' &&
         isValidId(leaveRequestId) &&
-        isValidLeaveRequest(incoming()) &&
-        incoming().id == leaveRequestId &&
-        incoming().startDate[0:4] == incoming().endDate[0:4] &&
-        canWriteInDepartment(incoming().departmentId) &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().status in ['DRAFT', 'SUBMITTED'] &&
-        incoming().version == 1;
-      allow update: if isAssignedActiveUser() &&
-        userRecord().roleTemplate != 'AUDITOR' &&
+        isValidLeaveRequest(req) &&
+        req.id == leaveRequestId &&
+        req.startDate[0:4] == req.endDate[0:4] &&
+        userHasDeptAccess(u, req.departmentId) &&
+        canActForLeaveEmployee(req.employeeId, req.departmentId, u) &&
+        req.createdBy == request.auth.uid &&
+        req.status in ['DRAFT', 'SUBMITTED'] &&
+        req.version == 1;
+    }
+
+    function canUpdateLeaveRequest(leaveRequestId, req, cur) {
+      let u = userRecord();
+      let changedKeys = req.diff(cur).affectedKeys();
+      return u.status == 'ACTIVE' &&
+        u.departmentId != 'UNASSIGNED' &&
+        u.roleTemplate != 'AUDITOR' &&
         isValidId(leaveRequestId) &&
-        isValidLeaveRequest(incoming()) &&
-        !(existing().status in ['APPROVED', 'REJECTED', 'CANCELLED', 'ARCHIVED']) &&
-        incoming().id == existing().id &&
-        incoming().organizationId == existing().organizationId &&
-        incoming().departmentId == existing().departmentId &&
-        incoming().employeeId == existing().employeeId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().version == existing().version + 1 &&
+        isValidLeaveRequest(req) &&
+        !(cur.status in ['APPROVED', 'REJECTED', 'CANCELLED', 'ARCHIVED']) &&
+        req.id == cur.id &&
+        req.organizationId == cur.organizationId &&
+        req.departmentId == cur.departmentId &&
+        req.employeeId == cur.employeeId &&
+        req.createdAt == cur.createdAt &&
+        req.createdBy == cur.createdBy &&
         (
           (
-            existing().createdBy == request.auth.uid &&
+            cur.createdBy == request.auth.uid &&
             (
               (
-                existing().status in ['DRAFT', 'SUBMITTED', 'RETURNED'] &&
-                incoming().status == 'CANCELLED' &&
-                incoming().leaveTypeId == existing().leaveTypeId &&
-                incoming().startDate == existing().startDate &&
-                incoming().endDate == existing().endDate &&
-                incoming().daysRequested == existing().daysRequested &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'version'])
+                cur.status in ['DRAFT', 'SUBMITTED', 'RETURNED'] &&
+                req.status == 'CANCELLED' &&
+                req.leaveTypeId == cur.leaveTypeId &&
+                req.startDate == cur.startDate &&
+                req.endDate == cur.endDate &&
+                req.daysRequested == cur.daysRequested &&
+                changedKeys.hasOnly(['status', 'updatedAt', 'version'])
               ) ||
               (
-                existing().status == 'RETURNED' &&
-                incoming().status == 'SUBMITTED' &&
-                incoming().startDate[0:4] == incoming().endDate[0:4] &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
+                cur.status == 'RETURNED' &&
+                req.status == 'SUBMITTED' &&
+                req.startDate[0:4] == req.endDate[0:4] &&
+                changedKeys.hasOnly([
                   'leaveTypeId', 'startDate', 'endDate', 'daysRequested',
                   'isPartialDay', 'reason', 'status', 'updatedAt', 'version'
                 ])
@@ -787,26 +849,33 @@ service cloud.firestore {
             )
           ) ||
           (
-            (isHrAdmin() || isDepartmentAdmin(existing().departmentId) || isExecutiveUser()) &&
-            existing().createdBy != request.auth.uid &&
-            existing().status in ['SUBMITTED', 'IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW'] &&
-            incoming().status in ['IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW', 'APPROVED', 'REJECTED', 'RETURNED'] &&
-            incoming().leaveTypeId == existing().leaveTypeId &&
-            incoming().startDate == existing().startDate &&
-            incoming().endDate == existing().endDate &&
-            incoming().daysRequested == existing().daysRequested &&
-            incoming().approvedBy == request.auth.uid &&
+            userIsLeaveApprover(u, cur.departmentId) &&
+            cur.createdBy != request.auth.uid &&
+            cur.status in ['SUBMITTED', 'IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW'] &&
+            req.status in ['IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW', 'APPROVED', 'REJECTED', 'RETURNED'] &&
+            req.leaveTypeId == cur.leaveTypeId &&
+            req.startDate == cur.startDate &&
+            req.endDate == cur.endDate &&
+            req.daysRequested == cur.daysRequested &&
+            req.approvedBy == request.auth.uid &&
             (
-              incoming().status != 'APPROVED' || (
-                incoming().startDate[0:4] == incoming().endDate[0:4] &&
-                hasCoupledLeaveBalanceDeduction(existing(), incoming())
+              req.status != 'APPROVED' || (
+                req.startDate[0:4] == req.endDate[0:4] &&
+                hasCoupledLeaveBalanceDeduction(cur, req)
               )
             ) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
+            changedKeys.hasOnly([
               'status', 'approvedBy', 'approvedByUids', 'balanceDocId', 'reviewerNotes', 'updatedAt', 'version'
             ])
           )
         );
+    }
+
+    match /leave_requests/{leaveRequestId} {
+      allow get: if isAssignedActiveUser() && isValidId(leaveRequestId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
+      allow list: if canListScopedResource();
+      allow create: if isVerified() && hasUserRecord() && canCreateLeaveRequest(leaveRequestId, incoming());
+      allow update: if isVerified() && hasUserRecord() && incoming().version == existing().version + 1 && canUpdateLeaveRequest(leaveRequestId, incoming(), existing());
       allow delete: if false;
     }
 
@@ -829,42 +898,68 @@ service cloud.firestore {
         data.version is number && data.version >= 1 && data.version <= 1000000;
     }
 
+    function checkCoupledLeaveTransition(reqPath, balData) {
+      let beforeReq = get(reqPath).data;
+      let afterReq = getAfter(reqPath).data;
+      return beforeReq.status in ['SUBMITTED', 'IN_REVIEW', 'DEPARTMENT_REVIEW', 'HR_REVIEW'] &&
+        afterReq.status == 'APPROVED' &&
+        'balanceDocId' in afterReq &&
+        afterReq.balanceDocId == balData.id &&
+        afterReq.employeeId == balData.employeeId &&
+        afterReq.leaveTypeId == balData.leaveTypeId &&
+        afterReq.departmentId == balData.departmentId;
+    }
+
     function isCoupledWithApprovedLeave(balData) {
       return 'lastLeaveRequestId' in balData &&
         isValidId(balData.lastLeaveRequestId) &&
-        existsAfter(/databases/$(database)/documents/leave_requests/$(balData.lastLeaveRequestId)) &&
-        getAfter(/databases/$(database)/documents/leave_requests/$(balData.lastLeaveRequestId)).data.status == 'APPROVED' &&
-        getAfter(/databases/$(database)/documents/leave_requests/$(balData.lastLeaveRequestId)).data.balanceDocId == balData.id &&
-        getAfter(/databases/$(database)/documents/leave_requests/$(balData.lastLeaveRequestId)).data.employeeId == balData.employeeId &&
-        getAfter(/databases/$(database)/documents/leave_requests/$(balData.lastLeaveRequestId)).data.leaveTypeId == balData.leaveTypeId;
+        checkCoupledLeavePath(/databases/$(database)/documents/leave_requests/$(balData.lastLeaveRequestId), balData);
+    }
+
+    function checkCoupledLeavePath(reqPath, balData) {
+      return exists(reqPath) && existsAfter(reqPath) && checkCoupledLeaveTransition(reqPath, balData);
+    }
+
+    function canCreateLeaveBalance(balanceId, bal) {
+      let u = userRecord();
+      return u.status == 'ACTIVE' &&
+        u.departmentId != 'UNASSIGNED' &&
+        isValidId(balanceId) &&
+        isValidLeaveBalance(bal) &&
+        bal.id == balanceId &&
+        bal.createdBy == request.auth.uid &&
+        (
+          u.roleTemplate in ['SUPER_ADMIN', 'HR_ADMIN'] ||
+          (userIsLeaveApprover(u, bal.departmentId) && isCoupledWithApprovedLeave(bal))
+        );
+    }
+
+    function canUpdateLeaveBalance(balanceId, bal, cur) {
+      let u = userRecord();
+      let changedKeys = bal.diff(cur).affectedKeys();
+      return u.status == 'ACTIVE' &&
+        u.departmentId != 'UNASSIGNED' &&
+        isValidId(balanceId) &&
+        isValidLeaveBalance(bal) &&
+        bal.id == cur.id &&
+        bal.organizationId == cur.organizationId &&
+        bal.departmentId == cur.departmentId &&
+        bal.employeeId == cur.employeeId &&
+        bal.leaveTypeId == cur.leaveTypeId &&
+        bal.year == cur.year &&
+        bal.createdAt == cur.createdAt &&
+        bal.createdBy == cur.createdBy &&
+        (
+          (u.roleTemplate in ['SUPER_ADMIN', 'HR_ADMIN'] && changedKeys.hasOnly(['openingBalance', 'accrued', 'used', 'remaining', 'lastLeaveRequestId', 'updatedAt', 'version'])) ||
+          (userIsLeaveApprover(u, cur.departmentId) && isCoupledWithApprovedLeave(bal) && changedKeys.hasOnly(['used', 'remaining', 'lastLeaveRequestId', 'updatedAt', 'version']))
+        );
     }
 
     match /leave_balances/{balanceId} {
       allow get: if isAssignedActiveUser() && isValidId(balanceId) && (existing().createdBy == request.auth.uid || hasDepartmentScope(existing().departmentId));
       allow list: if canListScopedResource();
-      allow create: if isValidId(balanceId) &&
-        isValidLeaveBalance(incoming()) &&
-        incoming().id == balanceId &&
-        incoming().createdBy == request.auth.uid &&
-        (
-          isHrAdmin() ||
-          ((isDepartmentAdmin(incoming().departmentId) || isExecutiveUser()) && isCoupledWithApprovedLeave(incoming()))
-        );
-      allow update: if isValidId(balanceId) &&
-        isValidLeaveBalance(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().organizationId == existing().organizationId &&
-        incoming().departmentId == existing().departmentId &&
-        incoming().employeeId == existing().employeeId &&
-        incoming().leaveTypeId == existing().leaveTypeId &&
-        incoming().year == existing().year &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().version == existing().version + 1 &&
-        (
-          (isHrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['openingBalance', 'accrued', 'used', 'remaining', 'lastLeaveRequestId', 'updatedAt', 'version'])) ||
-          ((isDepartmentAdmin(existing().departmentId) || isExecutiveUser()) && isCoupledWithApprovedLeave(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['used', 'remaining', 'lastLeaveRequestId', 'updatedAt', 'version']))
-        );
+      allow create: if isVerified() && hasUserRecord() && canCreateLeaveBalance(balanceId, incoming());
+      allow update: if isVerified() && hasUserRecord() && incoming().version == existing().version + 1 && canUpdateLeaveBalance(balanceId, incoming(), existing());
       allow delete: if false;
     }
 

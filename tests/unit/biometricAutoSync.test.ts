@@ -8,6 +8,17 @@ import {
   parseSyncScheduleMinutes
 } from '../../src/utils/biometricAutoSync';
 import { getLhseLogoSvgString } from '../../src/utils/lhseLogoSvg';
+import {
+  buildK50DiagnosticCommand,
+  buildLocalBridgeEndpoint,
+  buildWindowsK50BridgeScript,
+  isLocalBridgeUrl,
+  isValidBridgeLoopbackPort,
+  isValidIpv4Address,
+  isValidTcpPort,
+  sanitizeAllowedOrigin,
+  sanitizeDeviceIdentifier
+} from '../../src/utils/zktecoLanBridge';
 import type { AttendanceDeviceRecord } from '../../src/types/enterprise';
 
 const baseDevice: AttendanceDeviceRecord = {
@@ -90,6 +101,57 @@ describe('Fingerprint Scanner Automatic Synchronization Engine', () => {
     expect(
       buildFingerprintPunchIdempotencyKey('101', '2026-12-19', 'CHECK_IN', '2026-12-19T01:00:00.000Z')
     ).toBe('101_2026-12-19_CHECK_IN_2026-12-19T01:00:00.000Z');
+  });
+});
+
+describe('ZKTeco K50 Office PC Local LAN Bridge Utilities', () => {
+  it('validates IPv4 addresses, TCP ports, loopback bridge URLs, and blocks injection payloads', () => {
+    expect(isValidIpv4Address('192.168.1.201')).toBe(true);
+    expect(isValidIpv4Address('10.0.0.55')).toBe(true);
+    expect(isValidIpv4Address('192.168.1.999')).toBe(false);
+    expect(isValidIpv4Address('192.168.1.1; calc.exe')).toBe(false);
+    expect(isValidIpv4Address('192.168.01.1')).toBe(false);
+
+    expect(isValidTcpPort(4370)).toBe(true);
+    expect(isValidTcpPort(0)).toBe(false);
+    expect(isValidTcpPort(70000)).toBe(false);
+    expect(isValidBridgeLoopbackPort(4371)).toBe(true);
+    expect(isValidBridgeLoopbackPort(80)).toBe(false);
+
+    expect(isLocalBridgeUrl('http://127.0.0.1:4371/attlog')).toBe(true);
+    expect(isLocalBridgeUrl('http://localhost:4371/health')).toBe(true);
+    expect(isLocalBridgeUrl('http://192.168.1.201:4370/attlog')).toBe(false);
+    expect(isLocalBridgeUrl('https://zk-gateway.lhse.la/attlog')).toBe(false);
+    expect(isLocalBridgeUrl('http://169.254.169.254:4371/latest')).toBe(false);
+
+    expect(sanitizeDeviceIdentifier('ZK-K50; whoami "test"')).toBe('ZK-K50-whoami-test-');
+    expect(sanitizeAllowedOrigin('https://hr.lhse.la/some/path?x=1')).toBe('https://hr.lhse.la');
+    expect(sanitizeAllowedOrigin('http://evil.example.com')).toBe('http://localhost:3000');
+    expect(buildLocalBridgeEndpoint(4371)).toBe('http://127.0.0.1:4371/attlog');
+    expect(buildK50DiagnosticCommand('192.168.1.201', 4370)).toBe(
+      'ping 192.168.1.201; Test-NetConnection -ComputerName 192.168.1.201 -Port 4370'
+    );
+    expect(buildK50DiagnosticCommand('192.168.1.201; calc', 4370)).toBe('');
+  });
+
+  it('generates a strictly loopback-bound Windows PowerShell K50 bridge script without wildcards or secrets', () => {
+    const ps1 = buildWindowsK50BridgeScript({
+      ip: '192.168.1.201',
+      port: 4370,
+      bridgePort: 4371,
+      deviceIdentifier: 'ZK-K50-LHSE-01',
+      allowedOrigin: 'https://ais-dev.example.run.app/dashboard'
+    });
+
+    expect(ps1).toContain('$K50Ip         = "192.168.1.201"');
+    expect(ps1).toContain('$K50Port       = 4370');
+    expect(ps1).toContain('$BridgePort    = 4371');
+    expect(ps1).toContain('$AllowedOrigin = "https://ais-dev.example.run.app"');
+    expect(ps1).toContain('http://127.0.0.1:$BridgePort/');
+    expect(ps1).toContain('Access-Control-Allow-Private-Network');
+    expect(ps1).not.toContain('Access-Control-Allow-Origin"] = "*"');
+    expect(ps1).toContain('"$pinRaw`t$ts`t0`t$punchState"');
+    expect(ps1).toContain('($pull.Lines -join "`n")');
   });
 });
 

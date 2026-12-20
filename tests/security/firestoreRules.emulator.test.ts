@@ -31,7 +31,7 @@ import {
 } from 'firebase/firestore';
 import { ref, uploadString, getBytes, deleteObject } from 'firebase/storage';
 
-const PROJECT_ID = 'lhse-rules-emulator-test';
+const PROJECT_ID = process.env.GCLOUD_PROJECT || 'demo-lhse-rules';
 const FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '';
 const STORAGE_EMULATOR_HOST = process.env.FIREBASE_STORAGE_EMULATOR_HOST || '';
 const REQUIRE_EMULATOR = process.env.REQUIRE_EMULATOR === 'true';
@@ -45,10 +45,10 @@ function parseHostPort(hostPort: string, defaultPort: number): { host: string; p
 }
 
 describe('Firestore & Storage Security Rules — Real @firebase/rules-unit-testing Emulator Suite (V321-004)', () => {
-  if (REQUIRE_EMULATOR && !FIRESTORE_EMULATOR_HOST) {
-    it('FAILS RELEASE GATE when REQUIRE_EMULATOR=true but FIRESTORE_EMULATOR_HOST is unset', () => {
+  if (REQUIRE_EMULATOR && (!FIRESTORE_EMULATOR_HOST || !STORAGE_EMULATOR_HOST)) {
+    it('FAILS RELEASE GATE when REQUIRE_EMULATOR=true but FIRESTORE_EMULATOR_HOST or FIREBASE_STORAGE_EMULATOR_HOST is unset', () => {
       throw new Error(
-        'RELEASE_GATE_BLOCKED: FIRESTORE_EMULATOR_HOST is required when REQUIRE_EMULATOR=true. Run via: firebase emulators:exec --only firestore,storage "npm run test:emulator:strict"'
+        'RELEASE_GATE_BLOCKED: Both FIRESTORE_EMULATOR_HOST and FIREBASE_STORAGE_EMULATOR_HOST are required when REQUIRE_EMULATOR=true. Run via: firebase emulators:exec --config firebase.emulator.json --only firestore,storage "npm run test:emulator:strict"'
       );
     });
     return;
@@ -301,9 +301,9 @@ describe('Firestore & Storage Security Rules — Real @firebase/rules-unit-testi
         organizationId: 'LHSE',
         departmentId: 'DEV',
         officeId: 'VTE-HQ',
-        nonce: 'abc123',
+        nonce: 'nonce-abc123456789',
         expiresAt: '2026-06-10T09:00:00Z',
-        signature: 'sig',
+        signature: 'sig-0123456789abcdef0123456789abcdef',
         status: 'ACTIVE',
         createdAt: '2026-06-10T01:00:00Z',
         createdBy: 'uid-hr'
@@ -325,6 +325,8 @@ describe('Firestore & Storage Security Rules — Real @firebase/rules-unit-testi
       sourceMethod: 'QR',
       qrSessionId: 'qr-live-1',
       workDate: '2026-06-10',
+      eventTimestamp: '2026-06-10T01:05:00Z',
+      idempotencyKey: 'emp-dev-1_2026-06-10_CHECK_IN',
       attendanceStatus: 'PRESENT',
       createdBy: 'uid-emp-dev',
       createdAt: '2026-06-10T01:05:00Z'
@@ -497,7 +499,7 @@ describe('Firestore & Storage Security Rules — Real @firebase/rules-unit-testi
         email_verified: true,
         lhseStatus: 'ACTIVE',
         lhseRole: 'AUDITOR',
-        lhseDepartmentId: 'AUDIT',
+        lhseDept: 'AUDIT',
         lhseTokenVersion: 1
       })
       .storage();
@@ -541,7 +543,7 @@ describe('Firestore & Storage Security Rules — Real @firebase/rules-unit-testi
         email_verified: true,
         lhseStatus: 'ACTIVE',
         lhseRole: 'DOCUMENT_ADMIN',
-        lhseDepartmentId: 'DEV',
+        lhseDept: 'DEV',
         lhseTokenVersion: 0
       })
       .storage();
@@ -564,7 +566,7 @@ describe('Firestore & Storage Security Rules — Real @firebase/rules-unit-testi
         email_verified: true,
         lhseStatus: 'ACTIVE',
         lhseRole: 'DOCUMENT_ADMIN',
-        lhseDepartmentId: 'DEV',
+        lhseDept: 'DEV',
         lhseTokenVersion: 1
       })
       .storage();

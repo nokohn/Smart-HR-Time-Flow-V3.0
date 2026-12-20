@@ -412,7 +412,8 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
           expiresAt: sessionToConsume.expiresAt,
           signature: sessionToConsume.signature,
           employeeId: empId,
-          eventType
+          eventType,
+          kioskDelegation: Boolean(canManageHr && targetEmp && targetEmp.id !== selfEmployee?.id)
         })
       });
 

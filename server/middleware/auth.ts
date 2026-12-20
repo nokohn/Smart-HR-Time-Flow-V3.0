@@ -353,7 +353,10 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
     });
   }
 
-  const checkRevoked = process.env.LHSE_ENABLE_ADMIN_REVOCATION_CHECK === 'true';
+  const isProduction = process.env.NODE_ENV === 'production';
+  const checkRevoked =
+    process.env.LHSE_ENABLE_ADMIN_REVOCATION_CHECK === 'true' ||
+    (isProduction && process.env.LHSE_ENABLE_ADMIN_REVOCATION_CHECK !== 'false');
   let decoded: DecodedIdToken;
   try {
     if (customTokenVerifier && isTestRuntime()) {
@@ -455,7 +458,7 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
     return;
   }
 
-  const bypassCache = MUTATING_HTTP_METHODS.has(req.method.toUpperCase());
+  const bypassCache = isProduction || MUTATING_HTTP_METHODS.has(req.method.toUpperCase());
   let lookup: ProfileLookupResult;
   if (customProfileResolver && isTestRuntime()) {
     const resolved = await customProfileResolver(decoded, idToken, { bypassCache });

@@ -261,28 +261,24 @@ export function saveSmartNoticeSettings(next: SmartNoticeSettings): SmartNoticeS
   return sanitized;
 }
 
-function loadInitialFeed(): SmartNoticeItem[] {
-  if (typeof window === 'undefined') return [];
+function purgeLegacyFeedStorage(): void {
+  if (typeof window === 'undefined') return;
   try {
-    const raw = window.localStorage.getItem(FEED_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((item) => item && typeof item.id === 'string' && typeof item.message === 'string')
-      .slice(0, MAX_FEED_ITEMS);
+    window.localStorage.removeItem(FEED_STORAGE_KEY);
   } catch {
-    return [];
+    // Ignore storage removal errors
   }
 }
 
-function persistFeed(items: SmartNoticeItem[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(FEED_STORAGE_KEY, JSON.stringify(items.slice(0, MAX_FEED_ITEMS)));
-  } catch {
-    // Ignore storage quota errors
-  }
+function loadInitialFeed(): SmartNoticeItem[] {
+  // V3.2.2: Never persist sensitive enterprise activity notices in localStorage;
+  // purge any legacy browser storage key and maintain the feed in-memory only.
+  purgeLegacyFeedStorage();
+  return [];
+}
+
+function persistFeed(_items: SmartNoticeItem[]): void {
+  purgeLegacyFeedStorage();
 }
 
 // --- Web Audio API Synthesizer (Loud, Crisp, Zero-Dependency Smart Notice Chimes) ---
@@ -739,10 +735,12 @@ export function markAllSmartNoticesRead(): void {
 }
 
 export function clearSmartNoticeFeed(): void {
-  if (currentFeed.length === 0) return;
+  const hadItems = currentFeed.length > 0;
   currentFeed = [];
-  persistFeed(currentFeed);
-  emitStoreChange();
+  purgeLegacyFeedStorage();
+  if (hadItems) {
+    emitStoreChange();
+  }
 }
 
 export function dispatchSmartNotice(params: {

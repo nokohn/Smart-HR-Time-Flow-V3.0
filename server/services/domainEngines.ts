@@ -319,11 +319,35 @@ export function evaluateDeviceSyncAttempt(
 }
 
 /**
- * PHASE 07: Schedule-to-Attendance Reproducible Calculator (supports overnight shifts)
+ * PHASE 07 / V3.2.2 (322-11): Strict HH:MM (00:00..23:59) & ISO timestamp validation
  */
+const STRICT_HHMM_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export function isValidTimeHHMM(hhmm: string): boolean {
+  return typeof hhmm === 'string' && STRICT_HHMM_REGEX.test(hhmm.trim());
+}
+
+export function isValidIsoTimestamp(iso: string): boolean {
+  if (typeof iso !== 'string') return false;
+  const trimmed = iso.trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/.test(trimmed)) {
+    return false;
+  }
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) return false;
+  // Reject calendar rollovers such as 2026-02-31T08:00:00Z
+  const datePart = trimmed.slice(0, 10);
+  const [y, m, d] = datePart.split('-').map(Number);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  return check.getUTCFullYear() === y && check.getUTCMonth() === m - 1 && check.getUTCDate() === d;
+}
+
 function parseTimeToMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
+  const match = STRICT_HHMM_REGEX.exec((hhmm || '').trim());
+  if (!match) {
+    throw new Error(`Invalid shift time "${hhmm}": expected HH:MM between 00:00 and 23:59`);
+  }
+  return Number(match[1]) * 60 + Number(match[2]);
 }
 
 export interface AttendanceScheduleCalculation {
@@ -350,6 +374,13 @@ export function calculateScheduleAttendance(
   const scheduledGross = endMins - startMins;
   const scheduledMinutes = Math.max(0, scheduledGross - shift.breakMinutes);
 
+  if (checkInIso !== undefined && checkInIso !== '' && !isValidIsoTimestamp(checkInIso)) {
+    throw new Error('Invalid checkInIso timestamp');
+  }
+  if (checkOutIso !== undefined && checkOutIso !== '' && !isValidIsoTimestamp(checkOutIso)) {
+    throw new Error('Invalid checkOutIso timestamp');
+  }
+
   const missingEvents: string[] = [];
   if (!checkInIso) missingEvents.push('MISSING_CHECK_IN');
   if (!checkOutIso) missingEvents.push('MISSING_CHECK_OUT');
@@ -369,6 +400,9 @@ export function calculateScheduleAttendance(
 
   const inDate = new Date(checkInIso);
   const outDate = new Date(checkOutIso);
+  if (Number.isNaN(inDate.getTime()) || Number.isNaN(outDate.getTime())) {
+    throw new Error('Malformed check-in or check-out timestamp');
+  }
   // Convert UTC date to Asia/Vientiane (+07:00) minutes of day
   const toVientianeMins = (d: Date) => {
     const shifted = new Date(d.getTime() + 7 * 3600 * 1000);

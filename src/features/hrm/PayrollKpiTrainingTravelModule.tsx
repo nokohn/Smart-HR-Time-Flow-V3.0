@@ -161,7 +161,11 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   const [tripBudget, setTripBudget] = React.useState('0');
   const [tripNeedVehicle, setTripNeedVehicle] = React.useState(false);
 
-  const selfEmp = employees.find((e) => e.linkedUserId === profile.uid || e.email === profile.email) || employees[0];
+  const selfEmp = employees.find(
+    (e) =>
+      e.linkedUserId === profile.uid ||
+      (Boolean(profile.email) && Boolean(e.email) && e.email!.toLowerCase() === profile.email.toLowerCase())
+  );
   const approvedPolicy = payrollPolicies.find((p) => p.approvalStatus === 'APPROVED');
 
   // Keep matrix preview department aligned with global department filter

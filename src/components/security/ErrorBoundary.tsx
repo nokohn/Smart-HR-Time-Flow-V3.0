@@ -33,8 +33,10 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
                 {isLo ? 'ເກີດຂໍ້ຜິດພາດໃນການປະມວນຜົນລະບົບ' : 'Application Security / Data Boundary Exception'}
               </h2>
             </div>
-            <p className="text-sm text-slate-600 dark:text-slate-300 break-words font-mono-tabular">
-              {this.state.message}
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {isLo
+                ? 'ພົບຂໍ້ຜິດພາດຊົ່ວຄາວໃນການສະແດງຜົນຂໍ້ມູນ. ກະລຸນາໂຫຼດໜ້າລະບົບຄືນໃໝ່ ຫຼື ຕິດຕໍ່ຜູ້ດູແລລະບົບ ລຮລ ຖ້າບັນຫາຍັງເກີດຂຶ້ນ.'
+                : 'An unexpected display error occurred. Please reload the application or contact the LHSE system administrator if the issue persists.'}
             </p>
             <button
               type="button"

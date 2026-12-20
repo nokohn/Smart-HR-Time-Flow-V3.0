@@ -1,4 +1,4 @@
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import {
@@ -22,6 +22,8 @@ import {
   evaluateDeviceSyncAttempt,
   hasVehicleBookingConflict,
   isQrSigningSecretConfigured,
+  isValidIsoTimestamp,
+  isValidTimeHHMM,
   parseZktecoUsbLog,
   QrSecretConfigurationError,
   wouldCreateReportingCycle
@@ -33,6 +35,7 @@ import {
 import { safeFetchGatewayBatch } from '../../security/gatewaySsrfGuard.ts';
 import {
   commitAtomicGpsAttendance,
+  commitAtomicWebAttendance,
   issueDurableQrSession,
   QrStoreUnavailableError,
   verifyAndCommitAtomicQrAttendance,
@@ -58,6 +61,18 @@ import {
 } from '../../services/workflowRecordLoader.ts';
 
 export const apiV1Router = express.Router();
+
+/**
+ * V3.2.2 (322-05): Express 4 async route wrapper so rejected Promises are forwarded
+ * cleanly to the centralized JSON error middleware instead of hanging or crashing.
+ */
+function asyncHandler<T extends Request = AuthenticatedRequest>(
+  fn: (req: T, res: Response, next: NextFunction) => Promise<void> | void
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req as T, res, next)).catch(next);
+  };
+}
 
 const qrVerifyLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -99,7 +114,7 @@ apiV1Router.get('/health', (_req: Request, res: Response) => {
   res.json({
     status: 'OK',
     service: 'smart-hr-time-flow-api',
-    version: '3.2.1',
+    version: '3.2.2',
     timezone: 'Asia/Vientiane',
     noOvertimePolicy: true,
     timestampUtc: new Date().toISOString()
@@ -111,33 +126,41 @@ apiV1Router.get('/ready', (_req: Request, res: Response) => {
   const isProduction = process.env.NODE_ENV === 'production';
   const qrSecretReady = !isProduction || isQrSigningSecretConfigured();
   const firebaseReady = Boolean(cfg.projectId);
-  const ready = firebaseReady && qrSecretReady;
+  const appUrlRaw = (process.env.APP_URL || '').trim();
+  const appUrlHttpsReady = !isProduction || appUrlRaw.startsWith('https://');
+  const revocationEnabled =
+    process.env.LHSE_ENABLE_ADMIN_REVOCATION_CHECK === 'true' ||
+    (isProduction && process.env.LHSE_ENABLE_ADMIN_REVOCATION_CHECK !== 'false');
+  const gatewayConfigured = Boolean((process.env.LHSE_GATEWAY_ALLOWLIST || '').trim());
+  const ready = firebaseReady && qrSecretReady && appUrlHttpsReady;
   res.status(ready ? 200 : 503).json({
     status: ready ? 'READY' : 'DEGRADED',
-    version: '3.2.1',
+    version: '3.2.2',
     checks: {
       firebaseConfig: firebaseReady ? 'OK' : 'MISSING',
       namedDatabaseConfigured: Boolean(cfg.databaseId && cfg.databaseId !== '(default)'),
+      appUrlHttps: !isProduction
+        ? appUrlRaw
+          ? 'CONFIGURED'
+          : 'DEV_OPTIONAL'
+        : appUrlHttpsReady
+        ? 'CONFIGURED'
+        : 'MISSING_REQUIRED_HTTPS',
       qrSigningSecret: isQrSigningSecretConfigured()
         ? 'CONFIGURED'
         : isProduction
         ? 'MISSING_REQUIRED'
         : 'EPHEMERAL_DEV',
       storageCustomClaims: 'NOT_CONFIGURED_STARTER_TIER',
-      tokenRevocationCheck:
-        process.env.LHSE_ENABLE_ADMIN_REVOCATION_CHECK === 'true'
-          ? 'ENABLED'
-          : 'DISABLED_STARTER_TIER',
-      zktecoGatewayAllowlist: (process.env.LHSE_ALLOWED_GATEWAY_HOSTS || '').trim()
-        ? 'CONFIGURED'
-        : 'NOT_CONFIGURED'
+      tokenRevocationCheck: revocationEnabled ? 'ENABLED' : 'DISABLED_STARTER_TIER',
+      zktecoGatewayAllowlist: gatewayConfigured ? 'CONFIGURED' : 'NOT_CONFIGURED'
     },
     timestampUtc: new Date().toISOString()
   });
 });
 
 // All routes below require verified Firebase authentication + trusted server-side user profile
-apiV1Router.use(authenticate);
+apiV1Router.use(asyncHandler(authenticate));
 
 // LHSE No-Overtime Policy hard server block on any overtime API route
 apiV1Router.all('/overtime*', (req: AuthenticatedRequest, res: Response) => {
@@ -176,7 +199,7 @@ apiV1Router.post(
   '/imports/parse',
   authorizeModule('imports'),
   authorizeAction('CREATE'),
-  async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const ctx = req.authContext!;
     const parsed = parseExcelSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -214,14 +237,14 @@ apiV1Router.post(
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to parse workbook' });
     }
-  }
+  })
 );
 
 apiV1Router.get(
   '/imports/synthetic-fixture',
   authorizeModule('imports'),
   authorizeAction('DOWNLOAD'),
-  async (_req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const buffer = await generateSyntheticExcelFixtureBuffer();
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -231,7 +254,7 @@ apiV1Router.get(
     } catch {
       res.status(500).json({ error: 'Failed to generate synthetic Excel fixture' });
     }
-  }
+  })
 );
 
 // =========================================================================
@@ -247,7 +270,7 @@ apiV1Router.post(
   '/attendance/qr-sessions',
   authorizeModule('hrm'),
   authorizeAction('CREATE'),
-  async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const ctx = req.authContext!;
     if (!['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(ctx.roleTemplate)) {
       res.status(403).json({ error: 'Only HR/Department Admins may issue QR attendance sessions' });
@@ -277,7 +300,7 @@ apiV1Router.post(
       }
       res.status(500).json({ error: 'Failed to issue QR session' });
     }
-  }
+  })
 );
 
 const qrVerifySchema = z.object({
@@ -293,7 +316,16 @@ apiV1Router.post(
   qrVerifyLimiter,
   authorizeModule('hrm'),
   authorizeAction('CREATE'),
-  async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    // V3.2.2 (322-01): Deny obsolete standalone QR consume endpoint in production — use atomic /qr-checkin
+    if (process.env.NODE_ENV === 'production') {
+      res.status(410).json({
+        valid: false,
+        code: 'OBSOLETE_QR_ENDPOINT',
+        error: 'Standalone /attendance/qr-verify is disabled in production; use atomic /attendance/qr-checkin'
+      });
+      return;
+    }
     const ctx = req.authContext!;
     const parsed = qrVerifySchema.safeParse(req.body);
     if (!parsed.success) {
@@ -317,12 +349,13 @@ apiV1Router.post(
       return;
     }
     res.json(result);
-  }
+  })
 );
 
 const qrCheckInSchema = qrVerifySchema.extend({
   employeeId: z.string().min(1).max(128).optional(),
-  eventType: z.enum(['CHECK_IN', 'CHECK_OUT']).default('CHECK_IN')
+  eventType: z.enum(['CHECK_IN', 'CHECK_OUT']).default('CHECK_IN'),
+  kioskDelegation: z.boolean().optional()
 });
 
 apiV1Router.post(
@@ -330,7 +363,7 @@ apiV1Router.post(
   qrVerifyLimiter,
   authorizeModule('hrm'),
   authorizeAction('CREATE'),
-  async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const ctx = req.authContext!;
     const parsed = qrCheckInSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -345,6 +378,7 @@ apiV1Router.post(
       signature: parsed.data.signature,
       employeeId: parsed.data.employeeId || ctx.uid,
       eventType: parsed.data.eventType,
+      allowKioskDelegation: Boolean(parsed.data.kioskDelegation),
       actor: ctx
     });
     if (!result.valid) {
@@ -360,7 +394,36 @@ apiV1Router.post(
       return;
     }
     res.json(result);
-  }
+  })
+);
+
+const webCheckInSchema = z.object({
+  employeeId: z.string().min(1).max(128).optional(),
+  eventType: z.enum(['CHECK_IN', 'CHECK_OUT']).default('CHECK_IN')
+});
+
+apiV1Router.post(
+  '/attendance/web-checkin',
+  authorizeModule('hrm'),
+  authorizeAction('CREATE'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const ctx = req.authContext!;
+    const parsed = webCheckInSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, code: 'INVALID_REQUEST', error: 'Invalid web check-in payload' });
+      return;
+    }
+    const commitRes = await commitAtomicWebAttendance({
+      actor: ctx,
+      employeeId: parsed.data.employeeId || ctx.uid,
+      eventType: parsed.data.eventType
+    });
+    if (!commitRes.ok) {
+      res.status(commitRes.statusCode).json(commitRes);
+      return;
+    }
+    res.json(commitRes);
+  })
 );
 
 // =========================================================================
@@ -407,7 +470,7 @@ apiV1Router.post(
   '/attendance/gps-checkin',
   authorizeModule('hrm'),
   authorizeAction('CREATE'),
-  async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const ctx = req.authContext!;
     const parsed = gpsCheckInSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -442,7 +505,7 @@ apiV1Router.post(
       ...gpsResult,
       ...commitRes
     });
-  }
+  })
 );
 
 // =========================================================================
@@ -503,7 +566,7 @@ apiV1Router.post(
   '/attendance/devices/sync',
   authorizeModule('hrm'),
   authorizeAction('CREATE'),
-  async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const ctx = req.authContext!;
     if (!['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(ctx.roleTemplate)) {
       res.status(403).json({ error: 'Only HR/Department Admins may trigger biometric device synchronization' });
@@ -579,15 +642,26 @@ apiV1Router.post(
       latencyMs,
       serverTimestampUtc: completedAt
     });
-  }
+  })
 );
 
 // =========================================================================
 // SCHEDULE DURATION CALCULATOR (INDEPENDENT FROM OVERTIME COMPENSATION)
 // =========================================================================
+const strictTimeString = z.string().refine((v) => isValidTimeHHMM(v), {
+  message: 'Expected valid HH:MM time between 00:00 and 23:59'
+});
+
+const optionalIsoTimestamp = z
+  .string()
+  .refine((v) => v === '' || isValidIsoTimestamp(v), {
+    message: 'Expected valid ISO-8601 timestamp with timezone'
+  })
+  .optional();
+
 const scheduleShiftObj = z.object({
-  startTime: z.string().regex(/^\d{2}:\d{2}$/),
-  endTime: z.string().regex(/^\d{2}:\d{2}$/),
+  startTime: strictTimeString,
+  endTime: strictTimeString,
   isOvernight: z.boolean(),
   breakMinutes: z.number().min(0).max(240),
   graceMinutes: z.number().min(0).max(120)
@@ -596,34 +670,42 @@ const scheduleShiftObj = z.object({
 const scheduleCalcSchema = z.union([
   z.object({
     shift: scheduleShiftObj,
-    checkInIso: z.string().optional(),
-    checkOutIso: z.string().optional()
+    checkInIso: optionalIsoTimestamp,
+    checkOutIso: optionalIsoTimestamp
   }),
   scheduleShiftObj.extend({
-    checkInIso: z.string().optional(),
-    checkOutIso: z.string().optional()
+    checkInIso: optionalIsoTimestamp,
+    checkOutIso: optionalIsoTimestamp
   })
 ]);
 
 function handleScheduleCalc(req: AuthenticatedRequest, res: Response) {
   const parsed = scheduleCalcSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid schedule calculation input' });
+    res.status(400).json({ error: 'Invalid schedule calculation input', issues: parsed.error.issues });
     return;
   }
   const shift = 'shift' in parsed.data ? parsed.data.shift : parsed.data;
-  const result = calculateScheduleAttendance(shift, parsed.data.checkInIso, parsed.data.checkOutIso);
-  const status =
-    result.missingEvents.length > 0
-      ? 'MISSING_CHECKOUT'
-      : result.lateMinutes > 0
-      ? 'LATE'
-      : 'PRESENT';
-  res.json({
-    ...result,
-    workedMinutes: result.actualWorkedMinutes,
-    status
-  });
+  try {
+    const result = calculateScheduleAttendance(
+      shift,
+      parsed.data.checkInIso || undefined,
+      parsed.data.checkOutIso || undefined
+    );
+    const status =
+      result.missingEvents.length > 0
+        ? 'MISSING_CHECKOUT'
+        : result.lateMinutes > 0
+        ? 'LATE'
+        : 'PRESENT';
+    res.json({
+      ...result,
+      workedMinutes: result.actualWorkedMinutes,
+      status
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid schedule calculation input' });
+  }
 }
 
 apiV1Router.post('/attendance/schedule-calc', authorizeModule('hrm'), handleScheduleCalc);
@@ -1065,17 +1147,17 @@ async function handleAuthoritativeWorkflowTransition(
 apiV1Router.post(
   '/workflows/transition',
   authorizeModule('approvals'),
-  async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     await handleAuthoritativeWorkflowTransition(req, res, false);
-  }
+  })
 );
 
 apiV1Router.post(
   '/workflows/commit',
   authorizeModule('approvals'),
-  async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     await handleAuthoritativeWorkflowTransition(req, res, true);
-  }
+  })
 );
 
 // =========================================================================
@@ -1235,7 +1317,7 @@ apiV1Router.post(
   exportLimiter,
   authorizeModule('dashboard'),
   authorizeAction('EXPORT'),
-  async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const parsed = executiveDashboardExportSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid executive dashboard export payload', issues: parsed.error.issues });
@@ -1271,7 +1353,7 @@ apiV1Router.post(
     } catch {
       res.status(500).json({ error: 'Failed to generate executive dashboard Excel workbook' });
     }
-  }
+  })
 );
 
 apiV1Router.get(

@@ -277,6 +277,8 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
 
       const now = new Date().toISOString();
 
+      let committedCount = 0;
+      let unmatchedSkipped = 0;
       if (res.parsedEvents && res.parsedEvents.length > 0) {
         for (const evt of res.parsedEvents) {
           const matchedEmp = employees.find(
@@ -285,14 +287,17 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
               e.sourceRefNo === evt.devicePin ||
               e.id === evt.devicePin
           );
-          const empId = matchedEmp?.id || `pin-${evt.devicePin}`;
+          if (!matchedEmp) {
+            unmatchedSkipped += 1;
+            continue;
+          }
           const idempKey = `${evt.devicePin}_${evt.workDate}_${evt.eventType}_${evt.timestampIso}`;
           const attId = `att-${idempKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 56)}`;
           await saveScopedDoc('attendance_events', attId, {
             id: attId,
             organizationId: 'LHSE',
-            departmentId: matchedEmp?.departmentId || device.departmentId || profile.departmentId,
-            employeeId: empId,
+            departmentId: matchedEmp.departmentId,
+            employeeId: matchedEmp.id,
             eventType: evt.eventType,
             sourceMethod: 'ZKTECO_K50',
             eventTimestamp: evt.timestampIso,
@@ -303,8 +308,25 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
             createdAt: now,
             createdBy: profile.uid
           });
+          committedCount += 1;
         }
       }
+
+      const effectiveStatus =
+        res.status === 'FAILED'
+          ? 'FAILED'
+          : unmatchedSkipped > 0 && committedCount === 0 && res.duplicatesSkipped === 0
+            ? 'FAILED'
+            : unmatchedSkipped > 0
+              ? 'PARTIAL'
+              : res.status;
+      const effectiveErrorCode =
+        res.errorCode || (unmatchedSkipped > 0 ? 'UNMATCHED_DEVICE_PINS' : undefined);
+      const effectiveErrorMessage =
+        res.errorMessage ||
+        (unmatchedSkipped > 0
+          ? `${unmatchedSkipped} punch row(s) skipped because device PIN did not match an active LHSE employee record.`
+          : undefined);
 
       const newLogId = `dsync-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const newLog: Record<string, unknown> = {
@@ -316,9 +338,9 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
         deviceModel: device.model,
         modality,
         syncTrigger,
-        status: res.status,
+        status: effectiveStatus,
         recordsFetched: res.recordsFetched,
-        recordsCommitted: res.recordsCommitted,
+        recordsCommitted: committedCount,
         duplicatesSkipped: res.duplicatesSkipped,
         retryCount: res.nextRetryCount,
         maxRetries: parentLog?.maxRetries || 3,
@@ -329,8 +351,8 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
         createdAt: now,
         createdBy: profile.uid
       };
-      if (res.errorCode) newLog.errorCode = res.errorCode;
-      if (res.errorMessage) newLog.errorMessage = res.errorMessage;
+      if (effectiveErrorCode) newLog.errorCode = effectiveErrorCode;
+      if (effectiveErrorMessage) newLog.errorMessage = effectiveErrorMessage.slice(0, 480);
       if (parentLog) {
         newLog.parentLogId = parentLog.id;
         newLog.retriedByUid = profile.uid;
@@ -341,28 +363,28 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
 
       if (parentLog) {
         const parentUpdate: Record<string, unknown> = {
-          status: res.status,
+          status: effectiveStatus,
           retryCount: res.nextRetryCount,
           retriedByUid: profile.uid,
           retriedAt: now,
           completedAt: res.completedAt,
           latencyMs: res.latencyMs
         };
-        if (res.status === 'SUCCESS') {
+        if (effectiveStatus === 'SUCCESS' || effectiveStatus === 'PARTIAL') {
           parentUpdate.recordsFetched = Math.max(parentLog.recordsFetched || 0, res.recordsFetched);
-          parentUpdate.recordsCommitted = (parentLog.recordsCommitted || 0) + res.recordsCommitted;
+          parentUpdate.recordsCommitted = (parentLog.recordsCommitted || 0) + committedCount;
           parentUpdate.duplicatesSkipped = (parentLog.duplicatesSkipped || 0) + res.duplicatesSkipped;
-        } else if (res.errorCode) {
-          parentUpdate.errorCode = res.errorCode;
-          parentUpdate.errorMessage = res.errorMessage || '';
+        } else if (effectiveErrorCode) {
+          parentUpdate.errorCode = effectiveErrorCode;
+          parentUpdate.errorMessage = effectiveErrorMessage || '';
         }
         await updateScopedDoc('device_sync_logs', parentLog.id, parentUpdate);
       }
 
       await updateScopedDoc('devices', device.id, {
         lastSyncAt: now,
-        lastSyncStatus: res.status === 'FAILED' ? 'FAILED' : 'SUCCESS',
-        lastSyncError: res.errorMessage || '',
+        lastSyncStatus: effectiveStatus === 'FAILED' ? 'FAILED' : 'SUCCESS',
+        lastSyncError: effectiveErrorMessage ? effectiveErrorMessage.slice(0, 480) : '',
         version: (device.version || 1) + 1
       });
 

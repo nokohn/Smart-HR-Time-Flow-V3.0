@@ -18,6 +18,7 @@ import { LoginPage } from './features/auth/LoginPage';
 import { Button, ErrorState, LoadingSkeleton } from './components/ui';
 import { computeDepartmentHeadcounts, normalizeDepartmentKey } from './utils/departmentScope';
 import {
+  clearSmartNoticeFeed,
   dispatchSmartNotice,
   getSmartNoticeSettingsSnapshot
 } from './utils/smartNotice';
@@ -193,6 +194,7 @@ export default function App() {
   const [currentSessionId, setCurrentSessionId] = React.useState<string | null>(null);
   const activeSessionRef = React.useRef<{ uid: string; sessionId: string } | null>(null);
   const baselineTokenVersionRef = React.useRef<number | null>(null);
+  const authSeqRef = React.useRef<number>(0);
   const [sessionRevokedReason, setSessionRevokedReason] = React.useState<'REVOKED' | 'TOKEN_ROTATED' | null>(null);
   const [deptHeadcounts, setDeptHeadcounts] = React.useState<Record<string, number>>({});
 
@@ -346,14 +348,21 @@ export default function App() {
 
   React.useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      const seq = ++authSeqRef.current;
       if (!fbUser) {
+        baselineTokenVersionRef.current = null;
+        setSessionRevokedReason(null);
         setProfile(null);
         setAuthError(null);
+        clearSmartNoticeFeed();
         setAuthReady(true);
         return;
       }
       if (!fbUser.emailVerified) {
+        baselineTokenVersionRef.current = null;
+        setSessionRevokedReason(null);
         setProfile(null);
+        clearSmartNoticeFeed();
         setAuthError(
           i18n.language === 'en'
             ? 'Verified Google email is required to access LHSE Enterprise System.'
@@ -364,6 +373,7 @@ export default function App() {
       }
       try {
         const conn = await testFirestoreConnection();
+        if (seq !== authSeqRef.current) return;
         if (!conn.connected) {
           const isEn = i18n.language === 'en';
           const statusMsg =
@@ -379,11 +389,14 @@ export default function App() {
                 (isEn
                   ? 'Firestore database is currently unavailable. Please check your connection and retry.'
                   : 'ບໍ່ສາມາດເຊື່ອມຕໍ່ຖານຂໍ້ມູນ Firestore ໄດ້ໃນຂະນະນີ້ — ກະລຸນາກວດສອບອິນເຕີເນັດແລ້ວລອງໃໝ່.');
+          setProfile(null);
+          clearSmartNoticeFeed();
           setAuthError(statusMsg);
           setAuthReady(true);
           return;
         }
         const loadedProfile = await ensureUserProfileAndSeedOrg();
+        if (seq !== authSeqRef.current) return;
         baselineTokenVersionRef.current = loadedProfile.tokenVersion || 1;
         setSessionRevokedReason(null);
         setProfile(loadedProfile);
@@ -391,6 +404,9 @@ export default function App() {
         setSelectedDepartment(isCross ? 'ALL' : loadedProfile.departmentId);
         setAuthError(null);
       } catch (err) {
+        if (seq !== authSeqRef.current) return;
+        setProfile(null);
+        clearSmartNoticeFeed();
         setAuthError(
           err instanceof Error
             ? err.message
@@ -399,7 +415,9 @@ export default function App() {
             : 'ບໍ່ສາມາດໂຫຼດຂໍ້ມູນບັນຊີຜູ້ໃຊ້ໄດ້'
         );
       } finally {
-        setAuthReady(true);
+        if (seq === authSeqRef.current) {
+          setAuthReady(true);
+        }
       }
     });
     return () => unsub();
@@ -539,6 +557,10 @@ export default function App() {
     setSystemSettings([]);
     setUserAccessLogs([]);
     setPersonalProfiles([]);
+    setDeptHeadcounts({});
+    setFocusedRegistryTarget(null);
+    setGlobalSearch('');
+    clearSmartNoticeFeed();
   }, []);
 
   // Real-time permission-scoped Firestore subscriptions
@@ -783,6 +805,7 @@ export default function App() {
     if (profile) {
       await writeAuditLog(profile, 'AUTH_SIGNOUT', 'SESSION', profile.uid, 'SUCCESS', profile.email).catch(() => {});
     }
+    clearAllEnterpriseState();
     await signOut(auth);
   };
 

@@ -523,6 +523,7 @@ export function subscribeScopedCollection<T>(
       onData(items);
     },
     (error) => {
+      onData([]);
       try {
         handleFirestoreError(error, OperationType.LIST, collectionName);
       } catch (wrapped) {
