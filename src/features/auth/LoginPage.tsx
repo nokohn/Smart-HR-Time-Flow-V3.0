@@ -5,10 +5,12 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  Copy,
   Eye,
   EyeOff,
   Globe,
   KeyRound,
+  Link2,
   LockKeyhole,
   Mail,
   Moon,
@@ -37,9 +39,14 @@ import {
   isValidReferenceEmail,
   normalizeLaoPhone
 } from '../../utils/employeeCredentials';
+import {
+  buildLoginTestUrl,
+  parseLoginLinkFromLocation,
+  type LoginTestMethod
+} from '../../utils/loginLinks';
 import type { LanguageCode, ThemeMode } from '../../types/enterprise';
 
-type LoginMethodTab = 'google' | 'employee_email' | 'contract_phone';
+type LoginMethodTab = LoginTestMethod;
 
 export type LoginSessionNotice = 'IDLE_TIMEOUT' | 'REVOKED' | 'TOKEN_ROTATED' | 'SIGNED_OUT' | null;
 
@@ -152,10 +159,12 @@ export const LoginPage: React.FC<{
   const { t } = useTranslation();
   const isLo = lang === 'lo';
 
-  const [method, setMethod] = React.useState<LoginMethodTab>('google');
+  const initialLinkState = React.useMemo(() => parseLoginLinkFromLocation(), []);
+  const [method, setMethod] = React.useState<LoginMethodTab>(initialLinkState.method);
   const [loading, setLoading] = React.useState(false);
   const [localError, setLocalError] = React.useState<string | null>(null);
   const [infoMsg, setInfoMsg] = React.useState<string | null>(null);
+  const [copiedTestLink, setCopiedTestLink] = React.useState(false);
 
   // Security posture controls: default to browserSessionPersistence (clears when tab closes)
   const [trustedDevice, setTrustedDevice] = React.useState(false);
@@ -168,13 +177,13 @@ export const LoginPage: React.FC<{
   const [challengeAnswer, setChallengeAnswer] = React.useState('');
 
   // Regular employee Email + Password & Reset state
-  const [email, setEmail] = React.useState('');
+  const [email, setEmail] = React.useState(initialLinkState.prefillEmail);
   const [password, setPassword] = React.useState('');
   const [showPassword, setShowPassword] = React.useState(false);
   const [resetMode, setResetMode] = React.useState(false);
 
   // Contract employee Phone OTP state
-  const [phoneInput, setPhoneInput] = React.useState('');
+  const [phoneInput, setPhoneInput] = React.useState(initialLinkState.prefillPhone);
   const [smsCode, setSmsCode] = React.useState('');
   const [otpResendCooldown, setOtpResendCooldown] = React.useState(0);
   const [confirmationResult, setConfirmationResult] = React.useState<ConfirmationResult | null>(null);
@@ -182,6 +191,21 @@ export const LoginPage: React.FC<{
 
   // Unverified email resend cooldown
   const [resendBusy, setResendBusy] = React.useState(false);
+
+  const handleCopyLoginTestLink = async () => {
+    const testUrl = buildLoginTestUrl({
+      method,
+      email: method === 'employee_email' ? email : undefined,
+      phone: method === 'contract_phone' ? phoneInput : undefined
+    });
+    try {
+      await navigator.clipboard.writeText(testUrl);
+      setCopiedTestLink(true);
+      window.setTimeout(() => setCopiedTestLink(false), 2400);
+    } catch {
+      setInfoMsg(testUrl);
+    }
+  };
 
   React.useEffect(() => {
     if (lockoutSeconds <= 0) return;
@@ -639,13 +663,37 @@ export const LoginPage: React.FC<{
           <section className="lg:col-span-7 p-6 sm:p-9 lg:p-10 flex flex-col justify-center">
             <div className="max-w-lg w-full mx-auto space-y-6">
               <div className="space-y-1.5">
-                <h2 className="text-xl sm:text-2xl font-bold text-[#0B2447] dark:text-white tracking-tight">
-                  {resetMode
-                    ? isLo
-                      ? 'ຂໍຕັ້ງລະຫັດຜ່ານໃໝ່'
-                      : 'Reset Staff Password'
-                    : t('auth.signInTitle')}
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xl sm:text-2xl font-bold text-[#0B2447] dark:text-white tracking-tight">
+                    {resetMode
+                      ? isLo
+                        ? 'ຂໍຕັ້ງລະຫັດຜ່ານໃໝ່'
+                        : 'Reset Staff Password'
+                      : t('auth.signInTitle')}
+                  </h2>
+                  {!resetMode && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyLoginTestLink()}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      title={isLo ? 'ກັອບປີ້ລິ້ງທົດສອບໜ້າ Login ນີ້' : 'Copy direct Login Test Link'}
+                    >
+                      {copiedTestLink ? (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          <span className="text-emerald-700 dark:text-emerald-300">
+                            {isLo ? 'ກັອບປີ້ລິ້ງແລ້ວ' : 'Test Link Copied'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 text-[#0755AD] dark:text-sky-400" />
+                          <span>{isLo ? 'ກັອບປີ້ລິ້ງທົດສອບ Login' : 'Copy Login Test Link'}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                   {resetMode
                     ? isLo
@@ -654,6 +702,19 @@ export const LoginPage: React.FC<{
                     : t('auth.signInSubtitle')}
                 </p>
               </div>
+
+              {initialLinkState.isTestMode && (
+                <div className="p-3 rounded-lg bg-sky-50/90 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-800/80 text-xs text-[#0B2447] dark:text-sky-100 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Link2 className="w-4 h-4 text-[#0755AD] dark:text-sky-400 shrink-0" />
+                    <span className="truncate">
+                      {isLo
+                        ? 'ເປີດຜ່ານລິ້ງທົດສອບເຂົ້າລະບົບ (Login Test Link — ລະບົບຄວາມປອດໄພຈິງ)'
+                        : 'Opened via Login Test Link (full live authentication & security checks active)'}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* Session Expiry / Revocation Notice */}
               {sessionBannerText && (

@@ -510,13 +510,21 @@ export async function ensureUserProfileAndSeedOrg(): Promise<UserProfile> {
   return profile;
 }
 
+const DEFAULT_SUBSCRIPTION_LIMIT = 500;
+
 export function subscribeScopedCollection<T>(
   collectionName: string,
   constraints: QueryConstraint[],
   onData: (items: T[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const q = query(collection(db, collectionName), ...constraints);
+  const hasExplicitLimit = constraints.some(
+    (c) => c.type === 'limit' || c.type === 'limitToLast'
+  );
+  const boundedConstraints = hasExplicitLimit
+    ? constraints
+    : [...constraints, limit(DEFAULT_SUBSCRIPTION_LIMIT)];
+  const q = query(collection(db, collectionName), ...boundedConstraints);
   return onSnapshot(
     q,
     (snapshot) => {

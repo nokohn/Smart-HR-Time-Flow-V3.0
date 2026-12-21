@@ -78,6 +78,7 @@ import type {
   VehicleBookingRecord,
   VehicleRecord
 } from './types/enterprise';
+import { parseLoginLinkFromLocation } from './utils/loginLinks';
 
 // Lazy-loaded enterprise modules for fast initial paint & clean bundle splitting
 const UnifiedModuleHub = React.lazy(() =>
@@ -209,6 +210,7 @@ export default function App() {
   const [sessionRevokedReason, setSessionRevokedReason] = React.useState<'REVOKED' | 'TOKEN_ROTATED' | null>(null);
   const [unverifiedUserEmail, setUnverifiedUserEmail] = React.useState<string | null>(null);
   const [loginSessionNotice, setLoginSessionNotice] = React.useState<LoginSessionNotice>(null);
+  const [loginTestModePrompt, setLoginTestModePrompt] = React.useState<boolean>(() => parseLoginLinkFromLocation().isTestMode);
   const [serverSessionTimeoutMin, setServerSessionTimeoutMin] = React.useState<number>(60);
   const [idleWarningSeconds, setIdleWarningSeconds] = React.useState<number | null>(null);
   const lastActivityAtRef = React.useRef<number>(Date.now());
@@ -578,7 +580,9 @@ export default function App() {
 
   // Enforce live idle session timeout configured in system_settings (SESSION_TIMEOUT_MINUTES)
   const effectiveSessionTimeoutMin = React.useMemo(() => {
-    const setting = systemSettings.find((s) => s.key === 'SESSION_TIMEOUT_MINUTES');
+    const setting =
+      systemSettings.find((s) => s.key === 'sec_session_timeout_min') ||
+      systemSettings.find((s) => s.key === 'SESSION_TIMEOUT_MINUTES');
     const parsed = Number(setting?.value);
     if (Number.isFinite(parsed) && parsed >= 15 && parsed <= 1440) {
       return Math.round(parsed);
@@ -703,7 +707,14 @@ export default function App() {
     clearSmartNoticeFeed();
   }, []);
 
-  // Real-time permission-scoped Firestore subscriptions
+  const isAssignedActiveProfile = Boolean(
+    profile &&
+      profile.status === 'ACTIVE' &&
+      !sessionRevokedReason &&
+      !(profile.departmentId === 'UNASSIGNED' && profile.roleTemplate === 'EMPLOYEE_USER')
+  );
+
+  // 1. Core always-active Firestore subscriptions (identity, org structure, notifications, live directory & time)
   React.useEffect(() => {
     if (!profile || profile.status !== 'ACTIVE' || sessionRevokedReason) {
       clearAllEnterpriseState();
@@ -715,7 +726,7 @@ export default function App() {
       clearAllEnterpriseState();
       const unsubOwnNotif = subscribeScopedCollection<NotificationRecord>(
         'notifications',
-        [where('recipientUid', '==', profile.uid)],
+        [where('recipientUid', '==', profile.uid), limit(50)],
         setNotifications
       );
       return () => {
@@ -728,41 +739,69 @@ export default function App() {
     const isSuper = profile.roleTemplate === 'SUPER_ADMIN';
     const isHr = isSuper || profile.roleTemplate === 'HR_ADMIN';
     const isCross = isHr || ['EXECUTIVE_USER', 'AUDITOR'].includes(profile.roleTemplate);
-    const isPayrollAuth = isSuper || ['PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(profile.roleTemplate);
 
     const unsubs: Array<() => void> = [
-      subscribeScopedCollection<OrganizationalUnit>('organizational_units', orgScope, (rows) =>
+      subscribeScopedCollection<OrganizationalUnit>('organizational_units', [...orgScope, limit(100)], (rows) =>
         setUnits(rows.map((u) => ({ ...u, code: formatDepartmentCode(u.code) })))
       ),
-      subscribeScopedCollection<OfficeRecord>('offices', orgScope, setOffices),
-      subscribeScopedCollection<JobPosition>('job_positions', orgScope, setPositions),
-      subscribeScopedCollection<ReportingRelationship>('reporting_relationships', orgScope, setRelationships),
-      subscribeScopedCollection<AttendanceDeviceRecord>('devices', orgScope, setDevices),
-      subscribeScopedCollection<GeofenceRecord>('geofences', orgScope, setGeofences),
-      subscribeScopedCollection<ShiftTemplateRecord>('shift_templates', orgScope, setShifts),
-      subscribeScopedCollection<HolidayRecord>('holidays', orgScope, setHolidays),
-      subscribeScopedCollection<LeaveTypeRecord>('leave_types', orgScope, setLeaveTypes),
-      subscribeScopedCollection<PayrollPolicyRecord>('payroll_policies', orgScope, setPayrollPolicies),
-      subscribeScopedCollection<KpiWeightConfigRecord>('kpi_weight_configs', orgScope, setKpiWeightConfigs),
-      subscribeScopedCollection<SupplierRecord>('suppliers', orgScope, setSuppliers),
-      subscribeScopedCollection<VehicleRecord>('vehicles', orgScope, setVehicles),
-      subscribeScopedCollection<SystemSettingRecord>('system_settings', orgScope, setSystemSettings),
-      subscribeScopedCollection<NotificationRecord>('notifications', [where('recipientUid', '==', profile.uid)], setNotifications),
-
+      subscribeScopedCollection<OfficeRecord>('offices', [...orgScope, limit(50)], setOffices),
+      subscribeScopedCollection<JobPosition>('job_positions', [...orgScope, limit(200)], setPositions),
+      subscribeScopedCollection<ReportingRelationship>('reporting_relationships', [...orgScope, limit(300)], setRelationships),
+      subscribeScopedCollection<AttendanceDeviceRecord>('devices', [...orgScope, limit(50)], setDevices),
+      subscribeScopedCollection<LeaveTypeRecord>('leave_types', [...orgScope, limit(50)], setLeaveTypes),
+      subscribeScopedCollection<SystemSettingRecord>('system_settings', [...orgScope, limit(100)], setSystemSettings),
+      subscribeScopedCollection<NotificationRecord>(
+        'notifications',
+        [where('recipientUid', '==', profile.uid), limit(100)],
+        setNotifications
+      ),
       // Employees scoped strictly by role & department
       subscribeScopedCollection<EmployeeRecord>(
         'employees',
         isCross
           ? selectedDepartment === 'ALL'
-            ? orgScope
-            : [where('departmentId', '==', selectedDepartment)]
+            ? [...orgScope, limit(400)]
+            : [where('departmentId', '==', selectedDepartment), limit(400)]
           : profile.roleTemplate === 'DEPARTMENT_ADMIN'
-          ? [where('departmentId', '==', profile.departmentId)]
-          : [where('linkedUserId', '==', profile.uid)],
+          ? [where('departmentId', '==', profile.departmentId), limit(300)]
+          : [where('linkedUserId', '==', profile.uid), limit(10)],
         setEmployees
       ),
+      subscribeScopedCollection<AttendanceEventRecord>('attendance_events', [...deptScope, limit(500)], setAttendanceEvents),
+      subscribeScopedCollection<LeaveRequestRecord>('leave_requests', [...deptScope, limit(300)], setLeaveRequests),
+      isHr
+        ? subscribeScopedCollection<UserProfile>('users', [...orgScope, limit(300)], setUsers)
+        : subscribeScopedCollection<UserProfile>('users', [where('uid', '==', profile.uid), limit(5)], setUsers)
+    ];
 
-      // Employee personal profile extensions (strictly scoped by owner/department/role & bounded)
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [profile, selectedDepartment, sessionRevokedReason, clearAllEnterpriseState]);
+
+  // 2. Module-demand HRM & Workforce subscriptions (attached only when viewing HRM, Dashboard, Reports, Portal, Hub, or Personal Profile)
+  const needsHrmCollections =
+    activeModule === 'hrm' ||
+    activeModule === 'hub' ||
+    activeModule === 'dashboard' ||
+    activeModule === 'reports' ||
+    activeModule === 'portal' ||
+    activeModule === 'personal-profile' ||
+    activeModule === 'access-permissions';
+
+  React.useEffect(() => {
+    if (!isAssignedActiveProfile || !profile || !needsHrmCollections) {
+      return;
+    }
+
+    const orgScope = [where('organizationId', '==', 'LHSE')];
+    const deptScope = buildDeptConstraints(profile, selectedDepartment);
+    const isSuper = profile.roleTemplate === 'SUPER_ADMIN';
+    const isHr = isSuper || profile.roleTemplate === 'HR_ADMIN';
+    const isCross = isHr || ['EXECUTIVE_USER', 'AUDITOR'].includes(profile.roleTemplate);
+    const isPayrollAuth = isSuper || ['PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(profile.roleTemplate);
+
+    const unsubs: Array<() => void> = [
       subscribeScopedCollection<EmployeePersonalProfileRecord>(
         'employee_personal_profiles',
         isCross
@@ -775,139 +814,232 @@ export default function App() {
         setPersonalProfiles,
         () => setPersonalProfiles([])
       ),
-
       subscribeScopedCollection<EmploymentContract>(
         'employment_contracts',
-        isHr ? orgScope : [where('createdBy', '==', profile.uid)],
+        isHr ? [...orgScope, limit(300)] : [where('createdBy', '==', profile.uid), limit(50)],
         setEmploymentContracts
       ),
-      subscribeScopedCollection<EmployeeTransfer>('employee_transfers', deptScope, setTransfers),
-      subscribeScopedCollection<EmployeeAppointment>('employee_appointments', deptScope, setAppointments),
-      subscribeScopedCollection<EmployeeStatusHistory>('employee_status_history', deptScope, setStatusHistory),
-      subscribeScopedCollection<AttendanceEventRecord>('attendance_events', deptScope, setAttendanceEvents),
-      subscribeScopedCollection<AttendanceCorrectionRecord>('attendance_corrections', deptScope, setCorrections),
-      subscribeScopedCollection<DeviceSyncLogRecord>('device_sync_logs', deptScope, setDeviceSyncLogs),
-      subscribeScopedCollection<LeaveRequestRecord>('leave_requests', deptScope, setLeaveRequests),
-      subscribeScopedCollection<LeaveBalanceRecord>('leave_balances', deptScope, setLeaveBalances),
-
+      subscribeScopedCollection<EmployeeTransfer>('employee_transfers', [...deptScope, limit(250)], setTransfers),
+      subscribeScopedCollection<EmployeeAppointment>('employee_appointments', [...deptScope, limit(250)], setAppointments),
+      subscribeScopedCollection<EmployeeStatusHistory>('employee_status_history', [...deptScope, limit(250)], setStatusHistory),
+      subscribeScopedCollection<AttendanceCorrectionRecord>('attendance_corrections', [...deptScope, limit(250)], setCorrections),
+      subscribeScopedCollection<DeviceSyncLogRecord>('device_sync_logs', [...deptScope, limit(200)], setDeviceSyncLogs),
+      subscribeScopedCollection<GeofenceRecord>('geofences', [...orgScope, limit(50)], setGeofences),
+      subscribeScopedCollection<ShiftTemplateRecord>('shift_templates', [...orgScope, limit(50)], setShifts),
+      subscribeScopedCollection<HolidayRecord>('holidays', [...orgScope, limit(100)], setHolidays),
+      subscribeScopedCollection<LeaveBalanceRecord>('leave_balances', [...deptScope, limit(400)], setLeaveBalances),
+      subscribeScopedCollection<PayrollPolicyRecord>('payroll_policies', [...orgScope, limit(50)], setPayrollPolicies),
       subscribeScopedCollection<PayrollRecordItem>(
         'payroll_records',
-        isPayrollAuth ? orgScope : [where('linkedUserId', '==', profile.uid)],
+        isPayrollAuth ? [...orgScope, limit(400)] : [where('linkedUserId', '==', profile.uid), limit(50)],
         setPayrollRecords
       ),
+      subscribeScopedCollection<KpiWeightConfigRecord>('kpi_weight_configs', [...orgScope, limit(50)], setKpiWeightConfigs),
       subscribeScopedCollection<KpiEvaluationRecord>(
         'kpi_evaluations',
         isCross
-          ? orgScope
+          ? [...orgScope, limit(300)]
           : profile.category === 'ADMIN'
-          ? [where('departmentId', '==', profile.departmentId)]
-          : [where('linkedUserId', '==', profile.uid)],
+          ? [where('departmentId', '==', profile.departmentId), limit(200)]
+          : [where('linkedUserId', '==', profile.uid), limit(50)],
         setKpiEvaluations
       ),
       subscribeScopedCollection<EmployeeKpiTargetRecord>(
         'employee_kpi_targets',
         isCross
           ? selectedDepartment === 'ALL'
-            ? orgScope
-            : [where('departmentId', '==', selectedDepartment)]
+            ? [...orgScope, limit(300)]
+            : [where('departmentId', '==', selectedDepartment), limit(250)]
           : profile.category === 'ADMIN'
-          ? [where('departmentId', '==', profile.departmentId)]
-          : [where('linkedUserId', '==', profile.uid)],
+          ? [where('departmentId', '==', profile.departmentId), limit(200)]
+          : [where('linkedUserId', '==', profile.uid), limit(50)],
         setEmployeeKpiTargets
       ),
       subscribeScopedCollection<KpiProgressCheckinRecord>(
         'kpi_checkins',
         isCross
           ? selectedDepartment === 'ALL'
-            ? orgScope
-            : [where('departmentId', '==', selectedDepartment)]
+            ? [...orgScope, limit(300)]
+            : [where('departmentId', '==', selectedDepartment), limit(250)]
           : profile.category === 'ADMIN'
-          ? [where('departmentId', '==', profile.departmentId)]
-          : [where('linkedUserId', '==', profile.uid)],
+          ? [where('departmentId', '==', profile.departmentId), limit(200)]
+          : [where('linkedUserId', '==', profile.uid), limit(50)],
         setKpiCheckins
       ),
-      subscribeScopedCollection<TrainingEnrollmentRecord>('training_enrollments', deptScope, setTrainingEnrollments),
+      subscribeScopedCollection<TrainingEnrollmentRecord>('training_enrollments', [...deptScope, limit(250)], setTrainingEnrollments),
       subscribeScopedCollection<EmployeeSkillRecord>(
         'employee_skills',
         isCross
           ? selectedDepartment === 'ALL'
-            ? orgScope
-            : [where('departmentId', '==', selectedDepartment)]
+            ? [...orgScope, limit(300)]
+            : [where('departmentId', '==', selectedDepartment), limit(250)]
           : profile.category === 'ADMIN'
-          ? [where('departmentId', '==', profile.departmentId)]
-          : [where('linkedUserId', '==', profile.uid)],
+          ? [where('departmentId', '==', profile.departmentId), limit(200)]
+          : [where('linkedUserId', '==', profile.uid), limit(50)],
         setEmployeeSkills
       ),
-      subscribeScopedCollection<BenefitRequestRecord>('benefit_requests', deptScope, setBenefitRequests),
-      subscribeScopedCollection<BusinessTripRecord>('business_trips', deptScope, setBusinessTrips),
-
-      subscribeScopedCollection<DocumentRecord>(
-        'documents',
-        isCross || profile.roleTemplate === 'DOCUMENT_ADMIN'
-          ? orgScope
-          : profile.category === 'ADMIN'
-          ? [where('departmentId', '==', profile.departmentId)]
-          : [where('createdBy', '==', profile.uid)],
-        setDocuments
-      ),
-      subscribeScopedCollection<PurchaseRequestRecord>(
-        'purchase_requests',
-        isCross || ['PROCUREMENT_ADMIN', 'FINANCE_REVIEWER'].includes(profile.roleTemplate) ? orgScope : deptScope,
-        setPurchaseRequests
-      ),
-      subscribeScopedCollection<DepartmentBudgetRecord>(
-        'department_budgets',
-        isCross || ['FINANCE_REVIEWER', 'PAYROLL_ADMIN', 'PROCUREMENT_ADMIN'].includes(profile.roleTemplate)
-          ? orgScope
-          : deptScope,
-        setDepartmentBudgets
-      ),
-      subscribeScopedCollection<ContractRecord>(
-        'contracts',
-        isCross || profile.roleTemplate === 'CONTRACT_ADMIN' ? orgScope : deptScope,
-        setContracts
-      ),
-      subscribeScopedCollection<AssetRecord>(
-        'assets',
-        isCross || profile.roleTemplate === 'ASSET_ADMIN' ? orgScope : deptScope,
-        setAssets
-      ),
-      subscribeScopedCollection<VehicleBookingRecord>(
-        'vehicle_bookings',
-        isCross || profile.roleTemplate === 'FLEET_ADMIN' ? orgScope : deptScope,
-        setVehicleBookings
-      )
+      subscribeScopedCollection<BenefitRequestRecord>('benefit_requests', [...deptScope, limit(250)], setBenefitRequests),
+      subscribeScopedCollection<BusinessTripRecord>('business_trips', [...deptScope, limit(250)], setBusinessTrips)
     ];
 
-    if (isHr) {
-      unsubs.push(subscribeScopedCollection<ImportJobRecord>('import_jobs', orgScope, setImportJobs));
-      unsubs.push(subscribeScopedCollection<UserProfile>('users', orgScope, setUsers));
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [isAssignedActiveProfile, profile, selectedDepartment, needsHrmCollections]);
+
+  // 3. Module-demand Enterprise Operations subscriptions (scoped to active ops domain or cross-module summary views)
+  const opsSummaryView =
+    activeModule === 'hub' ||
+    activeModule === 'dashboard' ||
+    activeModule === 'reports' ||
+    activeModule === 'portal';
+  const needsDocuments = opsSummaryView || activeModule === 'documents';
+  const needsProcurement = opsSummaryView || activeModule === 'procurement';
+  const needsContracts = opsSummaryView || activeModule === 'contracts';
+  const needsAssets = opsSummaryView || activeModule === 'assets';
+  const needsFleet = opsSummaryView || activeModule === 'fleet';
+
+  React.useEffect(() => {
+    if (!isAssignedActiveProfile || !profile) return;
+    if (!needsDocuments && !needsProcurement && !needsContracts && !needsAssets && !needsFleet) {
+      return;
+    }
+
+    const orgScope = [where('organizationId', '==', 'LHSE')];
+    const deptScope = buildDeptConstraints(profile, selectedDepartment);
+    const isSuper = profile.roleTemplate === 'SUPER_ADMIN';
+    const isHr = isSuper || profile.roleTemplate === 'HR_ADMIN';
+    const isCross = isHr || ['EXECUTIVE_USER', 'AUDITOR'].includes(profile.roleTemplate);
+
+    const unsubs: Array<() => void> = [];
+
+    if (needsDocuments) {
       unsubs.push(
+        subscribeScopedCollection<DocumentRecord>(
+          'documents',
+          isCross || profile.roleTemplate === 'DOCUMENT_ADMIN'
+            ? [...orgScope, limit(250)]
+            : profile.category === 'ADMIN'
+            ? [where('departmentId', '==', profile.departmentId), limit(200)]
+            : [where('createdBy', '==', profile.uid), limit(100)],
+          setDocuments
+        )
+      );
+    }
+
+    if (needsProcurement) {
+      unsubs.push(
+        subscribeScopedCollection<SupplierRecord>('suppliers', [...orgScope, limit(150)], setSuppliers),
+        subscribeScopedCollection<PurchaseRequestRecord>(
+          'purchase_requests',
+          isCross || ['PROCUREMENT_ADMIN', 'FINANCE_REVIEWER'].includes(profile.roleTemplate)
+            ? [...orgScope, limit(250)]
+            : [...deptScope, limit(200)],
+          setPurchaseRequests
+        ),
+        subscribeScopedCollection<DepartmentBudgetRecord>(
+          'department_budgets',
+          isCross || ['FINANCE_REVIEWER', 'PAYROLL_ADMIN', 'PROCUREMENT_ADMIN'].includes(profile.roleTemplate)
+            ? [...orgScope, limit(100)]
+            : [...deptScope, limit(100)],
+          setDepartmentBudgets
+        )
+      );
+    }
+
+    if (needsContracts) {
+      unsubs.push(
+        subscribeScopedCollection<ContractRecord>(
+          'contracts',
+          isCross || profile.roleTemplate === 'CONTRACT_ADMIN' ? [...orgScope, limit(250)] : [...deptScope, limit(200)],
+          setContracts
+        )
+      );
+    }
+
+    if (needsAssets) {
+      unsubs.push(
+        subscribeScopedCollection<AssetRecord>(
+          'assets',
+          isCross || profile.roleTemplate === 'ASSET_ADMIN' ? [...orgScope, limit(300)] : [...deptScope, limit(200)],
+          setAssets
+        )
+      );
+    }
+
+    if (needsFleet) {
+      unsubs.push(
+        subscribeScopedCollection<VehicleRecord>('vehicles', [...orgScope, limit(100)], setVehicles),
+        subscribeScopedCollection<VehicleBookingRecord>(
+          'vehicle_bookings',
+          isCross || profile.roleTemplate === 'FLEET_ADMIN' ? [...orgScope, limit(250)] : [...deptScope, limit(200)],
+          setVehicleBookings
+        )
+      );
+    }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [
+    isAssignedActiveProfile,
+    profile,
+    selectedDepartment,
+    needsDocuments,
+    needsProcurement,
+    needsContracts,
+    needsAssets,
+    needsFleet
+  ]);
+
+  // 4. Module-demand Governance, Security, Audit & Import subscriptions
+  const needsGovernanceCollections =
+    activeModule === 'admin' ||
+    activeModule === 'audit' ||
+    activeModule === 'imports' ||
+    activeModule === 'security-system' ||
+    activeModule === 'user-access' ||
+    activeModule === 'access-permissions' ||
+    activeModule === 'system-settings' ||
+    activeModule === 'dashboard' ||
+    activeModule === 'reports' ||
+    (activeModule === 'hrm' && activeHrmSub === 'employee-import');
+
+  React.useEffect(() => {
+    if (!isAssignedActiveProfile || !profile || !needsGovernanceCollections) {
+      return;
+    }
+
+    const orgScope = [where('organizationId', '==', 'LHSE')];
+    const isSuper = profile.roleTemplate === 'SUPER_ADMIN';
+    const isHr = isSuper || profile.roleTemplate === 'HR_ADMIN';
+    const unsubs: Array<() => void> = [];
+
+    if (isHr) {
+      unsubs.push(
+        subscribeScopedCollection<ImportJobRecord>('import_jobs', [...orgScope, limit(100)], setImportJobs),
         subscribeScopedCollection<EmployeeCredentialRecord>(
           'employee_credentials',
-          orgScope,
+          [...orgScope, limit(300)],
           setEmployeeCredentials,
           () => setEmployeeCredentials([])
         )
       );
     } else {
-      unsubs.push(subscribeScopedCollection<UserProfile>('users', [where('uid', '==', profile.uid)], setUsers));
       setEmployeeCredentials([]);
     }
 
     if (isHr || profile.roleTemplate === 'AUDITOR') {
-      unsubs.push(subscribeScopedCollection<AuditLogRecord>('audit_logs', orgScope, setAuditLogs));
       unsubs.push(
+        subscribeScopedCollection<AuditLogRecord>('audit_logs', [...orgScope, limit(300)], setAuditLogs),
         subscribeScopedCollection<UserAccessLogRecord>(
           'user_access_logs',
           [where('organizationId', '==', 'LHSE'), limit(100)],
           setUserAccessLogs
-        )
-      );
-      unsubs.push(
+        ),
         subscribeScopedCollection<EmployeeAccessPermissionRecord>(
           'employee_access_permissions',
-          orgScope,
+          [...orgScope, limit(300)],
           setAccessPermissions
         )
       );
@@ -923,7 +1055,7 @@ export default function App() {
         unsubs.push(
           subscribeScopedCollection<EmployeeAccessPermissionRecord>(
             'employee_access_permissions',
-            [where('departmentId', '==', profile.departmentId)],
+            [where('departmentId', '==', profile.departmentId), limit(200)],
             setAccessPermissions
           )
         );
@@ -931,7 +1063,7 @@ export default function App() {
         unsubs.push(
           subscribeScopedCollection<EmployeeAccessPermissionRecord>(
             'employee_access_permissions',
-            [where('linkedUserId', '==', profile.uid)],
+            [where('linkedUserId', '==', profile.uid), limit(20)],
             setAccessPermissions
           )
         );
@@ -939,13 +1071,15 @@ export default function App() {
     }
 
     if (isHr || profile.category === 'ADMIN') {
-      unsubs.push(subscribeScopedCollection<IntegrationEventRecord>('integration_events', orgScope, setIntegrationEvents));
+      unsubs.push(
+        subscribeScopedCollection<IntegrationEventRecord>('integration_events', [...orgScope, limit(150)], setIntegrationEvents)
+      );
     }
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [profile, selectedDepartment]);
+  }, [isAssignedActiveProfile, profile, needsGovernanceCollections]);
 
   const toggleLanguage = () => {
     const next: LanguageCode = lang === 'lo' ? 'en' : 'lo';
@@ -1029,6 +1163,60 @@ export default function App() {
         onResendVerification={unverifiedUserEmail ? handleResendVerificationEmail : undefined}
         onSignOutUnverified={unverifiedUserEmail ? handleSignOutUnverified : undefined}
       />
+    );
+  }
+
+  if (loginTestModePrompt) {
+    const linkInfo = parseLoginLinkFromLocation();
+    const methodLabel =
+      linkInfo.method === 'employee_email'
+        ? lang === 'lo'
+          ? 'Email + ລະຫັດຜ່ານພະນັກງານ'
+          : 'Employee Email + Password'
+        : linkInfo.method === 'contract_phone'
+        ? lang === 'lo'
+          ? 'ຢືນຢັນເບີໂທພະນັກງານສັນຍາຈ້າງ (OTP)'
+          : 'Contract Staff Phone OTP'
+        : lang === 'lo'
+        ? 'ບັນຊີ Google Workspace'
+        : 'Google Workspace SSO';
+    return (
+      <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="max-w-lg w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg p-6 space-y-5">
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-bold text-[#0B2447] dark:text-white">
+              {lang === 'lo' ? 'ໂໝດທົດສອບໜ້າ Login (Login Test Link)' : 'Login Test Link Active'}
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {lang === 'lo'
+                ? `ທ່ານກຳລັງເຂົ້າສູ່ລະບົບຢູ່ໃນນາມ ${profile.email || profile.displayName}. ກົດປຸ່ມດ້ານລຸ່ມເພື່ອອອກຈາກລະບົບ ແລະ ທົດສອບໜ້າ Login (${methodLabel}) ທັນທີ.`
+                : `You are currently signed in as ${profile.email || profile.displayName}. Click below to sign out and immediately test the Login page (${methodLabel}).`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              variant="primary"
+              onClick={() => {
+                setLoginTestModePrompt(false);
+                void handleSignOut('SIGNED_OUT');
+              }}
+            >
+              {lang === 'lo' ? 'ອອກຈາກລະບົບ & ທົດສອບ Login' : 'Sign Out & Open Login Test'}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setLoginTestModePrompt(false);
+                if (typeof window !== 'undefined') {
+                  window.history.replaceState({}, '', '/');
+                }
+              }}
+            >
+              {lang === 'lo' ? 'ກັບຄືນໜ້າຫຼັກລະບົບ' : 'Continue to Workspace'}
+            </Button>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -1366,6 +1554,9 @@ export default function App() {
             positions={positions}
             relationships={relationships}
             employees={employees}
+            employmentContracts={employmentContracts}
+            personalProfiles={personalProfiles}
+            employeeCredentials={employeeCredentials}
             users={users}
             accessPermissions={accessPermissions}
             leaveRequests={leaveRequests}
@@ -1398,6 +1589,8 @@ export default function App() {
             users={users}
             auditLogs={auditLogs}
             systemSettings={systemSettings}
+            attendanceEvents={attendanceEvents}
+            employees={employees}
           />
         )}
 

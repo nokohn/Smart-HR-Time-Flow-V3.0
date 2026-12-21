@@ -44,6 +44,7 @@ import {
 } from '../../utils/employeeCredentials';
 import { filterRecordsByDepartment } from '../../utils/departmentScope';
 import { translateRole } from '../../utils/laoLabels';
+import { buildLoginTestUrl, type LoginTestMethod } from '../../utils/loginLinks';
 import type {
   CredentialAccountStatus,
   EmployeeAccessPermissionRecord,
@@ -934,34 +935,119 @@ export const EmployeeCredentialsPanel: React.FC<{
       header: isLo ? 'ຈັດການ' : 'Actions',
       render: (r) =>
         canManage ? (
-          <Button
-            size="sm"
-            variant={r.isProvisioned ? 'outline' : 'primary'}
-            onClick={() => openConfigureModal(r)}
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            <span>
-              {r.employmentCategory === 'CONTRACT_EMPLOYEE'
-                ? isLo
-                  ? 'ຢືນຢັນເບີໂທ'
-                  : 'Verify Phone'
-                : r.isPasswordSet
-                ? isLo
-                  ? 'ແກ້ໄຂບັນຊີ'
-                  : 'Manage'
-                : isLo
-                ? 'ກຳນົດລະຫັດ'
-                : 'Set Password'}
-            </span>
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant={r.isProvisioned ? 'outline' : 'primary'}
+              onClick={() => openConfigureModal(r)}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>
+                {r.employmentCategory === 'CONTRACT_EMPLOYEE'
+                  ? isLo
+                    ? 'ຢືນຢັນເບີໂທ'
+                    : 'Verify Phone'
+                  : r.isPasswordSet
+                  ? isLo
+                    ? 'ແກ້ໄຂບັນຊີ'
+                    : 'Manage'
+                  : isLo
+                  ? 'ກຳນົດລະຫັດ'
+                  : 'Set Password'}
+              </span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                const isContract = r.employmentCategory === 'CONTRACT_EMPLOYEE';
+                const url = buildLoginTestUrl({
+                  method: isContract ? 'contract_phone' : 'employee_email',
+                  email: !isContract ? r.referenceEmail : undefined,
+                  phone: isContract ? r.normalizedPhone || r.referencePhone : undefined
+                });
+                void navigator.clipboard.writeText(url).then(
+                  () =>
+                    pushToast(
+                      'success',
+                      isLo
+                        ? `ກັອບປີ້ລິ້ງທົດສອບ Login ສຳລັບ ${r.employee.fullNameLo} ແລ້ວ`
+                        : `Copied Login Test Link for ${r.employee.fullNameEn || r.employee.fullNameLo}`
+                    ),
+                  () => pushToast('info', url)
+                );
+              }}
+              title={isLo ? 'ກັອບປີ້ລິ້ງທົດສອບ Login ຂອງພະນັກງານນີ້' : 'Copy employee Login Test Link'}
+            >
+              <Link2 className="w-3.5 h-3.5 text-[#0755AD] dark:text-sky-400" />
+            </Button>
+          </div>
         ) : (
           <span className="text-xs text-slate-500">—</span>
         )
     }
   ];
 
+  const copyMethodLoginLink = (method: LoginTestMethod, label: string) => {
+    const url = buildLoginTestUrl({ method });
+    void navigator.clipboard.writeText(url).then(
+      () =>
+        pushToast(
+          'success',
+          isLo ? `ກັອບປີ້ລິ້ງທົດສອບ (${label}) ແລ້ວ` : `Copied ${label} Login Test Link`
+        ),
+      () => pushToast('info', url)
+    );
+  };
+
   return (
     <div className="space-y-5">
+      {/* Login Test Links Strip */}
+      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-[#0B2447]/10 dark:bg-sky-900/50 text-[#0755AD] dark:text-sky-300 flex items-center justify-center shrink-0">
+              <Link2 className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[#0B2447] dark:text-white">
+                {isLo ? 'ລິ້ງສຳລັບທົດສອບລະບົບ Login (Login Test Links)' : 'Direct Login Test Links'}
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {isLo
+                  ? 'ກັອບປີ້ລິ້ງເພື່ອທົດສອບການເຂົ້າລະບົບແຕ່ລະຊ່ອງທາງ (ໃຊ້ລະບົບຢືນຢັນຕົວຕົນຈິງ — ບໍ່ມີການເປີດເຜີຍລະຫັດຜ່ານໃນ URL)'
+                  : 'Copy a direct URL to test each sign-in method (uses real authentication with zero secrets in the URL)'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => copyMethodLoginLink('google', 'Google Workspace')}
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>{isLo ? 'ລິ້ງ Google Login' : 'Google Login Link'}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => copyMethodLoginLink('employee_email', isLo ? 'Email + ລະຫັດຜ່ານ' : 'Employee Email')}
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>{isLo ? 'ລິ້ງ Email + Password' : 'Email + Password Link'}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => copyMethodLoginLink('contract_phone', isLo ? 'ເບີໂທສັນຍາຈ້າງ' : 'Contract Phone')}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>{isLo ? 'ລິ້ງເບີໂທສັນຍາຈ້າງ' : 'Contract Phone Link'}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
       {/* Architecture Policy Reference Strip */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="rounded-lg border border-blue-200 dark:border-sky-800/70 bg-blue-50/70 dark:bg-sky-950/30 p-4 flex items-start gap-3">

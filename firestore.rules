@@ -999,6 +999,31 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function isValidPayrollRecord(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.id is string && isValidId(data.id) &&
+        data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 64 &&
+        data.periodCode is string && data.periodCode.size() >= 4 && data.periodCode.size() <= 32 &&
+        data.baseSalaryLak is number && data.baseSalaryLak >= 0 &&
+        data.grossEarningsLak is number && data.grossEarningsLak >= 0 &&
+        data.netSalaryLak is number && data.netSalaryLak >= 0 &&
+        (!('allowancesLak' in data) || (data.allowancesLak is number && data.allowancesLak >= 0)) &&
+        (!('bonusesLak' in data) || (data.bonusesLak is number && data.bonusesLak >= 0)) &&
+        (!('deductionsLak' in data) || (data.deductionsLak is number && data.deductionsLak >= 0)) &&
+        (!('taxLak' in data) || (data.taxLak is number && data.taxLak >= 0)) &&
+        (!('socialSecurityLak' in data) || (data.socialSecurityLak is number && data.socialSecurityLak >= 0)) &&
+        (!('approvedOtLak' in data) || (data.approvedOtLak is number && data.approvedOtLak == 0)) &&
+        (!('linkedUserId' in data) || (data.linkedUserId is string && data.linkedUserId.size() <= 128)) &&
+        (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 128)) &&
+        (!('approvedByUids' in data) || (data.approvedByUids is list && data.approvedByUids.size() <= 10)) &&
+        (!('reviewerNotes' in data) || (data.reviewerNotes is string && data.reviewerNotes.size() <= 500)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.status in ['DRAFT', 'CALCULATED', 'IN_REVIEW', 'APPROVED', 'LOCKED', 'PAID', 'ARCHIVED'] &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
     match /payroll_records/{recordId} {
       allow get: if isActiveUser() && isValidId(recordId) && (
         existing().linkedUserId == request.auth.uid ||
@@ -1010,19 +1035,31 @@ service cloud.firestore {
       );
       allow create: if isPayrollAuthorized() &&
         isValidId(recordId) &&
-        isValidOrgMeta(incoming()) &&
+        isValidPayrollRecord(incoming()) &&
+        incoming().id == recordId &&
         incoming().createdBy == request.auth.uid &&
-        (!('approvedOtLak' in incoming()) || incoming().approvedOtLak == 0);
+        incoming().status in ['DRAFT', 'CALCULATED'] &&
+        (!('approvedOtLak' in incoming()) || incoming().approvedOtLak == 0) &&
+        incoming().version == 1;
       allow update: if isPayrollAuthorized() &&
         isValidId(recordId) &&
+        isValidPayrollRecord(incoming()) &&
         !(existing().status in ['LOCKED', 'PAID', 'ARCHIVED']) &&
+        incoming().id == existing().id &&
         incoming().organizationId == existing().organizationId &&
         incoming().departmentId == existing().departmentId &&
         incoming().employeeId == existing().employeeId &&
         incoming().createdAt == existing().createdAt &&
         incoming().createdBy == existing().createdBy &&
-        (!('approvedOtLak' in incoming()) || incoming().approvedOtLak == 0) &&
-        (incoming().status != 'APPROVED' || existing().createdBy != request.auth.uid);
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'approvedBy', 'approvedByUids', 'reviewerNotes', 'updatedAt', 'version'
+        ]) &&
+        (!(incoming().status in ['APPROVED', 'LOCKED', 'PAID']) || (
+          existing().createdBy != request.auth.uid &&
+          (!('linkedUserId' in existing()) || existing().linkedUserId != request.auth.uid)
+        )) &&
+        (!(incoming().status in ['LOCKED', 'PAID']) || existing().status == 'APPROVED');
       allow delete: if false;
     }
 
@@ -1356,7 +1393,8 @@ service cloud.firestore {
         incoming().departmentId == existing().departmentId &&
         incoming().createdAt == existing().createdAt &&
         incoming().createdBy == existing().createdBy &&
-        existing().createdBy != request.auth.uid;
+        existing().createdBy != request.auth.uid &&
+        (!('employeeId' in existing()) || existing().employeeId != request.auth.uid);
       allow delete: if false;
     }
 
@@ -1379,7 +1417,10 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().createdBy == existing().createdBy &&
         (isHrAdmin() || isDepartmentAdmin(existing().departmentId) || isPayrollAuthorized() || isExecutiveUser() || existing().createdBy == request.auth.uid) &&
-        (!(incoming().status in ['APPROVED', 'REJECTED']) || existing().createdBy != request.auth.uid);
+        (!(incoming().status in ['APPROVED', 'REJECTED']) || (
+          existing().createdBy != request.auth.uid &&
+          (!('employeeId' in existing()) || existing().employeeId != request.auth.uid)
+        ));
       allow delete: if false;
     }
 
@@ -1581,14 +1622,38 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    function isValidWorkflowIdempotency(data, keyId) {
+      return hasNoRestrictedKeys(data) &&
+        data.keys().hasAll(['id', 'organizationId', 'actorUid', 'digest', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'actorUid', 'module',
+          'collection', 'recordId', 'action', 'digest', 'requestDigest',
+          'nextStatus', 'nextVersion', 'auditLogId', 'balanceDocId',
+          'remainingDays', 'createdAt', 'createdBy'
+        ]) &&
+        data.id is string && data.id == keyId &&
+        data.organizationId == 'LHSE' &&
+        data.actorUid is string && data.actorUid == request.auth.uid &&
+        data.digest is string && data.digest.size() == 64 && data.digest.matches('^[a-f0-9]{64}$') &&
+        (!('requestDigest' in data) || (data.requestDigest is string && data.requestDigest == data.digest)) &&
+        (!('createdBy' in data) || data.createdBy == request.auth.uid) &&
+        (!('departmentId' in data) || (data.departmentId is string && data.departmentId.size() <= 64)) &&
+        (!('module' in data) || (data.module is string && data.module.size() <= 64)) &&
+        (!('collection' in data) || (data.collection is string && data.collection.size() <= 64)) &&
+        (!('recordId' in data) || (data.recordId is string && isValidId(data.recordId))) &&
+        (!('action' in data) || (data.action is string && data.action.size() <= 64)) &&
+        (!('nextStatus' in data) || (data.nextStatus is string && data.nextStatus.size() <= 64)) &&
+        (!('nextVersion' in data) || (data.nextVersion is number && data.nextVersion >= 1 && data.nextVersion <= 1000000)) &&
+        (!('auditLogId' in data) || (data.auditLogId is string && isValidId(data.auditLogId))) &&
+        (!('balanceDocId' in data) || (data.balanceDocId is string && isValidId(data.balanceDocId))) &&
+        (!('remainingDays' in data) || (data.remainingDays is number && data.remainingDays >= 0 && data.remainingDays <= 730)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
     match /workflow_idempotency/{keyId} {
       allow get: if isAssignedActiveUser() && isValidId(keyId) && (resource == null || existing().actorUid == request.auth.uid || isSuperAdmin() || isHrAdmin());
       allow list: if false;
-      allow create: if isNotAuditor() && isValidId(keyId) &&
-        incoming().organizationId == 'LHSE' &&
-        incoming().actorUid == request.auth.uid &&
-        incoming().digest is string && incoming().digest.size() == 64 &&
-        incoming().createdAt is string && incoming().createdAt.size() <= 64;
+      allow create: if isNotAuditor() && isValidId(keyId) && isValidWorkflowIdempotency(incoming(), keyId);
       allow update, delete: if false;
     }
 

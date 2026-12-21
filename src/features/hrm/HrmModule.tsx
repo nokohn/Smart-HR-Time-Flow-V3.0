@@ -1,19 +1,36 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Users, Clock, CalendarClock, Banknote, BarChart3, Award, ChevronRight } from 'lucide-react';
-import { Button, KpiCard, ModuleBanner, StatusBadge } from '../../components/ui';
+import { Button, KpiCard, LoadingSkeleton, ModuleBanner, StatusBadge } from '../../components/ui';
 import {
   ModuleBarChartCard,
   ModulePieChartCard,
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
 import { BiometricSyncMonitorWidget } from '../../components/charts/BiometricSyncMonitorWidget';
-import { OrganizationModule } from '../organization/OrganizationModule';
-import { DataImportCenter } from '../imports/DataImportCenter';
-import { EmployeeLifecycleModule } from './EmployeeLifecycleModule';
-import { EmployeePersonalProfileModule } from '../personal/EmployeePersonalProfileModule';
-import { AttendanceTimeModule } from './AttendanceTimeModule';
-import { PayrollKpiTrainingTravelModule } from './PayrollKpiTrainingTravelModule';
+
+const OrganizationModule = React.lazy(() =>
+  import('../organization/OrganizationModule').then((m) => ({ default: m.OrganizationModule }))
+);
+const DataImportCenter = React.lazy(() =>
+  import('../imports/DataImportCenter').then((m) => ({ default: m.DataImportCenter }))
+);
+const EmployeeLifecycleModule = React.lazy(() =>
+  import('./EmployeeLifecycleModule').then((m) => ({ default: m.EmployeeLifecycleModule }))
+);
+const EmployeePersonalProfileModule = React.lazy(() =>
+  import('../personal/EmployeePersonalProfileModule').then((m) => ({
+    default: m.EmployeePersonalProfileModule
+  }))
+);
+const AttendanceTimeModule = React.lazy(() =>
+  import('./AttendanceTimeModule').then((m) => ({ default: m.AttendanceTimeModule }))
+);
+const PayrollKpiTrainingTravelModule = React.lazy(() =>
+  import('./PayrollKpiTrainingTravelModule').then((m) => ({
+    default: m.PayrollKpiTrainingTravelModule
+  }))
+);
 import { exportRowsToCsv, formatDepartmentCode } from '../../services/firestoreService';
 import { formatCurrencyLak } from '../../utils/laoLabels';
 import { categorizeEducationLevel, computeAgeYears, formatGenderLabel } from '../../utils/demographics';
@@ -135,8 +152,12 @@ export const HrmModule: React.FC<{
     [props.units, selectedDepartment]
   );
 
+  const renderLazySubmodule = (node: React.ReactNode) => (
+    <React.Suspense fallback={<LoadingSkeleton rows={6} />}>{node}</React.Suspense>
+  );
+
   if (subRoute === 'departments' || subRoute === 'org-chart' || subRoute === 'positions') {
-    return (
+    return renderLazySubmodule(
       <OrganizationModule
         profile={profile}
         lang={lang}
@@ -152,7 +173,7 @@ export const HrmModule: React.FC<{
   }
 
   if (subRoute === 'employee-import') {
-    return (
+    return renderLazySubmodule(
       <DataImportCenter
         profile={profile}
         lang={lang}
@@ -164,7 +185,7 @@ export const HrmModule: React.FC<{
   }
 
   if (subRoute === 'personal-profile') {
-    return (
+    return renderLazySubmodule(
       <EmployeePersonalProfileModule
         profile={profile}
         lang={lang}
@@ -203,7 +224,7 @@ export const HrmModule: React.FC<{
   }
 
   if (subRoute === 'employees' || subRoute === 'employment-contracts' || subRoute === 'transfers-appointments') {
-    return (
+    return renderLazySubmodule(
       <EmployeeLifecycleModule
         subTab={subRoute}
         profile={profile}
@@ -236,7 +257,7 @@ export const HrmModule: React.FC<{
   }
 
   if (subRoute === 'attendance' || subRoute === 'work-shifts' || subRoute === 'holidays' || subRoute === 'leave') {
-    return (
+    return renderLazySubmodule(
       <AttendanceTimeModule
         subTab={subRoute}
         profile={profile}
@@ -260,7 +281,7 @@ export const HrmModule: React.FC<{
   }
 
   if (subRoute === 'payroll' || subRoute === 'payslips' || subRoute === 'kpi' || subRoute === 'training' || subRoute === 'welfare' || subRoute === 'business-travel') {
-    return (
+    return renderLazySubmodule(
       <PayrollKpiTrainingTravelModule
         subTab={subRoute}
         profile={profile}

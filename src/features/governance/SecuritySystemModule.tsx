@@ -1,6 +1,8 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  CheckCircle2,
+  ClipboardCheck,
   Download,
   KeyRound,
   Lock,
@@ -39,7 +41,9 @@ import {
 } from '../../services/firestoreService';
 import { translateRole, translateStatus } from '../../utils/laoLabels';
 import type {
+  AttendanceEventRecord,
   AuditLogRecord,
+  EmployeeRecord,
   LanguageCode,
   SystemSettingRecord,
   UserProfile
@@ -47,13 +51,68 @@ import type {
 
 interface BackendSecurityEvent {
   id: string;
+  sequence?: number;
   timestampUtc: string;
   category: string;
   action: string;
-  outcome: 'ALLOWED' | 'DENIED' | 'BLOCKED' | 'ERROR';
+  outcome: 'ALLOWED' | 'DENIED' | 'BLOCKED' | 'ERROR' | 'FAILED';
   actorUid?: string;
   departmentId?: string;
   detail: string;
+  entryHash?: string;
+}
+
+interface SecurityChainIntegrity {
+  valid: boolean;
+  checkedCount: number;
+  totalSequence: number;
+  headHash: string;
+  brokenAtSequence?: number;
+  structuredLoggingEnabled: boolean;
+}
+
+interface AttendanceReconcileReport {
+  generatedAtUtc: string;
+  timezone: string;
+  totalEventsScanned: number;
+  formatBreakdown: {
+    CANONICAL_V322: number;
+    LEGACY_QR_GPS_WEB: number;
+    PROVISIONAL_GPS: number;
+    DEVICE_IMPORT_OR_CORRECTION: number;
+  };
+  provisionalGpsCount: number;
+  duplicateGroups: Array<{
+    employeeId: string;
+    vientianeWorkDate: string;
+    eventType: 'CHECK_IN' | 'CHECK_OUT';
+    canonicalId: string;
+    eventIds: string[];
+    recommendedPrimaryId: string;
+    legacyIdsToArchiveReference: string[];
+  }>;
+  dateDriftAnomalies: Array<{
+    eventId: string;
+    employeeId: string;
+    storedWorkDate: string;
+    vientianeWorkDate: string;
+    eventTimestamp: string;
+    sourceMethod: string;
+  }>;
+  unmatchedEmployeeAnomalies: Array<{
+    eventId: string;
+    employeeId: string;
+    departmentId: string;
+    reason: string;
+  }>;
+  shiftPairing: {
+    pairedStandardDays: number;
+    pairedOvernightShifts: number;
+    unpairedCheckIns: Array<{ eventId: string; employeeId: string; vientianeWorkDate: string; eventTimestamp: string }>;
+    unpairedCheckOuts: Array<{ eventId: string; employeeId: string; vientianeWorkDate: string; eventTimestamp: string }>;
+  };
+  migrationReady: boolean;
+  summaryNotes: string[];
 }
 
 interface UnifiedSecurityEvent {
@@ -136,11 +195,19 @@ const V31_SECURITY_CONTROLS: SecurityControlItem[] = [
   },
   {
     id: 'firestore-default-deny',
-    titleLo: 'ກົດຄວາມປອດໄພ Firestore ແບບ Default-Deny',
-    titleEn: 'Default-Deny Cloud Firestore Security Rules',
-    detailLo: 'ແຍກຂໍ້ມູນຕາມພະແນກ, ກວດສອບໂຄງສ້າງທຸກ Document, ຫ້າມລຶບ Audit Log ແລະ User Access Log ຖາວອນ.',
-    detailEn: 'Department isolation, strict field schema validation, and immutable append-only audit & access ledgers.',
+    titleLo: 'ກົດຄວາມປອດໄພ Firestore ແບບ Default-Deny & Payroll Lock',
+    titleEn: 'Default-Deny Firestore Rules, Payroll Locking & Strict Idempotency',
+    detailLo: 'ແຍກຂໍ້ມູນຕາມພະແນກ, ຫ້າມແກ້ໄຂຍອດເງິນເດືອນຫຼັງຄິດໄລ່, ບັງຄັບ Maker-Checker ກ່ອນ Lock/Paid ແລະ ກວດສອບ Schema ຂອງ workflow_idempotency ຢ່າງເຂັ້ມງວດ.',
+    detailEn: 'Department isolation, immutable payroll financial fields with APPROVED->LOCKED/PAID maker-checker gate, and strict key/digest allowlist on workflow_idempotency.',
     scope: 'DATABASE · RULES'
+  },
+  {
+    id: 'tamper-evident-audit-chain',
+    titleLo: 'ລະບົບ Audit Chain ປ້ອງກັນການແກ້ໄຂ & Structured Cloud Logs',
+    titleEn: 'SHA-256 Hash-Chained Security Audit & Cloud Logging Sink',
+    detailLo: 'ຜູກໂຍງທຸກເຫດການຄວາມປອດໄພດ້ວຍ SHA-256 Hash Chain ເພື່ອກວດຈັບການປອມແປງ ພ້ອມສົ່ງ Structured JSON Log ສຳລັບລະບົບເກັບ Log ພາຍນອກ.',
+    detailEn: 'Links server security events in a verifiable SHA-256 hash chain and emits redacted Cloud Logging JSON lines for external retention & alerting.',
+    scope: 'AUDIT · OPS'
   }
 ];
 
@@ -150,7 +217,9 @@ export const SecuritySystemModule: React.FC<{
   users: UserProfile[];
   auditLogs: AuditLogRecord[];
   systemSettings: SystemSettingRecord[];
-}> = ({ profile, lang, users, auditLogs, systemSettings }) => {
+  attendanceEvents?: AttendanceEventRecord[];
+  employees?: EmployeeRecord[];
+}> = ({ profile, lang, users, auditLogs, systemSettings, attendanceEvents = [], employees = [] }) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
   const isLo = lang === 'lo';
@@ -158,11 +227,14 @@ export const SecuritySystemModule: React.FC<{
   const canViewModule = ['SUPER_ADMIN', 'AUDITOR'].includes(profile.roleTemplate);
   const isSuper = profile.roleTemplate === 'SUPER_ADMIN';
 
-  const [tab, setTab] = React.useState<'posture' | 'events' | 'accounts' | 'policies'>('posture');
+  const [tab, setTab] = React.useState<'posture' | 'events' | 'reconcile' | 'accounts' | 'policies'>('posture');
   const [backendEvents, setBackendEvents] = React.useState<BackendSecurityEvent[]>([]);
+  const [chainIntegrity, setChainIntegrity] = React.useState<SecurityChainIntegrity | null>(null);
   const [loadingFeed, setLoadingFeed] = React.useState(false);
   const [feedError, setFeedError] = React.useState<string | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = React.useState<string>('');
+  const [reconcileReport, setReconcileReport] = React.useState<AttendanceReconcileReport | null>(null);
+  const [runningReconcile, setRunningReconcile] = React.useState(false);
 
   const [eventSearch, setEventSearch] = React.useState('');
   const [categoryFilter, setCategoryFilter] = React.useState('ALL');
@@ -209,11 +281,12 @@ export const SecuritySystemModule: React.FC<{
     setLoadingFeed(true);
     setFeedError(null);
     try {
-      const res = await apiFetch<{ events: BackendSecurityEvent[] }>(
+      const res = await apiFetch<{ events: BackendSecurityEvent[]; chainIntegrity?: SecurityChainIntegrity }>(
         '/api/v1/security/audit-events?limit=100',
         profile
       );
       setBackendEvents(Array.isArray(res.events) ? res.events : []);
+      setChainIntegrity(res.chainIntegrity || null);
       setLastRefreshedAt(new Date().toISOString());
     } catch (err) {
       setFeedError(
@@ -227,6 +300,61 @@ export const SecuritySystemModule: React.FC<{
       setLoadingFeed(false);
     }
   }, [canViewModule, profile, isLo]);
+
+  const handleRunAttendanceReconcile = React.useCallback(async () => {
+    if (!canViewModule) return;
+    setRunningReconcile(true);
+    try {
+      const payload = {
+        events: attendanceEvents.map((ev) => ({
+          id: ev.id,
+          employeeId: ev.employeeId,
+          departmentId: ev.departmentId,
+          workDate: ev.workDate,
+          eventType: ev.eventType,
+          eventTimestamp: ev.eventTimestamp,
+          sourceMethod: ev.sourceMethod,
+          attendanceStatus: ev.attendanceStatus,
+          isProvisional: ev.isProvisional,
+          geofenceVerified: ev.geofenceVerified
+        })),
+        employees: employees.map((emp) => ({
+          id: emp.id,
+          employeeCode: emp.employeeCode,
+          linkedUserId: emp.linkedUserId,
+          departmentId: emp.departmentId,
+          employmentStatus: emp.employmentStatus,
+          accountStatus: emp.accountStatus
+        }))
+      };
+      const report = await apiFetch<AttendanceReconcileReport>(
+        '/api/v1/attendance/reconcile-report',
+        profile,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        }
+      );
+      setReconcileReport(report);
+      pushToast(
+        'success',
+        isLo
+          ? `ກວດສອບຂໍ້ມູນລົງເວລາ ${report.totalEventsScanned} ລາຍການສຳເລັດ`
+          : `Reconciled ${report.totalEventsScanned} attendance events (read-only)`
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error
+          ? err.message
+          : isLo
+          ? 'ບໍ່ສາມາດກວດສອບການກົງກັນຂອງ ID ລົງເວລາໄດ້'
+          : 'Attendance reconciliation check failed'
+      );
+    } finally {
+      setRunningReconcile(false);
+    }
+  }, [canViewModule, attendanceEvents, employees, profile, pushToast, isLo]);
 
   React.useEffect(() => {
     void fetchSecurityFeed();
@@ -731,10 +859,16 @@ export const SecuritySystemModule: React.FC<{
 
       <Tabs
         activeId={tab}
-        onChange={(id) => setTab(id as 'posture' | 'events' | 'accounts' | 'policies')}
+        onChange={(id) => setTab(id as 'posture' | 'events' | 'reconcile' | 'accounts' | 'policies')}
         items={[
-          { id: 'posture', label: isLo ? 'ສະຖານະການປ້ອງກັນ V3.1 (7)' : 'V3.1 Security Posture (7)' },
+          {
+            id: 'posture',
+            label: isLo
+              ? `ສະຖານະການປ້ອງກັນ V3.2.2 (${V31_SECURITY_CONTROLS.length})`
+              : `V3.2.2 Security Posture (${V31_SECURITY_CONTROLS.length})`
+          },
           { id: 'events', label: isLo ? `ເຫດການຄວາມປອດໄພ (${combinedEvents.length})` : `Security Events (${combinedEvents.length})` },
+          { id: 'reconcile', label: isLo ? 'ກວດສອບ ID ລົງເວລາ & Pre-Migration' : 'Attendance ID Reconciliation' },
           { id: 'accounts', label: isLo ? `ຄວບຄຸມບັນຊີ & MFA (${users.length})` : `Account Hardening (${users.length})` },
           { id: 'policies', label: isLo ? 'ນະໂຍບາຍຄວາມປອດໄພ' : 'Security Policies' }
         ]}
@@ -768,6 +902,34 @@ export const SecuritySystemModule: React.FC<{
 
       {tab === 'events' && (
         <div className="space-y-4">
+          {chainIntegrity && (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <CheckCircle2
+                  className={`w-5 h-5 shrink-0 ${
+                    chainIntegrity.valid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                />
+                <div>
+                  <div className="text-sm font-bold text-[#0B2447] dark:text-white">
+                    {isLo ? 'ຄວາມສົມບູນຂອງ SHA-256 Security Audit Chain' : 'SHA-256 Security Audit Chain Integrity'}
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-slate-400 font-mono-tabular">
+                    {isLo ? 'ກວດສອບແລ້ວ' : 'Verified'}: {chainIntegrity.checkedCount} · Head: {chainIntegrity.headHash.slice(0, 16)}… ·{' '}
+                    {chainIntegrity.structuredLoggingEnabled
+                      ? isLo
+                        ? 'Cloud Structured Log: ເປີດໃຊ້ງານ'
+                        : 'Cloud Structured Log: ENABLED'
+                      : isLo
+                      ? 'Cloud Structured Log: ປິດ'
+                      : 'Cloud Structured Log: OFF'}
+                  </div>
+                </div>
+              </div>
+              <StatusBadge status={chainIntegrity.valid ? 'VERIFIED' : 'DENIED'} />
+            </div>
+          )}
+
           <FilterPanel
             onReset={() => {
               setEventSearch('');
@@ -809,6 +971,132 @@ export const SecuritySystemModule: React.FC<{
                 : 'No security events recorded in the current filter'
             }
           />
+        </div>
+      )}
+
+      {tab === 'reconcile' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-[#0B2447] dark:text-white flex items-center gap-2">
+                  <ClipboardCheck className="w-4 h-4 text-[#0B2447] dark:text-sky-400" />
+                  {isLo
+                    ? 'ກວດສອບຄວາມສອດຄ່ອງຂອງ ID ລົງເວລາ & ກະກາງຄືນ (Read-Only)'
+                    : 'Non-Destructive Attendance ID & Shift Reconciliation'}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  {isLo
+                    ? 'ກວດຫາລາຍການຊ້ຳລະຫວ່າງ Legacy ID ກັບ Canonical V3.2.2 ID, ວັນທີຄາດເຄື່ອນ UTC/Vientiane, ການຈັບຄູ່ກະກາງຄືນ ແລະ ລະຫັດພະນັກງານທີ່ບໍ່ກົງກັນ ໂດຍບໍ່ລຶບປະຫວັດເກົ່າ.'
+                    : 'Scans scoped attendance events for legacy vs canonical ID duplicates, UTC vs Asia/Vientiane date drift, overnight shift pairing, provisional GPS review queue, and employee link mismatches without deleting history.'}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => void handleRunAttendanceReconcile()}
+                disabled={runningReconcile}
+              >
+                <RefreshCw className={`w-4 h-4 ${runningReconcile ? 'animate-spin' : ''}`} />
+                {runningReconcile
+                  ? isLo
+                    ? 'ກຳລັງວິເຄາະ...'
+                    : 'Scanning...'
+                  : isLo
+                  ? `ເລີ່ມກວດສອບ (${attendanceEvents.length} ລາຍການ)`
+                  : `Run Reconciliation (${attendanceEvents.length} events)`}
+              </Button>
+            </div>
+
+            {reconcileReport ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <KpiCard
+                    title={isLo ? 'ກຸ່ມລາຍການຊ້ຳ (Duplicate)' : 'Duplicate Day/Type Groups'}
+                    value={reconcileReport.duplicateGroups.length}
+                    subtitle={
+                      reconcileReport.duplicateGroups.length === 0
+                        ? isLo
+                          ? 'ບໍ່ພົບລາຍການຊ້ຳ'
+                          : 'No duplicates detected'
+                        : isLo
+                        ? 'ຕ້ອງອ້າງອີງ Archive ກ່ອນ Migration'
+                        : 'Archive references needed before migration'
+                    }
+                    tone={reconcileReport.duplicateGroups.length > 0 ? 'warning' : 'success'}
+                  />
+                  <KpiCard
+                    title={isLo ? 'ວັນທີຄາດເຄື່ອນ UTC/Vientiane' : 'UTC / Vientiane Date Drift'}
+                    value={reconcileReport.dateDriftAnomalies.length}
+                    subtitle={isLo ? 'ກວດຕາມເຂດເວລາ Asia/Vientiane' : 'Verified against Asia/Vientiane (+7)'}
+                    tone={reconcileReport.dateDriftAnomalies.length > 0 ? 'danger' : 'success'}
+                  />
+                  <KpiCard
+                    title={isLo ? 'ຈັບຄູ່ເຂົ້າ-ອອກສຳເລັດ' : 'Paired Shifts (Std / Night)'}
+                    value={`${reconcileReport.shiftPairing.pairedStandardDays} / ${reconcileReport.shiftPairing.pairedOvernightShifts}`}
+                    subtitle={
+                      isLo
+                        ? `ຍັງບໍ່ຄົບຄູ່: ເຂົ້າ ${reconcileReport.shiftPairing.unpairedCheckIns.length} · ອອກ ${reconcileReport.shiftPairing.unpairedCheckOuts.length}`
+                        : `Unpaired: IN ${reconcileReport.shiftPairing.unpairedCheckIns.length} · OUT ${reconcileReport.shiftPairing.unpairedCheckOuts.length}`
+                    }
+                    tone="primary"
+                  />
+                  <KpiCard
+                    title={isLo ? 'ລະຫັດພະນັກງານບໍ່ກົງ / GPS ຊົ່ວຄາວ' : 'Unmatched Emp / Provisional GPS'}
+                    value={`${reconcileReport.unmatchedEmployeeAnomalies.length} / ${reconcileReport.provisionalGpsCount}`}
+                    subtitle={
+                      reconcileReport.migrationReady
+                        ? isLo
+                          ? 'ພ້ອມສຳລັບ Staging Migration'
+                          : 'Clean for Staging Migration'
+                        : isLo
+                        ? 'ຕ້ອງກວດສອບກ່ອນ Migration'
+                        : 'Review findings before Staging Migration'
+                    }
+                    tone={reconcileReport.unmatchedEmployeeAnomalies.length > 0 ? 'warning' : 'teal'}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50 dark:bg-slate-800/60 p-3 rounded-lg border border-slate-200 dark:border-slate-700 font-mono-tabular">
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">CANONICAL_V322</div>
+                    <div className="text-base font-bold text-[#0B2447] dark:text-white">
+                      {reconcileReport.formatBreakdown.CANONICAL_V322}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">LEGACY_QR_GPS_WEB</div>
+                    <div className="text-base font-bold text-[#0B2447] dark:text-white">
+                      {reconcileReport.formatBreakdown.LEGACY_QR_GPS_WEB}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">PROVISIONAL_GPS</div>
+                    <div className="text-base font-bold text-[#0B2447] dark:text-white">
+                      {reconcileReport.formatBreakdown.PROVISIONAL_GPS}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">USB / K50 / CORR</div>
+                    <div className="text-base font-bold text-[#0B2447] dark:text-white">
+                      {reconcileReport.formatBreakdown.DEVICE_IMPORT_OR_CORRECTION}
+                    </div>
+                  </div>
+                </div>
+
+                <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300 list-disc pl-5">
+                  {reconcileReport.summaryNotes.map((note, idx) => (
+                    <li key={idx}>{note}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center border border-dashed border-slate-300 dark:border-slate-700 rounded-lg">
+                {isLo
+                  ? 'ກົດປຸ່ມ "ເລີ່ມກວດສອບ" ເພື່ອວິເຄາະຂໍ້ມູນການລົງເວລາໃນຂອບເຂດປັດຈຸບັນ (ບໍ່ມີການແກ້ໄຂ ຫຼື ລຶບຂໍ້ມູນ)'
+                  : 'Click "Run Reconciliation" to analyze scoped attendance records (100% non-destructive read-only scan).'}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

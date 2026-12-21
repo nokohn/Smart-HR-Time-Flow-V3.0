@@ -69,8 +69,11 @@ import {
 import type {
   BusinessTripRecord,
   EmployeeAccessPermissionRecord,
+  EmployeeCredentialRecord,
+  EmployeePersonalProfileRecord,
   EmployeeRecord,
   EmployeeTransfer,
+  EmploymentContract,
   JobPosition,
   KpiProgressCheckinRecord,
   LanguageCode,
@@ -84,6 +87,7 @@ import type {
   UserCategory,
   UserProfile
 } from '../../types/enterprise';
+import { EmployeeCredentialsPanel } from '../admin/EmployeeCredentialsPanel';
 
 const ALL_ASSIGNABLE_MODULES: MainModuleId[] = [
   'hub',
@@ -137,6 +141,9 @@ export interface AccessPermissionsModuleProps {
   positions: JobPosition[];
   relationships?: ReportingRelationship[];
   employees: EmployeeRecord[];
+  employmentContracts?: EmploymentContract[];
+  personalProfiles?: EmployeePersonalProfileRecord[];
+  employeeCredentials?: EmployeeCredentialRecord[];
   users: UserProfile[];
   accessPermissions: EmployeeAccessPermissionRecord[];
   leaveRequests: LeaveRequestRecord[];
@@ -156,6 +163,9 @@ export const AccessPermissionsModule: React.FC<AccessPermissionsModuleProps> = (
   positions,
   relationships = [],
   employees,
+  employmentContracts = [],
+  personalProfiles = [],
+  employeeCredentials = [],
   users,
   accessPermissions,
   leaveRequests,
@@ -174,7 +184,7 @@ export const AccessPermissionsModule: React.FC<AccessPermissionsModuleProps> = (
   const canManagePermissions = isSuperAdmin || isHrAdmin;
   const canVerifyHr = isHrVerifierRole(profile.roleTemplate);
 
-  const [activeTab, setActiveTab] = React.useState<'registry' | 'hr-queue' | 'rules'>('registry');
+  const [activeTab, setActiveTab] = React.useState<'registry' | 'credentials' | 'hr-queue' | 'rules'>('registry');
   const [deptFilter, setDeptFilter] = React.useState<string>('ALL');
   const [tierFilter, setTierFilter] = React.useState<'ALL' | 'ADMIN' | 'USER'>('ALL');
   const [configFilter, setConfigFilter] = React.useState<'ALL' | 'CONFIGURED' | 'UNCONFIGURED' | 'OUT_OF_SYNC'>('ALL');
@@ -1022,13 +1032,19 @@ export const AccessPermissionsModule: React.FC<AccessPermissionsModuleProps> = (
       {/* Primary Workspace Tabs */}
       <Tabs
         activeId={activeTab}
-        onChange={(id) => setActiveTab(id as 'registry' | 'hr-queue' | 'rules')}
+        onChange={(id) => setActiveTab(id as 'registry' | 'credentials' | 'hr-queue' | 'rules')}
         items={[
           {
             id: 'registry',
             label: isLo
               ? `ກຳນົດສິດຕາມທະບຽນພະນັກງານ (${allRows.length})`
               : `Employee Access Registry (${allRows.length})`
+          },
+          {
+            id: 'credentials',
+            label: isLo
+              ? `Username & Password (${allRows.length})`
+              : `Username & Password (${allRows.length})`
           },
           {
             id: 'hr-queue',
@@ -1042,6 +1058,22 @@ export const AccessPermissionsModule: React.FC<AccessPermissionsModuleProps> = (
           }
         ]}
       />
+
+      {/* TAB: USERNAME & PASSWORD LIST (REFERENCED FROM EMPLOYEE REGISTRY) */}
+      {activeTab === 'credentials' && (
+        <EmployeeCredentialsPanel
+          profile={profile}
+          lang={lang}
+          units={units}
+          users={users}
+          employees={employees}
+          employmentContracts={employmentContracts}
+          personalProfiles={personalProfiles}
+          accessPermissions={accessPermissions}
+          employeeCredentials={employeeCredentials}
+          selectedDepartment={selectedDepartment}
+        />
+      )}
 
       {/* TAB 1: EMPLOYEE ACCESS REGISTRY (ALL EMPLOYEES FROM ທະບຽນພະນັກງານ) */}
       {activeTab === 'registry' && (

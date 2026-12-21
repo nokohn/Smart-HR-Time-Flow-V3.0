@@ -44,8 +44,11 @@ import {
 import { verifyServerGpsAttendance } from '../../security/gpsGeofenceGuard.ts';
 import {
   getRecentSecurityEvents,
-  recordSecurityEvent
+  isStructuredSecurityLoggingEnabled,
+  recordSecurityEvent,
+  verifySecurityAuditChain
 } from '../../security/securityAuditTrail.ts';
+import { reconcileAttendanceRecords } from '../../services/attendanceReconciler.ts';
 import {
   evaluateWorkflowTransition,
   type ActiveDelegation
@@ -164,10 +167,12 @@ apiV1Router.get('/ready', (_req: Request, res: Response) => {
     process.env.LHSE_ENABLE_ADMIN_REVOCATION_CHECK === 'true' ||
     (isProduction && process.env.LHSE_ENABLE_ADMIN_REVOCATION_CHECK !== 'false');
   const gatewayConfigured = Boolean((process.env.LHSE_GATEWAY_ALLOWLIST || '').trim());
-  const ready = firebaseReady && qrSecretReady && appUrlHttpsReady;
+  const chainStatus = verifySecurityAuditChain();
+  const ready = firebaseReady && qrSecretReady && appUrlHttpsReady && chainStatus.valid;
   res.status(ready ? 200 : 503).json({
     status: ready ? 'READY' : 'DEGRADED',
     version: '3.2.2',
+    configLevelOnly: true,
     checks: {
       firebaseConfig: firebaseReady ? 'OK' : 'MISSING',
       namedDatabaseConfigured: Boolean(cfg.databaseId && cfg.databaseId !== '(default)'),
@@ -185,7 +190,9 @@ apiV1Router.get('/ready', (_req: Request, res: Response) => {
         : 'EPHEMERAL_DEV',
       storageCustomClaims: 'NOT_CONFIGURED_STARTER_TIER',
       tokenRevocationCheck: revocationEnabled ? 'ENABLED' : 'DISABLED_STARTER_TIER',
-      zktecoGatewayAllowlist: gatewayConfigured ? 'CONFIGURED' : 'NOT_CONFIGURED'
+      zktecoGatewayAllowlist: gatewayConfigured ? 'CONFIGURED' : 'NOT_CONFIGURED',
+      structuredAuditLogging: isStructuredSecurityLoggingEnabled() ? 'ENABLED' : 'DISABLED',
+      auditChainIntegrity: chainStatus.valid ? 'VERIFIED' : 'BROKEN'
     },
     timestampUtc: new Date().toISOString()
   });
@@ -318,16 +325,16 @@ async function fetchCallerSessionPolicyAndEmployee(ctx: NonNullable<Authenticate
     Accept: 'application/json'
   };
 
-  // 1. Read authoritative security settings (SESSION_TIMEOUT_MINUTES, REQUIRE_MFA_ADMINS) under caller's verified rules scope
+  // 1. Read authoritative security settings (sec_session_timeout_min, sec_require_mfa_admins) under caller's verified rules scope
   try {
     const [timeoutResp, mfaResp] = await Promise.all([
-      fetch(`${baseUrl}/system_settings/sec-session-timeout`, {
+      fetch(`${baseUrl}/system_settings/sec_session_timeout_min`, {
         method: 'GET',
         headers,
         redirect: 'error',
         signal: AbortSignal.timeout(2500)
       }),
-      fetch(`${baseUrl}/system_settings/sec-require-mfa-admins`, {
+      fetch(`${baseUrl}/system_settings/sec_require_mfa_admins`, {
         method: 'GET',
         headers,
         redirect: 'error',
@@ -1732,7 +1739,83 @@ apiV1Router.get(
   authorizeModule('audit'),
   (req: AuthenticatedRequest, res: Response) => {
     const limitParam = Number(req.query.limit || 50);
-    res.json({ events: getRecentSecurityEvents(Number.isFinite(limitParam) ? limitParam : 50) });
+    res.json({
+      events: getRecentSecurityEvents(Number.isFinite(limitParam) ? limitParam : 50),
+      chainIntegrity: verifySecurityAuditChain()
+    });
+  }
+);
+
+const reconcileAttendanceSchema = z.object({
+  events: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(160),
+        employeeId: z.string().min(1).max(128),
+        departmentId: z.string().min(1).max(64),
+        workDate: z.string().min(8).max(32),
+        eventType: z.enum(['CHECK_IN', 'CHECK_OUT']),
+        eventTimestamp: z.string().min(10).max(64),
+        sourceMethod: z.enum(['WEB', 'QR', 'GPS', 'USB_IMPORT', 'ZKTECO_K50', 'CORRECTION']),
+        attendanceStatus: z.string().max(40).optional(),
+        isProvisional: z.boolean().optional(),
+        geofenceVerified: z.boolean().optional()
+      })
+    )
+    .max(5000),
+  employees: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(128),
+        employeeCode: z.string().max(64).optional(),
+        linkedUserId: z.string().max(128).optional(),
+        departmentId: z.string().min(1).max(64),
+        employmentStatus: z.string().max(40).optional(),
+        accountStatus: z.string().max(40).optional()
+      })
+    )
+    .max(2000)
+    .default([])
+});
+
+apiV1Router.post(
+  '/attendance/reconcile-report',
+  exportLimiter,
+  authorizeModule('hrm'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const ctx = req.authContext!;
+    if (!['SUPER_ADMIN', 'HR_ADMIN', 'AUDITOR', 'DEPARTMENT_ADMIN'].includes(ctx.roleTemplate)) {
+      res.status(403).json({
+        error: 'Only SUPER_ADMIN, HR_ADMIN, AUDITOR, or DEPARTMENT_ADMIN may run attendance reconciliation reports'
+      });
+      return;
+    }
+    const parsed = reconcileAttendanceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid attendance reconciliation payload', issues: parsed.error.issues });
+      return;
+    }
+
+    const isCrossDept = ['SUPER_ADMIN', 'HR_ADMIN', 'AUDITOR'].includes(ctx.roleTemplate);
+    const scopedEvents = isCrossDept
+      ? parsed.data.events
+      : parsed.data.events.filter((ev) => authorizeDepartment(ev.departmentId, ctx));
+    const scopedEmployees = isCrossDept
+      ? parsed.data.employees
+      : parsed.data.employees.filter((emp) => authorizeDepartment(emp.departmentId, ctx));
+
+    const report = reconcileAttendanceRecords(scopedEvents, scopedEmployees);
+    recordSecurityEvent({
+      correlationId: (req as Request & { correlationId?: string }).correlationId,
+      category: 'WORKFLOW',
+      action: 'ATTENDANCE_RECONCILE_REPORT',
+      outcome: 'ALLOWED',
+      actorUid: ctx.uid,
+      departmentId: ctx.departmentId,
+      detail: `Scanned ${report.totalEventsScanned} events: duplicates=${report.duplicateGroups.length}, dateDrift=${report.dateDriftAnomalies.length}, unmatchedEmp=${report.unmatchedEmployeeAnomalies.length}`
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(report);
   }
 );
 
