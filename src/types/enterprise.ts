@@ -1302,3 +1302,48 @@ export interface EmployeeAccessPermissionRecord {
   updatedBy?: string;
   version: number;
 }
+
+export type EmploymentCredentialCategory = 'REGULAR_EMPLOYEE' | 'CONTRACT_EMPLOYEE';
+
+export type CredentialAuthMethod = 'EMAIL_PASSWORD' | 'PHONE_VERIFICATION';
+
+export type PhoneVerificationStatus = 'NOT_REQUIRED' | 'PENDING' | 'VERIFIED';
+
+export type CredentialAccountStatus = 'ACTIVE' | 'PENDING_VERIFICATION' | 'LOCKED' | 'DISABLED';
+
+export interface EmployeeCredentialRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  employeeId: string;
+  employeeCode: string;
+  fullNameLo: string;
+  fullNameEn?: string;
+  jobPositionTitle?: string;
+  linkedUserId?: string;
+  roleTemplate: RoleTemplate;
+  employmentCategory: EmploymentCredentialCategory;
+  authMethod: CredentialAuthMethod;
+  contractType: 'PERMANENT' | 'FIXED_TERM' | 'PROBATION' | 'CONSULTANT' | 'UNSPECIFIED';
+  contractNumber?: string;
+  username: string;
+  referenceEmail?: string;
+  referencePhone?: string;
+  normalizedPhone?: string;
+  passwordHash?: string;
+  passwordAlgorithm?: 'scrypt-v1';
+  passwordSet: boolean;
+  passwordUpdatedAt?: string;
+  mustChangePassword: boolean;
+  phoneVerificationStatus: PhoneVerificationStatus;
+  phoneVerifiedAt?: string;
+  phoneVerifiedBy?: string;
+  accountStatus: CredentialAccountStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  updatedBy?: string;
+  version: number;
+}
+

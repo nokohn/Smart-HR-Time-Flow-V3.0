@@ -101,7 +101,9 @@ export function buildCspDirectives(isProduction: boolean): Record<string, string
       "'self'",
       ...(isProduction ? [] : ["'unsafe-inline'", "'unsafe-eval'"]),
       'https://apis.google.com',
-      'https://maps.googleapis.com'
+      'https://maps.googleapis.com',
+      'https://www.google.com',
+      'https://www.gstatic.com'
     ],
     styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
     fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
@@ -125,7 +127,13 @@ export function buildCspDirectives(isProduction: boolean): Record<string, string
       'wss://*.firebaseio.com',
       ...(isProduction ? [] : ['ws:', 'wss:'])
     ],
-    frameSrc: ["'self'", 'https://*.firebaseapp.com', 'https://accounts.google.com'],
+    frameSrc: [
+      "'self'",
+      'https://*.firebaseapp.com',
+      'https://accounts.google.com',
+      'https://www.google.com',
+      'https://recaptcha.google.com'
+    ],
     frameAncestors: [
       "'self'",
       'https://aistudio.google.com',

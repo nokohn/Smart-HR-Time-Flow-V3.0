@@ -1,19 +1,26 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckSquare, Shield, Settings, Users, Activity } from 'lucide-react';
+import { CheckSquare, Settings, Users, Activity, KeyRound } from 'lucide-react';
 import { Button, DataTable, KpiCard, ModuleBanner, Select, StatusBadge, Tabs, type ColumnDef } from '../../components/ui';
 import {
   ModuleBarChartCard,
   ModulePieChartCard,
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
+import { EmployeeCredentialsPanel } from './EmployeeCredentialsPanel';
 import { useToast } from '../../hooks/useToast';
 import { ROLE_ACTION_MATRIX, ROLE_MODULE_MATRIX } from '../../types/rbac';
 import { formatDepartmentCode, formatVientianeDateTime, saveScopedDoc, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
 import { translateDomainEnum, translateModuleId, translateRole, translateStatus } from '../../utils/laoLabels';
 import { filterRecordsByDepartment } from '../../utils/departmentScope';
+import { buildEmployeeCredentialDirectory } from '../../utils/employeeCredentials';
 import type {
   AuditLogRecord,
+  EmployeeAccessPermissionRecord,
+  EmployeeCredentialRecord,
+  EmployeePersonalProfileRecord,
+  EmployeeRecord,
+  EmploymentContract,
   IntegrationEventRecord,
   LanguageCode,
   OrganizationalUnit,
@@ -50,21 +57,60 @@ export const SystemAdminModule: React.FC<{
   lang: LanguageCode;
   units: OrganizationalUnit[];
   users: UserProfile[];
+  employees?: EmployeeRecord[];
+  employmentContracts?: EmploymentContract[];
+  personalProfiles?: EmployeePersonalProfileRecord[];
+  accessPermissions?: EmployeeAccessPermissionRecord[];
+  employeeCredentials?: EmployeeCredentialRecord[];
   auditLogs: AuditLogRecord[];
   integrationEvents: IntegrationEventRecord[];
   systemSettings: SystemSettingRecord[];
   selectedDepartment?: string;
-}> = ({ profile, lang, units, users, auditLogs, integrationEvents, systemSettings, selectedDepartment = 'ALL' }) => {
+}> = ({
+  profile,
+  lang,
+  units,
+  users,
+  employees = [],
+  employmentContracts = [],
+  personalProfiles = [],
+  accessPermissions = [],
+  employeeCredentials = [],
+  auditLogs,
+  integrationEvents,
+  systemSettings,
+  selectedDepartment = 'ALL'
+}) => {
   const { t } = useTranslation();
   const { pushToast } = useToast();
   const isLo = lang === 'lo';
-  const [tab, setTab] = React.useState('users');
+  const [tab, setTab] = React.useState('credentials');
 
   const isSuper = profile.roleTemplate === 'SUPER_ADMIN';
 
   const scopedUsers = React.useMemo(
     () => filterRecordsByDepartment(users, selectedDepartment),
     [users, selectedDepartment]
+  );
+  const scopedEmployees = React.useMemo(
+    () => filterRecordsByDepartment(employees, selectedDepartment),
+    [employees, selectedDepartment]
+  );
+  const credentialDirectory = React.useMemo(
+    () =>
+      buildEmployeeCredentialDirectory({
+        employees: scopedEmployees,
+        contracts: employmentContracts,
+        personalProfiles,
+        credentials: employeeCredentials,
+        permissions: accessPermissions,
+        users
+      }),
+    [scopedEmployees, employmentContracts, personalProfiles, employeeCredentials, accessPermissions, users]
+  );
+  const provisionedCredentialCount = React.useMemo(
+    () => credentialDirectory.filter((r) => r.isProvisioned).length,
+    [credentialDirectory]
   );
   const scopedAuditLogs = React.useMemo(
     () => filterRecordsByDepartment(auditLogs, selectedDepartment),
@@ -241,8 +287,24 @@ export const SystemAdminModule: React.FC<{
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard title={isLo ? 'ຜູ້ໃຊ້ລະບົບທັງໝົດ' : 'Total Users'} value={scopedUsers.length} tone="primary" icon={<Users className="w-4 h-4" />} />
-        <KpiCard title={isLo ? 'ບັນຊີທີ່ເປີດໃຊ້ງານ' : 'Active Users'} value={scopedUsers.filter((u) => u.status === 'ACTIVE').length} tone="success" icon={<Shield className="w-4 h-4" />} />
+        <KpiCard
+          title={isLo ? 'ບັນຊີພະນັກງານ (Reference ທະບຽນ)' : 'Employee Credentials'}
+          value={`${provisionedCredentialCount}/${credentialDirectory.length}`}
+          subtitle={
+            isLo
+              ? `ປະຈຳ ${credentialDirectory.filter((r) => r.employmentCategory === 'REGULAR_EMPLOYEE').length} · ສັນຍາຈ້າງ ${credentialDirectory.filter((r) => r.employmentCategory === 'CONTRACT_EMPLOYEE').length}`
+              : `Regular ${credentialDirectory.filter((r) => r.employmentCategory === 'REGULAR_EMPLOYEE').length} · Contract ${credentialDirectory.filter((r) => r.employmentCategory === 'CONTRACT_EMPLOYEE').length}`
+          }
+          tone="teal"
+          icon={<KeyRound className="w-4 h-4" />}
+        />
+        <KpiCard
+          title={isLo ? 'ຜູ້ໃຊ້ລະບົບທີ່ເຊື່ອມຕໍ່ແລ້ວ' : 'Active System Users'}
+          value={scopedUsers.filter((u) => u.status === 'ACTIVE').length}
+          subtitle={isLo ? `ທັງໝົດ ${scopedUsers.length} ບັນຊີ` : `${scopedUsers.length} total accounts`}
+          tone="primary"
+          icon={<Users className="w-4 h-4" />}
+        />
         <KpiCard
           title={isLo ? 'ບັນທຶກການກວດສອບ' : 'Audit Events'}
           value={scopedAuditLogs.length}
@@ -261,10 +323,20 @@ export const SystemAdminModule: React.FC<{
           accent="indigo"
         />
         <ModulePieChartCard
-          title={isLo ? 'ສະຖານະການກວດຮັບກ່ອນເປີດໃຊ້ (20 ຂໍ້)' : 'Production Readiness Breakdown'}
+          title={isLo ? 'ສະຖານະບັນຊີພະນັກງານ (Email ທຽບກັບ ເບີໂທສັນຍາຈ້າງ)' : 'Employee Credential Coverage'}
           data={[
-            { name: isLo ? 'ຜ່ານແລ້ວ' : 'PASS', value: passedCount },
-            { name: isLo ? 'ລໍຖ້າກວດສອບ' : 'PENDING', value: Math.max(0, 20 - passedCount) }
+            {
+              name: isLo ? 'ພະນັກງານ (ຕັ້ງ Email + Pass ແລ້ວ)' : 'Regular (Email + Pass Ready)',
+              value: credentialDirectory.filter((r) => r.employmentCategory === 'REGULAR_EMPLOYEE' && r.isProvisioned).length
+            },
+            {
+              name: isLo ? 'ສັນຍາຈ້າງ (ຢືນຢັນເບີໂທແລ້ວ)' : 'Contract (Phone Verified)',
+              value: credentialDirectory.filter((r) => r.employmentCategory === 'CONTRACT_EMPLOYEE' && r.isProvisioned).length
+            },
+            {
+              name: isLo ? 'ລໍຖ້າກຳນົດ / ຢືນຢັນ' : 'Pending Configuration',
+              value: credentialDirectory.filter((r) => !r.isProvisioned).length
+            }
           ].filter((d) => d.value > 0)}
           accent="emerald"
         />
@@ -274,13 +346,55 @@ export const SystemAdminModule: React.FC<{
         activeId={tab}
         onChange={setTab}
         items={[
-          { id: 'users', label: isLo ? `ຜູ້ໃຊ້ ແລະ ຂອບເຂດ (${scopedUsers.length})` : `Users & Scopes (${scopedUsers.length})` },
-          { id: 'rbac', label: isLo ? 'ຕາຕະລາງສິດຕາມບົດບາດ (13)' : 'Role Permission Matrix (13)' },
-          { id: 'audit', label: isLo ? `ບັນທຶກການກວດສອບ (${scopedAuditLogs.length})` : `Audit Logs (${scopedAuditLogs.length})` },
-          { id: 'events', label: isLo ? `ເຫດການເຊື່ອມໂຍງ (${scopedIntegrationEvents.length})` : `Integration Events (${scopedIntegrationEvents.length})` },
-          { id: 'checklist', label: isLo ? `ລາຍການກວດຮັບລະບົບ (${passedCount}/20)` : `Production Checklist (${passedCount}/20)` }
+          {
+            id: 'credentials',
+            label: isLo
+              ? `Username & Password ພະນັກງານ (${provisionedCredentialCount}/${credentialDirectory.length})`
+              : `Employee Credentials (${provisionedCredentialCount}/${credentialDirectory.length})`,
+            accent: 'teal'
+          },
+          {
+            id: 'users',
+            label: isLo ? `ຜູ້ໃຊ້ ແລະ ຂອບເຂດ (${scopedUsers.length})` : `Users & Scopes (${scopedUsers.length})`,
+            accent: 'blue'
+          },
+          {
+            id: 'rbac',
+            label: isLo ? 'ຕາຕະລາງສິດຕາມບົດບາດ (13)' : 'Role Permission Matrix (13)',
+            accent: 'indigo'
+          },
+          {
+            id: 'audit',
+            label: isLo ? `ບັນທຶກການກວດສອບ (${scopedAuditLogs.length})` : `Audit Logs (${scopedAuditLogs.length})`,
+            accent: 'amber'
+          },
+          {
+            id: 'events',
+            label: isLo ? `ເຫດການເຊື່ອມໂຍງ (${scopedIntegrationEvents.length})` : `Integration Events (${scopedIntegrationEvents.length})`,
+            accent: 'violet'
+          },
+          {
+            id: 'checklist',
+            label: isLo ? `ລາຍການກວດຮັບລະບົບ (${passedCount}/20)` : `Production Checklist (${passedCount}/20)`,
+            accent: 'emerald'
+          }
         ]}
       />
+
+      {tab === 'credentials' && (
+        <EmployeeCredentialsPanel
+          profile={profile}
+          lang={lang}
+          units={units}
+          users={users}
+          employees={employees}
+          employmentContracts={employmentContracts}
+          personalProfiles={personalProfiles}
+          accessPermissions={accessPermissions}
+          employeeCredentials={employeeCredentials}
+          selectedDepartment={selectedDepartment}
+        />
+      )}
 
       {tab === 'users' && <DataTable data={scopedUsers} columns={userColumns} keyExtractor={(r) => r.uid} />}
 

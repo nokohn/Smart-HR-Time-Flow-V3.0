@@ -31,10 +31,15 @@ import { LeavePolicyMatrix } from './LeavePolicyMatrix';
 import { LeaveApprovalProgressStepper } from '../../components/hrm/LeaveApprovalProgressStepper';
 import { evaluateLeaveApprovalGuard } from '../../utils/leaveApprovalWorkflow';
 import { AttendancePunctualityChart } from '../../components/charts/AttendancePunctualityChart';
+import { AttendanceOvertimeChart } from '../../components/charts/AttendanceOvertimeChart';
 import {
   buildAttendancePunctualitySummary,
   type PunctualityFilter
 } from '../../utils/attendancePunctuality';
+import {
+  buildAttendanceOvertimeSummary,
+  type OvertimeTrendWindow
+} from '../../utils/attendanceOvertime';
 import {
   computeAttendanceDatePreset,
   filterAttendanceEventsByDateRange,
@@ -147,7 +152,9 @@ export const AttendanceTimeModule: React.FC<{
   const [geoCoordInput, setGeoCoordInput] = React.useState<string>(LHSE_HQ_GEOFENCE_DEFAULT.dmsLabel);
   const [geoRadius, setGeoRadius] = React.useState<string>(String(LHSE_HQ_GEOFENCE_DEFAULT.radiusMeters));
 
-  // Attendance history date range & punctuality filter state
+  // Attendance sub-view, history date range, punctuality & overtime filter state
+  const [attViewTab, setAttViewTab] = React.useState<'summary' | 'records' | 'devices'>('summary');
+  const [otTrendWindow, setOtTrendWindow] = React.useState<OvertimeTrendWindow>('6M');
   const [attDatePreset, setAttDatePreset] = React.useState<AttendanceDatePreset>('ALL');
   const [attFromDate, setAttFromDate] = React.useState<string>('');
   const [attToDate, setAttToDate] = React.useState<string>('');
@@ -278,6 +285,24 @@ export const AttendanceTimeModule: React.FC<{
     () => buildAttendancePunctualitySummary(filteredAttendanceEvents, shifts),
     [filteredAttendanceEvents, shifts]
   );
+
+  const attendanceOvertimeSummary = React.useMemo(
+    () =>
+      buildAttendanceOvertimeSummary({
+        events: filteredAttendanceEvents,
+        shifts,
+        holidays,
+        units,
+        trendWindow: otTrendWindow,
+        anchorDate: attToDate || getVientianeWorkDate()
+      }),
+    [filteredAttendanceEvents, shifts, holidays, units, otTrendWindow, attToDate]
+  );
+
+  const attDateRangeLabel =
+    hasActiveAttDateFilter && !attDateRangeInvalid
+      ? `${attFromDate ? formatVientianeDate(attFromDate) : '...'} → ${attToDate ? formatVientianeDate(attToDate) : '...'}`
+      : undefined;
 
   const displayedAttendanceEvents = React.useMemo(() => {
     if (attPunctualityFilter === 'ALL') return filteredAttendanceEvents;
@@ -1171,217 +1196,34 @@ export const AttendanceTimeModule: React.FC<{
             <KpiCard title={isLo ? 'ອຸປະກອນສະແກນທີ່ລົງທະບຽນ' : 'Registered Devices'} value={devices.length} tone="teal" icon={<Cpu className="w-4 h-4" />} />
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <ModulePieChartCard
-              title={isLo ? 'ການລົງເວລາຕາມຊ່ອງທາງ' : 'Attendance by Source Method'}
-              subtitle={
-                hasActiveAttDateFilter
-                  ? isLo
-                    ? `ກອງຕາມຊ່ວງວັນທີ (${attFromDate || '...'} → ${attToDate || '...'})`
-                    : `Filtered (${attFromDate || '...'} → ${attToDate || '...'})`
-                  : isLo
-                  ? 'ເວັບ / ລະຫັດ QR / ພິກັດ GPS / USB / ເຄື່ອງສະແກນ'
-                  : 'Live DB method distribution'
+          <Tabs
+            activeId={attViewTab}
+            onChange={(id) => setAttViewTab(id as 'summary' | 'records' | 'devices')}
+            items={[
+              {
+                id: 'summary',
+                label: isLo ? 'ສະຫຼຸບການເຂົ້າ-ອອກ (Summary)' : 'Attendance Summary',
+                accent: 'blue'
+              },
+              {
+                id: 'records',
+                label: isLo
+                  ? `ປະຫວັດການລົງເວລາ (${displayedAttendanceEvents.length})`
+                  : `Attendance Records (${displayedAttendanceEvents.length})`,
+                accent: 'emerald'
+              },
+              {
+                id: 'devices',
+                label: isLo
+                  ? `GPS, QR & ເຄື່ອງສະແກນ (${devices.length})`
+                  : `Clock-In, GPS & Biometric (${devices.length})`,
+                accent: 'teal'
               }
-              data={aggregateCounts(filteredAttendanceEvents, (a) => a.sourceMethod)}
-              accent="emerald"
-            />
-            <ModuleBarChartCard
-              title={isLo ? 'ສະຖານະການມາວຽກ' : 'Attendance by Status'}
-              subtitle={
-                hasActiveAttDateFilter
-                  ? isLo
-                    ? `ກອງຕາມຊ່ວງວັນທີ (${filteredAttendanceEvents.length} ລາຍການ)`
-                    : `Filtered (${filteredAttendanceEvents.length} records)`
-                  : isLo
-                  ? 'ຈາກບັນທຶກຕົວຈິງ'
-                  : 'Live DB status counts'
-              }
-              data={aggregateCounts(filteredAttendanceEvents, (a) => a.attendanceStatus)}
-              color="#0755AD"
-              accent="blue"
-            />
-          </div>
-
-          {/* Dedicated Real-Time Biometric (Fingerprint & Face Recognition) Sync Monitor */}
-          <BiometricSyncMonitorWidget
-            profile={profile}
-            lang={lang}
-            devices={devices}
-            deviceSyncLogs={deviceSyncLogs}
-            attendanceEvents={attendanceEvents}
-            employees={employees}
-            canManageHr={canManageHr}
-            onOpenFullLogs={() =>
-              document.getElementById('biometric-sync-viewer')?.scrollIntoView({ behavior: 'smooth' })
-            }
+            ]}
           />
 
-          {/* Multi-Office LHSE GPS Check-In Location Selector */}
-          <div className="bg-gradient-to-r from-[#EFF6FF] via-[#F4F9FF] to-[#ECFDF5] dark:from-[#0B2447]/80 dark:via-slate-900 dark:to-emerald-950/50 border border-[#0755AD]/25 dark:border-sky-800/70 rounded-xl px-4 py-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3 shadow-xs">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#0B2447] dark:text-sky-100 shrink-0">
-              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#0755AD]/12 dark:bg-sky-400/15 text-[#0755AD] dark:text-sky-300 shrink-0">
-                <MapPin className="w-4 h-4" />
-              </span>
-              <span>{isLo ? 'ເລືອກຈຸດລົງເວລາ GPS ຕາມສຳນັກງານ LHSE:' : 'LHSE GPS Check-In Office Site:'}</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {availableGeofences.map((g) => {
-                const isSelected = g.id === activeGeofence.id;
-                const codeUpper = (g.officeCode || '').toUpperCase();
-                const isHongsa = codeUpper === 'HGS-FA' || g.id.includes('hongsa');
-                const isVientiane = codeUpper === 'VTE-HQ' || g.id.includes('vientiane');
-
-                const buttonToneClass = isHongsa
-                  ? isSelected
-                    ? 'bg-[#15966B] text-white border-[#0F7654] ring-2 ring-[#15966B]/30 shadow-sm'
-                    : 'bg-[#D1FAE5] dark:bg-emerald-950/75 text-[#064E3B] dark:text-emerald-100 border-[#6EE7B7] dark:border-emerald-800 hover:bg-[#A7F3D0] dark:hover:bg-emerald-900/80'
-                  : isVientiane
-                    ? isSelected
-                      ? 'bg-[#0755AD] text-white border-[#053E82] ring-2 ring-[#0755AD]/30 shadow-sm'
-                      : 'bg-[#DBEAFE] dark:bg-sky-950/75 text-[#0B2447] dark:text-sky-100 border-[#93C5FD] dark:border-sky-800 hover:bg-[#BFDBFE] dark:hover:bg-sky-900/80'
-                    : isSelected
-                      ? 'bg-amber-600 text-white border-amber-700 ring-2 ring-amber-600/30 shadow-sm'
-                      : 'bg-amber-100 dark:bg-amber-950/70 text-amber-950 dark:text-amber-100 border-amber-300 dark:border-amber-800 hover:bg-amber-200/80 dark:hover:bg-amber-900/80';
-
-                const codeBadgeClass = isSelected
-                  ? 'bg-white/20 text-white border-white/25'
-                  : isHongsa
-                    ? 'bg-[#15966B]/15 text-[#065F46] dark:bg-emerald-400/20 dark:text-emerald-200 border-[#15966B]/25'
-                    : isVientiane
-                      ? 'bg-[#0755AD]/15 text-[#0755AD] dark:bg-sky-400/20 dark:text-sky-200 border-[#0755AD]/25'
-                      : 'bg-amber-600/15 text-amber-900 dark:bg-amber-400/20 dark:text-amber-200 border-amber-600/25';
-
-                const radiusBadgeClass = isSelected
-                  ? 'bg-black/20 text-white/95'
-                  : isHongsa
-                    ? 'bg-white/70 dark:bg-emerald-900/70 text-[#065F46] dark:text-emerald-200'
-                    : isVientiane
-                      ? 'bg-white/70 dark:bg-sky-900/70 text-[#0755AD] dark:text-sky-200'
-                      : 'bg-white/70 dark:bg-amber-900/70 text-amber-900 dark:text-amber-200';
-
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => setSelectedGeofenceId(g.id)}
-                    aria-pressed={isSelected}
-                    className={`px-3 py-2 rounded-lg text-xs font-medium border transition-all cursor-pointer flex items-center gap-2 text-left ${buttonToneClass}`}
-                  >
-                    {isSelected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-white" />}
-                    <span className={`font-mono-tabular font-bold px-1.5 py-0.5 rounded border text-[11px] shrink-0 ${codeBadgeClass}`}>
-                      {g.officeCode}
-                    </span>
-                    <span className="font-semibold leading-snug">{isLo ? g.nameLo : g.nameEn}</span>
-                    <span className={`font-mono-tabular text-[11px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${radiusBadgeClass}`}>
-                      {g.radiusMeters}m
-                    </span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setQrKioskOpen(true)}
-                className="px-3 py-2 rounded-lg text-xs font-bold border border-[#0B2447] dark:border-sky-500/50 bg-[#0B2447] dark:bg-sky-600 text-white hover:opacity-95 transition-opacity cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
-              >
-                <ScanLine className="w-3.5 h-3.5 shrink-0" />
-                <span>{isLo ? 'ເປີດຕູ້ສະແກນ QR' : 'Open QR Kiosk'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Real-Time Online Office GPS Geofence Map */}
-          <OfficeGeofenceLiveMap
-            lang={lang}
-            geofence={activeGeofence}
-            canEditGeofence={canApproveHr}
-            onEditGeofence={openEditGeofence}
-            onPickOfficeCoordinates={canApproveHr ? handlePickGeofenceFromMap : undefined}
-            onCheckInFromLiveGps={(lat, lng, accuracy) => verifyAndRecordGps(lat, lng, accuracy)}
-          />
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Biometric & Face Gateway Adapter Card */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5 flex flex-col justify-between">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
-                    <Cpu className="w-4 h-4 text-[#0755AD]" />
-                    <span>{isLo ? 'ເກດເວເຄື່ອງສະແກນຊີວະມິຕິ' : 'Biometric & Face Gateway'}</span>
-                  </div>
-                  <StatusBadge status={devices[0]?.connectionStatus || 'NOT_CONFIGURED'} />
-                </div>
-                <p className="text-xs text-slate-700 dark:text-slate-300">
-                  {devices[0]?.deviceIdentifier || 'ZK-K50-LHSE-01'} · {devices.length} {isLo ? 'ອຸປະກອນ' : 'terminal(s)'} · {deviceSyncLogs.filter((l) => l.status === 'FAILED').length} {isLo ? 'ລໍຖ້າລອງໃໝ່' : 'failed sync(s)'}
-                </p>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => document.getElementById('biometric-sync-viewer')?.scrollIntoView({ behavior: 'smooth' })}
-              >
-                {isLo ? 'ເປີດບັນທຶກການຊິງ ແລະ ລອງໃໝ່' : 'Open Sync Logs & Retry'}
-              </Button>
-            </div>
-
-            {/* Signed Dynamic QR Attendance */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold flex items-center gap-1.5">
-                  <QrCode className="w-4 h-4 text-[#0755AD]" /> {isLo ? 'ລົງເວລາດ້ວຍລະຫັດ QR' : 'Dynamic QR Attendance'}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Button size="sm" variant="secondary" onClick={() => setQrKioskOpen(true)}>
-                    <ScanLine className="w-3.5 h-3.5" />
-                    {isLo ? 'ຕູ້ QR' : 'Kiosk'}
-                  </Button>
-                  {canManageHr && (
-                    <Button size="sm" variant="outline" onClick={handleCreateQrSession}>{isLo ? 'ສ້າງ QR' : 'Issue QR'}</Button>
-                  )}
-                </div>
-              </div>
-              {activeQr && (
-                <div className="text-xs font-mono-tabular break-all bg-slate-50 dark:bg-slate-800 p-2 rounded">
-                  {isLo ? `ຊຸດ ${activeQr.id} · ໝົດອາຍຸ ${formatVientianeDateTime(activeQr.expiresAt)}` : `Session ${activeQr.id} · Expires ${formatVientianeDateTime(activeQr.expiresAt)}`}
-                </div>
-              )}
-              <div className="flex gap-2">
-                <Input value={qrInputToken} onChange={(e) => setQrInputToken(e.target.value)} placeholder={isLo ? 'ວາງລະຫັດ QR...' : 'Paste QR token...'} />
-                <Button size="sm" onClick={handleVerifyQrCheckIn}>{isLo ? 'ຢືນຢັນ' : 'Verify'}</Button>
-              </div>
-            </div>
-
-            {/* ZKTeco USB Fallback Upload */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <Upload className="w-4 h-4 text-[#0755AD]" />
-                <span>{isLo ? 'ນຳເຂົ້າໄຟລ໌ USB ສຳຮອງ' : 'ZKTeco USB Log Fallback'}</span>
-              </div>
-              <FileUploader accept=".dat,.txt,.csv" label={isLo ? 'ເລືອກໄຟລ໌ USB (.dat/.txt)' : 'Parse USB .dat/.txt'} onFileSelected={handleUsbFile} />
-              {usbSummary && (
-                <p className="text-xs font-mono-tabular text-[#15966B]">
-                  {isLo
-                    ? `ອ່ານແລ້ວ ${usbSummary.totalParsed} ແຖວ (ບັນທຶກໃໝ່ ${usbSummary.sampleCount}).`
-                    : `Parsed ${usbSummary.totalParsed} rows (${usbSummary.sampleCount} new saved).`}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <DeviceSyncLogViewer
-            id="biometric-sync-viewer"
-            profile={profile}
-            lang={lang}
-            devices={devices}
-            deviceSyncLogs={deviceSyncLogs}
-            attendanceEvents={attendanceEvents}
-            employees={employees}
-            units={units}
-            canManageHr={canManageHr}
-          />
-
-          {/* Attendance Check-In History & Date Range Picker Filter */}
-          <div className="space-y-3">
+          {/* Synchronized Date Range Picker Filter (shared across Attendance Summary & Records) */}
+          {(attViewTab === 'summary' || attViewTab === 'records') && (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3.5 shadow-xs">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
@@ -1390,18 +1232,19 @@ export const AttendanceTimeModule: React.FC<{
                   </span>
                   <div>
                     <h3 className="text-sm font-bold text-[#0B2447] dark:text-slate-100">
-                      {isLo ? 'ປະຫວັດການລົງເວລາເຂົ້າ-ອອກວຽກ' : 'Attendance Check-In History'}
+                      {attViewTab === 'summary'
+                        ? isLo
+                          ? 'ກອງຊ່ວງເວລາສະຫຼຸບການເຂົ້າ-ອອກ ແລະ ຊົ່ວໂມງລ່ວງເວລາ'
+                          : 'Attendance & Overtime Summary Period'
+                        : isLo
+                        ? 'ປະຫວັດການລົງເວລາເຂົ້າ-ອອກວຽກ'
+                        : 'Attendance Check-In History'}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
                       {isLo
                         ? `ສະແດງ ${displayedAttendanceEvents.length} ຈາກທັງໝົດ ${attendanceEvents.length} ລາຍການ`
                         : `Showing ${displayedAttendanceEvents.length} of ${attendanceEvents.length} records`}
-                      {hasActiveAttDateFilter && !attDateRangeInvalid && (
-                        <span>
-                          {' · '}
-                          {attFromDate ? formatVientianeDate(attFromDate) : '...'} → {attToDate ? formatVientianeDate(attToDate) : '...'}
-                        </span>
-                      )}
+                      {attDateRangeLabel && <span>{' · '}{attDateRangeLabel}</span>}
                       {attPunctualityFilter !== 'ALL' && (
                         <span>
                           {' · '}
@@ -1485,56 +1328,299 @@ export const AttendanceTimeModule: React.FC<{
                 </p>
               )}
             </div>
+          )}
 
-            {/* Graphical On-Time vs. Late Check-In Summary Chart */}
-            <AttendancePunctualityChart
-              lang={lang}
-              summary={attendancePunctualitySummary}
-              activeFilter={attPunctualityFilter}
-              onChangeFilter={setAttPunctualityFilter}
-              hasDateFilter={hasActiveAttDateFilter}
-              dateRangeLabel={
-                hasActiveAttDateFilter && !attDateRangeInvalid
-                  ? `${attFromDate ? formatVientianeDate(attFromDate) : '...'} → ${attToDate ? formatVientianeDate(attToDate) : '...'}`
-                  : undefined
-              }
-              onResetDateFilter={handleResetAttDateFilter}
-              onQuickCheckIn={() => handleWebClock('CHECK_IN')}
-              disableQuickCheckIn={isReadOnlyUnassigned}
-            />
+          {attViewTab === 'summary' && (
+            <div className="space-y-6">
+              {/* Overtime Hours Breakdown & Monthly Trend Visualization */}
+              <AttendanceOvertimeChart
+                lang={lang}
+                summary={attendanceOvertimeSummary}
+                trendWindow={otTrendWindow}
+                onChangeTrendWindow={setOtTrendWindow}
+                hasDateFilter={hasActiveAttDateFilter}
+                dateRangeLabel={attDateRangeLabel}
+                onResetDateFilter={handleResetAttDateFilter}
+              />
 
-            <DataTable data={displayedAttendanceEvents} columns={attCols} keyExtractor={(r) => r.id} />
-          </div>
+              {/* On-Time vs. Late Check-In Summary Chart */}
+              <AttendancePunctualityChart
+                lang={lang}
+                summary={attendancePunctualitySummary}
+                activeFilter={attPunctualityFilter}
+                onChangeFilter={setAttPunctualityFilter}
+                hasDateFilter={hasActiveAttDateFilter}
+                dateRangeLabel={attDateRangeLabel}
+                onResetDateFilter={handleResetAttDateFilter}
+                onQuickCheckIn={() => handleWebClock('CHECK_IN')}
+                disableQuickCheckIn={isReadOnlyUnassigned}
+              />
 
-          {corrections.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold">{isLo ? 'ຄຳຮ້ອງແກ້ໄຂເວລາເຮັດວຽກ' : 'Attendance Corrections'}</h3>
-              <DataTable
-                data={corrections}
-                keyExtractor={(r) => r.id}
-                columns={[
-                  { key: 'date', header: isLo ? 'ວັນທີ' : 'Date', render: (r) => r.workDate },
-                  { key: 'type', header: isLo ? 'ປະເພດ' : 'Type', render: (r) => `${translateDomainEnum(r.requestedEventType, lang)} (${r.requestedTime})` },
-                  { key: 'reason', header: isLo ? 'ເຫດຜົນ' : 'Reason', render: (r) => r.reason },
-                  { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
-                  {
-                    key: 'act',
-                    header: t('common.actions'),
-                    render: (r) =>
-                      canApproveHr && r.status === 'SUBMITTED' && r.createdBy !== profile.uid ? (
-                        <div className="flex gap-1">
-                          <Button size="sm" onClick={() => updateScopedDoc('attendance_corrections', r.id, { status: 'APPROVED', approvedBy: profile.uid, updatedAt: new Date().toISOString() })}>
-                            {t('common.approve')}
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => updateScopedDoc('attendance_corrections', r.id, { status: 'REJECTED', approvedBy: profile.uid, updatedAt: new Date().toISOString() })}>
-                            {t('common.reject')}
-                          </Button>
-                        </div>
-                      ) : (
-                        '—'
-                      )
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <ModulePieChartCard
+                  title={isLo ? 'ການລົງເວລາຕາມຊ່ອງທາງ' : 'Attendance by Source Method'}
+                  subtitle={
+                    hasActiveAttDateFilter
+                      ? isLo
+                        ? `ກອງຕາມຊ່ວງວັນທີ (${attFromDate || '...'} → ${attToDate || '...'})`
+                        : `Filtered (${attFromDate || '...'} → ${attToDate || '...'})`
+                      : isLo
+                      ? 'ເວັບ / ລະຫັດ QR / ພິກັດ GPS / USB / ເຄື່ອງສະແກນ'
+                      : 'Live DB method distribution'
                   }
-                ]}
+                  data={aggregateCounts(filteredAttendanceEvents, (a) => a.sourceMethod)}
+                  accent="emerald"
+                />
+                <ModuleBarChartCard
+                  title={isLo ? 'ສະຖານະການມາວຽກ' : 'Attendance by Status'}
+                  subtitle={
+                    hasActiveAttDateFilter
+                      ? isLo
+                        ? `ກອງຕາມຊ່ວງວັນທີ (${filteredAttendanceEvents.length} ລາຍການ)`
+                        : `Filtered (${filteredAttendanceEvents.length} records)`
+                      : isLo
+                      ? 'ຈາກບັນທຶກຕົວຈິງ'
+                      : 'Live DB status counts'
+                  }
+                  data={aggregateCounts(filteredAttendanceEvents, (a) => a.attendanceStatus)}
+                  color="#0755AD"
+                  accent="blue"
+                />
+              </div>
+            </div>
+          )}
+
+          {attViewTab === 'records' && (
+            <div className="space-y-6">
+              <div className="space-y-3">
+                {/* Graphical On-Time vs. Late Check-In Summary Chart above Records Table */}
+                <AttendancePunctualityChart
+                  lang={lang}
+                  summary={attendancePunctualitySummary}
+                  activeFilter={attPunctualityFilter}
+                  onChangeFilter={setAttPunctualityFilter}
+                  hasDateFilter={hasActiveAttDateFilter}
+                  dateRangeLabel={attDateRangeLabel}
+                  onResetDateFilter={handleResetAttDateFilter}
+                  onQuickCheckIn={() => handleWebClock('CHECK_IN')}
+                  disableQuickCheckIn={isReadOnlyUnassigned}
+                />
+
+                <DataTable data={displayedAttendanceEvents} columns={attCols} keyExtractor={(r) => r.id} />
+              </div>
+
+              {corrections.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold">{isLo ? 'ຄຳຮ້ອງແກ້ໄຂເວລາເຮັດວຽກ' : 'Attendance Corrections'}</h3>
+                  <DataTable
+                    data={corrections}
+                    keyExtractor={(r) => r.id}
+                    columns={[
+                      { key: 'date', header: isLo ? 'ວັນທີ' : 'Date', render: (r) => r.workDate },
+                      { key: 'type', header: isLo ? 'ປະເພດ' : 'Type', render: (r) => `${translateDomainEnum(r.requestedEventType, lang)} (${r.requestedTime})` },
+                      { key: 'reason', header: isLo ? 'ເຫດຜົນ' : 'Reason', render: (r) => r.reason },
+                      { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
+                      {
+                        key: 'act',
+                        header: t('common.actions'),
+                        render: (r) =>
+                          canApproveHr && r.status === 'SUBMITTED' && r.createdBy !== profile.uid ? (
+                            <div className="flex gap-1">
+                              <Button size="sm" onClick={() => updateScopedDoc('attendance_corrections', r.id, { status: 'APPROVED', approvedBy: profile.uid, updatedAt: new Date().toISOString() })}>
+                                {t('common.approve')}
+                              </Button>
+                              <Button size="sm" variant="ghost" onClick={() => updateScopedDoc('attendance_corrections', r.id, { status: 'REJECTED', approvedBy: profile.uid, updatedAt: new Date().toISOString() })}>
+                                {t('common.reject')}
+                              </Button>
+                            </div>
+                          ) : (
+                            '—'
+                          )
+                      }
+                    ]}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {attViewTab === 'devices' && (
+            <div className="space-y-6">
+              {/* Dedicated Real-Time Biometric (Fingerprint & Face Recognition) Sync Monitor */}
+              <BiometricSyncMonitorWidget
+                profile={profile}
+                lang={lang}
+                devices={devices}
+                deviceSyncLogs={deviceSyncLogs}
+                attendanceEvents={attendanceEvents}
+                employees={employees}
+                canManageHr={canManageHr}
+                onOpenFullLogs={() =>
+                  document.getElementById('biometric-sync-viewer')?.scrollIntoView({ behavior: 'smooth' })
+                }
+              />
+
+              {/* Multi-Office LHSE GPS Check-In Location Selector */}
+              <div className="bg-gradient-to-r from-[#EFF6FF] via-[#F4F9FF] to-[#ECFDF5] dark:from-[#0B2447]/80 dark:via-slate-900 dark:to-emerald-950/50 border border-[#0755AD]/25 dark:border-sky-800/70 rounded-xl px-4 py-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3 shadow-xs">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#0B2447] dark:text-sky-100 shrink-0">
+                  <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#0755AD]/12 dark:bg-sky-400/15 text-[#0755AD] dark:text-sky-300 shrink-0">
+                    <MapPin className="w-4 h-4" />
+                  </span>
+                  <span>{isLo ? 'ເລືອກຈຸດລົງເວລາ GPS ຕາມສຳນັກງານ LHSE:' : 'LHSE GPS Check-In Office Site:'}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {availableGeofences.map((g) => {
+                    const isSelected = g.id === activeGeofence.id;
+                    const codeUpper = (g.officeCode || '').toUpperCase();
+                    const isHongsa = codeUpper === 'HGS-FA' || g.id.includes('hongsa');
+                    const isVientiane = codeUpper === 'VTE-HQ' || g.id.includes('vientiane');
+
+                    const buttonToneClass = isHongsa
+                      ? isSelected
+                        ? 'bg-[#15966B] text-white border-[#0F7654] ring-2 ring-[#15966B]/30 shadow-sm'
+                        : 'bg-[#D1FAE5] dark:bg-emerald-950/75 text-[#064E3B] dark:text-emerald-100 border-[#6EE7B7] dark:border-emerald-800 hover:bg-[#A7F3D0] dark:hover:bg-emerald-900/80'
+                      : isVientiane
+                        ? isSelected
+                          ? 'bg-[#0755AD] text-white border-[#053E82] ring-2 ring-[#0755AD]/30 shadow-sm'
+                          : 'bg-[#DBEAFE] dark:bg-sky-950/75 text-[#0B2447] dark:text-sky-100 border-[#93C5FD] dark:border-sky-800 hover:bg-[#BFDBFE] dark:hover:bg-sky-900/80'
+                        : isSelected
+                          ? 'bg-amber-600 text-white border-amber-700 ring-2 ring-amber-600/30 shadow-sm'
+                          : 'bg-amber-100 dark:bg-amber-950/70 text-amber-950 dark:text-amber-100 border-amber-300 dark:border-amber-800 hover:bg-amber-200/80 dark:hover:bg-amber-900/80';
+
+                    const codeBadgeClass = isSelected
+                      ? 'bg-white/20 text-white border-white/25'
+                      : isHongsa
+                        ? 'bg-[#15966B]/15 text-[#065F46] dark:bg-emerald-400/20 dark:text-emerald-200 border-[#15966B]/25'
+                        : isVientiane
+                          ? 'bg-[#0755AD]/15 text-[#0755AD] dark:bg-sky-400/20 dark:text-sky-200 border-[#0755AD]/25'
+                          : 'bg-amber-600/15 text-amber-900 dark:bg-amber-400/20 dark:text-amber-200 border-amber-600/25';
+
+                    const radiusBadgeClass = isSelected
+                      ? 'bg-black/20 text-white/95'
+                      : isHongsa
+                        ? 'bg-white/70 dark:bg-emerald-900/70 text-[#065F46] dark:text-emerald-200'
+                        : isVientiane
+                          ? 'bg-white/70 dark:bg-sky-900/70 text-[#0755AD] dark:text-sky-200'
+                          : 'bg-white/70 dark:bg-amber-900/70 text-amber-900 dark:text-amber-200';
+
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setSelectedGeofenceId(g.id)}
+                        aria-pressed={isSelected}
+                        className={`px-3 py-2 rounded-lg text-xs font-medium border transition-all cursor-pointer flex items-center gap-2 text-left ${buttonToneClass}`}
+                      >
+                        {isSelected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-white" />}
+                        <span className={`font-mono-tabular font-bold px-1.5 py-0.5 rounded border text-[11px] shrink-0 ${codeBadgeClass}`}>
+                          {g.officeCode}
+                        </span>
+                        <span className="font-semibold leading-snug">{isLo ? g.nameLo : g.nameEn}</span>
+                        <span className={`font-mono-tabular text-[11px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${radiusBadgeClass}`}>
+                          {g.radiusMeters}m
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setQrKioskOpen(true)}
+                    className="px-3 py-2 rounded-lg text-xs font-bold border border-[#0B2447] dark:border-sky-500/50 bg-[#0B2447] dark:bg-sky-600 text-white hover:opacity-95 transition-opacity cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
+                  >
+                    <ScanLine className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isLo ? 'ເປີດຕູ້ສະແກນ QR' : 'Open QR Kiosk'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Real-Time Online Office GPS Geofence Map */}
+              <OfficeGeofenceLiveMap
+                lang={lang}
+                geofence={activeGeofence}
+                canEditGeofence={canApproveHr}
+                onEditGeofence={openEditGeofence}
+                onPickOfficeCoordinates={canApproveHr ? handlePickGeofenceFromMap : undefined}
+                onCheckInFromLiveGps={(lat, lng, accuracy) => verifyAndRecordGps(lat, lng, accuracy)}
+              />
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Biometric & Face Gateway Adapter Card */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5 flex flex-col justify-between">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold">
+                        <Cpu className="w-4 h-4 text-[#0755AD]" />
+                        <span>{isLo ? 'ເກດເວເຄື່ອງສະແກນຊີວະມິຕິ' : 'Biometric & Face Gateway'}</span>
+                      </div>
+                      <StatusBadge status={devices[0]?.connectionStatus || 'NOT_CONFIGURED'} />
+                    </div>
+                    <p className="text-xs text-slate-700 dark:text-slate-300">
+                      {devices[0]?.deviceIdentifier || 'ZK-K50-LHSE-01'} · {devices.length} {isLo ? 'ອຸປະກອນ' : 'terminal(s)'} · {deviceSyncLogs.filter((l) => l.status === 'FAILED').length} {isLo ? 'ລໍຖ້າລອງໃໝ່' : 'failed sync(s)'}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => document.getElementById('biometric-sync-viewer')?.scrollIntoView({ behavior: 'smooth' })}
+                  >
+                    {isLo ? 'ເປີດບັນທຶກການຊິງ ແລະ ລອງໃໝ່' : 'Open Sync Logs & Retry'}
+                  </Button>
+                </div>
+
+                {/* Signed Dynamic QR Attendance */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold flex items-center gap-1.5">
+                      <QrCode className="w-4 h-4 text-[#0755AD]" /> {isLo ? 'ລົງເວລາດ້ວຍລະຫັດ QR' : 'Dynamic QR Attendance'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button size="sm" variant="secondary" onClick={() => setQrKioskOpen(true)}>
+                        <ScanLine className="w-3.5 h-3.5" />
+                        {isLo ? 'ຕູ້ QR' : 'Kiosk'}
+                      </Button>
+                      {canManageHr && (
+                        <Button size="sm" variant="outline" onClick={handleCreateQrSession}>{isLo ? 'ສ້າງ QR' : 'Issue QR'}</Button>
+                      )}
+                    </div>
+                  </div>
+                  {activeQr && (
+                    <div className="text-xs font-mono-tabular break-all bg-slate-50 dark:bg-slate-800 p-2 rounded">
+                      {isLo ? `ຊຸດ ${activeQr.id} · ໝົດອາຍຸ ${formatVientianeDateTime(activeQr.expiresAt)}` : `Session ${activeQr.id} · Expires ${formatVientianeDateTime(activeQr.expiresAt)}`}
+                    </div>
+                  )}
+                  <div className="flex gap-2">
+                    <Input value={qrInputToken} onChange={(e) => setQrInputToken(e.target.value)} placeholder={isLo ? 'ວາງລະຫັດ QR...' : 'Paste QR token...'} />
+                    <Button size="sm" onClick={handleVerifyQrCheckIn}>{isLo ? 'ຢືນຢັນ' : 'Verify'}</Button>
+                  </div>
+                </div>
+
+                {/* ZKTeco USB Fallback Upload */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-semibold">
+                    <Upload className="w-4 h-4 text-[#0755AD]" />
+                    <span>{isLo ? 'ນຳເຂົ້າໄຟລ໌ USB ສຳຮອງ' : 'ZKTeco USB Log Fallback'}</span>
+                  </div>
+                  <FileUploader accept=".dat,.txt,.csv" label={isLo ? 'ເລືອກໄຟລ໌ USB (.dat/.txt)' : 'Parse USB .dat/.txt'} onFileSelected={handleUsbFile} />
+                  {usbSummary && (
+                    <p className="text-xs font-mono-tabular text-[#15966B]">
+                      {isLo
+                        ? `ອ່ານແລ້ວ ${usbSummary.totalParsed} ແຖວ (ບັນທຶກໃໝ່ ${usbSummary.sampleCount}).`
+                        : `Parsed ${usbSummary.totalParsed} rows (${usbSummary.sampleCount} new saved).`}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <DeviceSyncLogViewer
+                id="biometric-sync-viewer"
+                profile={profile}
+                lang={lang}
+                devices={devices}
+                deviceSyncLogs={deviceSyncLogs}
+                attendanceEvents={attendanceEvents}
+                employees={employees}
+                units={units}
+                canManageHr={canManageHr}
               />
             </div>
           )}

@@ -59,6 +59,20 @@ import {
   loadDurableWorkflowIdempotency,
   resolveAuthoritativeCollection
 } from '../../services/workflowRecordLoader.ts';
+import {
+  hashCredentialPassword,
+  issuePhoneVerificationChallenge,
+  validateCredentialPasswordPolicy,
+  verifyCredentialPassword,
+  verifyPhoneVerificationChallenge
+} from '../../security/credentialCrypto.ts';
+import {
+  clearLoginLockout,
+  evaluateLoginPreCheck,
+  issueStepUpChallenge,
+  recordFailedLoginAttempt,
+  verifyStepUpChallenge
+} from '../../security/authLoginGuard.ts';
 
 export const apiV1Router = express.Router();
 
@@ -177,8 +191,347 @@ apiV1Router.get('/ready', (_req: Request, res: Response) => {
   });
 });
 
+// =========================================================================
+// PRE-AUTH SECURITY GUARD (STRICTLY RATE-LIMITED, ZERO USER ENUMERATION)
+// =========================================================================
+const authPreCheckLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req: Request) => ipKeyGenerator(req.ip || req.socket?.remoteAddress || '127.0.0.1'),
+  validate: {
+    forwardedHeader: false,
+    xForwardedForHeader: false
+  },
+  message: {
+    allowed: false,
+    locked: true,
+    error: 'Too many authentication security checks from this network; please wait 60 seconds.',
+    code: 'AUTH_RATE_LIMITED'
+  }
+});
+
+const authPreCheckSchema = z.object({
+  identifier: z.string().max(200).optional(),
+  challengeToken: z.string().max(160).optional(),
+  challengeAnswer: z.union([z.string().max(16), z.number()]).optional()
+});
+
+apiV1Router.post('/auth/pre-check', authPreCheckLimiter, (req: Request, res: Response) => {
+  const parsed = authPreCheckSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ allowed: false, error: 'Invalid pre-check payload', code: 'INVALID_PAYLOAD' });
+    return;
+  }
+  const clientIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
+  const result = evaluateLoginPreCheck({
+    clientIp,
+    identifier: parsed.data.identifier,
+    challengeToken: parsed.data.challengeToken,
+    challengeAnswer: parsed.data.challengeAnswer,
+    correlationId: (req as Request & { correlationId?: string }).correlationId
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(result.locked ? 429 : 200).json(result);
+});
+
+const authRecordAttemptSchema = z.object({
+  method: z.enum(['google', 'employee_email', 'contract_phone']),
+  identifier: z.string().max(200).optional(),
+  errorCode: z.string().max(64).optional()
+});
+
+apiV1Router.post('/auth/record-attempt', authPreCheckLimiter, (req: Request, res: Response) => {
+  const parsed = authRecordAttemptSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ allowed: false, error: 'Invalid attempt payload', code: 'INVALID_PAYLOAD' });
+    return;
+  }
+  const clientIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
+  const result = recordFailedLoginAttempt({
+    clientIp,
+    identifier: parsed.data.identifier,
+    method: parsed.data.method,
+    errorCode: parsed.data.errorCode,
+    correlationId: (req as Request & { correlationId?: string }).correlationId
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(result.locked ? 429 : 200).json(result);
+});
+
 // All routes below require verified Firebase authentication + trusted server-side user profile
 apiV1Router.use(asyncHandler(authenticate));
+
+// =========================================================================
+// AUTHENTICATED SESSION VERIFICATION & SYSTEM DATA LINKAGE HANDSHAKE
+// =========================================================================
+const authSessionLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: authenticatedRateLimitKey,
+  validate: {
+    forwardedHeader: false,
+    xForwardedForHeader: false
+  },
+  message: { verified: false, error: 'Too many session verification requests; retry shortly.' }
+});
+
+function readFirestoreStringField(fields: Record<string, unknown> | undefined, key: string): string | undefined {
+  const f = fields?.[key] as { stringValue?: string } | undefined;
+  return typeof f?.stringValue === 'string' ? f.stringValue : undefined;
+}
+
+async function fetchCallerSessionPolicyAndEmployee(ctx: NonNullable<AuthenticatedRequest['authContext']>): Promise<{
+  sessionTimeoutMinutes: number;
+  requireMfaAdmins: boolean;
+  linkedEmployee: {
+    id: string;
+    employeeCode: string;
+    fullNameLo: string;
+    fullNameEn?: string;
+    jobPositionTitle?: string;
+    departmentId: string;
+  } | null;
+}> {
+  let sessionTimeoutMinutes = 60;
+  let requireMfaAdmins = true;
+  let linkedEmployee: {
+    id: string;
+    employeeCode: string;
+    fullNameLo: string;
+    fullNameEn?: string;
+    jobPositionTitle?: string;
+    departmentId: string;
+  } | null = null;
+
+  const cfg = getServerFirebaseConfig();
+  if (!cfg.projectId || !ctx.idToken || ctx.departmentId === 'UNASSIGNED') {
+    return { sessionTimeoutMinutes, requireMfaAdmins, linkedEmployee };
+  }
+
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents`;
+  const headers = {
+    Authorization: `Bearer ${ctx.idToken}`,
+    Accept: 'application/json'
+  };
+
+  // 1. Read authoritative security settings (SESSION_TIMEOUT_MINUTES, REQUIRE_MFA_ADMINS) under caller's verified rules scope
+  try {
+    const [timeoutResp, mfaResp] = await Promise.all([
+      fetch(`${baseUrl}/system_settings/sec-session-timeout`, {
+        method: 'GET',
+        headers,
+        redirect: 'error',
+        signal: AbortSignal.timeout(2500)
+      }),
+      fetch(`${baseUrl}/system_settings/sec-require-mfa-admins`, {
+        method: 'GET',
+        headers,
+        redirect: 'error',
+        signal: AbortSignal.timeout(2500)
+      })
+    ]);
+    if (timeoutResp.ok) {
+      const json = (await timeoutResp.json()) as { fields?: Record<string, unknown> };
+      const rawVal = Number(readFirestoreStringField(json.fields, 'value'));
+      if (Number.isFinite(rawVal)) {
+        sessionTimeoutMinutes = Math.max(15, Math.min(1440, Math.round(rawVal)));
+      }
+    }
+    if (mfaResp.ok) {
+      const json = (await mfaResp.json()) as { fields?: Record<string, unknown> };
+      const rawMfa = readFirestoreStringField(json.fields, 'value');
+      if (rawMfa === 'OPTIONAL') {
+        requireMfaAdmins = false;
+      } else if (rawMfa === 'ENABLED') {
+        requireMfaAdmins = true;
+      }
+    }
+  } catch {
+    // Keep secure defaults if settings docs have not been customized yet
+  }
+
+  // 2. Resolve caller's linked Employee Registry record (strictly governed by Firestore rules)
+  try {
+    const queryResp = await fetch(`${baseUrl}:runQuery`, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'employees' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'linkedUserId' },
+              op: 'EQUAL',
+              value: { stringValue: ctx.uid }
+            }
+          },
+          limit: 1
+        }
+      }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(2500)
+    });
+    if (queryResp.ok) {
+      const rows = (await queryResp.json()) as Array<{
+        document?: { name?: string; fields?: Record<string, unknown> };
+      }>;
+      const firstDoc = rows.find((r) => r.document?.fields)?.document;
+      if (firstDoc?.fields) {
+        const docId =
+          readFirestoreStringField(firstDoc.fields, 'id') ||
+          String(firstDoc.name || '').split('/').pop() ||
+          '';
+        if (docId) {
+          linkedEmployee = {
+            id: docId,
+            employeeCode: readFirestoreStringField(firstDoc.fields, 'employeeCode') || '',
+            fullNameLo: readFirestoreStringField(firstDoc.fields, 'fullNameLo') || '',
+            fullNameEn: readFirestoreStringField(firstDoc.fields, 'fullNameEn'),
+            jobPositionTitle: readFirestoreStringField(firstDoc.fields, 'jobPositionTitle'),
+            departmentId: readFirestoreStringField(firstDoc.fields, 'departmentId') || ctx.departmentId
+          };
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: client still links employee directory from scoped subscriptions
+  }
+
+  return { sessionTimeoutMinutes, requireMfaAdmins, linkedEmployee };
+}
+
+apiV1Router.post(
+  '/auth/verify-session',
+  authSessionLimiter,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const ctx = req.authContext!;
+    const clientIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
+    const provider = String(ctx.token.firebase?.sign_in_provider || 'unknown');
+    const phoneNumber = typeof ctx.token.phone_number === 'string' ? ctx.token.phone_number : '';
+
+    // Clear prior IP/account failed-attempt counters upon verified authentication
+    clearLoginLockout({
+      clientIp,
+      identifier: ctx.email || phoneNumber || undefined
+    });
+
+    const { sessionTimeoutMinutes, requireMfaAdmins, linkedEmployee } =
+      await fetchCallerSessionPolicyAndEmployee(ctx);
+
+    const isPrivilegedRole = ['SUPER_ADMIN', 'HR_ADMIN', 'PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(
+      ctx.roleTemplate
+    );
+    const stepUpRecommended = isPrivilegedRole && requireMfaAdmins && provider === 'password';
+
+    recordSecurityEvent({
+      correlationId: (req as Request & { correlationId?: string }).correlationId,
+      category: 'AUTH',
+      action: 'AUTH_SESSION_VERIFIED',
+      outcome: 'ALLOWED',
+      actorUid: ctx.uid,
+      departmentId: ctx.departmentId,
+      detail: `Verified ${provider} session for role ${ctx.roleTemplate} (dept=${ctx.departmentId}, timeout=${sessionTimeoutMinutes}m, linkedEmp=${linkedEmployee?.employeeCode || 'NONE'})`
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      verified: true,
+      serverVerifiedAtUtc: new Date().toISOString(),
+      principal: {
+        uid: ctx.uid,
+        email: ctx.email,
+        phoneNumber,
+        signInProvider: provider,
+        emailVerified: ctx.emailVerified,
+        roleTemplate: ctx.roleTemplate,
+        departmentId: ctx.departmentId,
+        departmentScopes: ctx.departmentScopes,
+        canViewSensitive: ctx.canViewSensitive,
+        tokenVersion: ctx.tokenVersion ?? 1
+      },
+      policy: {
+        sessionTimeoutMinutes,
+        requireMfaAdmins,
+        stepUpRecommended
+      },
+      linkedEmployee
+    });
+  })
+);
+
+apiV1Router.post(
+  '/auth/step-up/issue',
+  authSessionLimiter,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const ctx = req.authContext!;
+    const challenge = await issueStepUpChallenge({
+      uid: ctx.uid,
+      tokenVersion: ctx.tokenVersion ?? 1
+    });
+    recordSecurityEvent({
+      correlationId: (req as Request & { correlationId?: string }).correlationId,
+      category: 'AUTH',
+      action: 'AUTH_STEP_UP_ISSUED',
+      outcome: 'ALLOWED',
+      actorUid: ctx.uid,
+      departmentId: ctx.departmentId,
+      detail: `Issued step-up verification challenge for role ${ctx.roleTemplate}`
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(challenge);
+  })
+);
+
+const stepUpVerifySchema = z.object({
+  challengeId: z.string().min(8).max(128),
+  code: z.string().regex(/^\d{6}$/)
+});
+
+apiV1Router.post(
+  '/auth/step-up/verify',
+  authSessionLimiter,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = stepUpVerifySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ verified: false, error: 'Invalid 6-digit verification code payload' });
+      return;
+    }
+    const ctx = req.authContext!;
+    const result = await verifyStepUpChallenge({
+      challengeId: parsed.data.challengeId,
+      uid: ctx.uid,
+      tokenVersion: ctx.tokenVersion ?? 1,
+      code: parsed.data.code
+    });
+    recordSecurityEvent({
+      correlationId: (req as Request & { correlationId?: string }).correlationId,
+      category: 'AUTH',
+      action: result.verified ? 'AUTH_STEP_UP_VERIFIED' : 'AUTH_STEP_UP_FAILED',
+      outcome: result.verified ? 'ALLOWED' : 'DENIED',
+      actorUid: ctx.uid,
+      departmentId: ctx.departmentId,
+      detail: `Step-up verification ${result.verified ? 'succeeded' : `failed (${result.code})`}`
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    if (!result.verified) {
+      res.status(400).json({
+        verified: false,
+        code: result.code,
+        error: `Step-up verification failed (${result.code})`,
+        remainingAttempts: result.remainingAttempts
+      });
+      return;
+    }
+    res.json(result);
+  })
+);
 
 // LHSE No-Overtime Policy hard server block on any overtime API route
 apiV1Router.all('/overtime*', (req: AuthenticatedRequest, res: Response) => {
@@ -1382,3 +1735,177 @@ apiV1Router.get(
     res.json({ events: getRecentSecurityEvents(Number.isFinite(limitParam) ? limitParam : 50) });
   }
 );
+
+const credentialAdminLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: authenticatedRateLimitKey,
+  validate: {
+    forwardedHeader: false,
+    xForwardedForHeader: false
+  },
+  message: { error: 'Too many credential management requests; retry shortly.' }
+});
+
+function requireCredentialAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  const ctx = req.authContext;
+  if (!ctx || !['SUPER_ADMIN', 'HR_ADMIN'].includes(ctx.roleTemplate)) {
+    recordSecurityEvent({
+      correlationId: (req as Request & { correlationId?: string }).correlationId,
+      category: 'RBAC',
+      action: 'CREDENTIAL_ADMIN_DENIED',
+      outcome: 'DENIED',
+      actorUid: ctx?.uid,
+      departmentId: ctx?.departmentId,
+      detail: 'Non-privileged role attempted employee credential management API'
+    });
+    res.status(403).json({ error: 'Only SUPER_ADMIN or HR_ADMIN can manage employee credentials', code: 'CREDENTIAL_ADMIN_REQUIRED' });
+    return;
+  }
+  next();
+}
+
+const hashPasswordSchema = z.object({
+  employeeId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
+  password: z.string().min(8).max(128)
+});
+
+apiV1Router.post(
+  '/admin/credentials/hash-password',
+  credentialAdminLimiter,
+  requireCredentialAdmin,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = hashPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid password payload', issues: parsed.error.issues });
+      return;
+    }
+    const policy = validateCredentialPasswordPolicy(parsed.data.password);
+    if (!policy.valid) {
+      res.status(400).json({ error: policy.reason || 'Password does not satisfy security policy' });
+      return;
+    }
+    const passwordHash = await hashCredentialPassword(parsed.data.password);
+    const ctx = req.authContext!;
+    recordSecurityEvent({
+      correlationId: (req as Request & { correlationId?: string }).correlationId,
+      category: 'AUTH',
+      action: 'EMPLOYEE_CREDENTIAL_PASSWORD_HASHED',
+      outcome: 'ALLOWED',
+      actorUid: ctx.uid,
+      departmentId: ctx.departmentId,
+      detail: `Derived scrypt password digest for employee ${parsed.data.employeeId}`
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      passwordHash,
+      algorithm: 'scrypt-v1',
+      hashedAt: new Date().toISOString()
+    });
+  })
+);
+
+const verifyPasswordSchema = z.object({
+  password: z.string().min(1).max(128),
+  passwordHash: z.string().min(32).max(300)
+});
+
+apiV1Router.post(
+  '/admin/credentials/verify-password',
+  credentialAdminLimiter,
+  requireCredentialAdmin,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = verifyPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ valid: false, error: 'Invalid verification payload' });
+      return;
+    }
+    const valid = await verifyCredentialPassword(parsed.data.password, parsed.data.passwordHash);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ valid });
+  })
+);
+
+const phoneOtpIssueSchema = z.object({
+  employeeId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
+  phone: z.string().min(7).max(40)
+});
+
+apiV1Router.post(
+  '/admin/credentials/phone-otp/issue',
+  credentialAdminLimiter,
+  requireCredentialAdmin,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = phoneOtpIssueSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid phone verification request', issues: parsed.error.issues });
+      return;
+    }
+    const ctx = req.authContext!;
+    try {
+      const challenge = await issuePhoneVerificationChallenge({
+        employeeId: parsed.data.employeeId,
+        phone: parsed.data.phone,
+        issuedByUid: ctx.uid
+      });
+      recordSecurityEvent({
+        correlationId: (req as Request & { correlationId?: string }).correlationId,
+        category: 'AUTH',
+        action: 'CONTRACT_PHONE_OTP_ISSUED',
+        outcome: 'ALLOWED',
+        actorUid: ctx.uid,
+        departmentId: ctx.departmentId,
+        detail: `Issued 6-digit phone verification challenge for contract employee ${parsed.data.employeeId} (${challenge.maskedPhone})`
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(challenge);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to issue phone verification challenge' });
+    }
+  })
+);
+
+const phoneOtpVerifySchema = z.object({
+  challengeId: z.string().min(8).max(128),
+  employeeId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
+  phone: z.string().min(7).max(40),
+  code: z.string().min(6).max(6).regex(/^\d{6}$/)
+});
+
+apiV1Router.post(
+  '/admin/credentials/phone-otp/verify',
+  credentialAdminLimiter,
+  requireCredentialAdmin,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = phoneOtpVerifySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ verified: false, error: 'Invalid 6-digit OTP verification payload' });
+      return;
+    }
+    const ctx = req.authContext!;
+    const result = await verifyPhoneVerificationChallenge(parsed.data);
+    recordSecurityEvent({
+      correlationId: (req as Request & { correlationId?: string }).correlationId,
+      category: 'AUTH',
+      action: result.verified ? 'CONTRACT_PHONE_OTP_VERIFIED' : 'CONTRACT_PHONE_OTP_FAILED',
+      outcome: result.verified ? 'ALLOWED' : 'DENIED',
+      actorUid: ctx.uid,
+      departmentId: ctx.departmentId,
+      detail: `Phone verification for employee ${parsed.data.employeeId}: ${result.verified ? 'VERIFIED' : result.code}`
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    if (!result.verified) {
+      res.status(400).json({
+        verified: false,
+        code: result.code,
+        error: `Phone verification failed (${result.code})`,
+        remainingAttempts: result.remainingAttempts
+      });
+      return;
+    }
+    res.json(result);
+  })
+);
+

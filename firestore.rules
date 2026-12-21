@@ -17,7 +17,15 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        ('firebase' in request.auth.token &&
+          'sign_in_provider' in request.auth.token.firebase &&
+          request.auth.token.firebase.sign_in_provider == 'phone' &&
+          'phone_number' in request.auth.token &&
+          request.auth.token.phone_number is string &&
+          request.auth.token.phone_number.size() >= 8)
+      );
     }
 
     function isValidId(id) {
@@ -2064,6 +2072,105 @@ service cloud.firestore {
           'hrVerificationRequired', 'hrWorkflowScope', 'assignmentSource',
           'hrVerifiedStatus', 'hrVerifiedBy', 'hrVerifiedAt', 'accountSyncStatus',
           'notes', 'status', 'updatedAt', 'updatedBy', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // EMPLOYEE CREDENTIALS (REGISTRY-LINKED EMAIL+PASSWORD & PHONE VERIFICATION)
+    // =========================================================================
+    function isValidEmployeeCredential(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'employeeId', 'employeeCode',
+          'fullNameLo', 'roleTemplate', 'employmentCategory', 'authMethod',
+          'contractType', 'username', 'passwordSet', 'mustChangePassword',
+          'phoneVerificationStatus', 'accountStatus', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'employeeId', 'employeeCode',
+          'fullNameLo', 'fullNameEn', 'jobPositionTitle', 'linkedUserId', 'roleTemplate',
+          'employmentCategory', 'authMethod', 'contractType', 'contractNumber',
+          'username', 'referenceEmail', 'referencePhone', 'normalizedPhone',
+          'passwordHash', 'passwordAlgorithm', 'passwordSet', 'passwordUpdatedAt',
+          'mustChangePassword', 'phoneVerificationStatus', 'phoneVerifiedAt',
+          'phoneVerifiedBy', 'accountStatus', 'notes', 'createdAt', 'updatedAt',
+          'createdBy', 'updatedBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.employeeId is string && isValidId(data.employeeId) &&
+        data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 32 &&
+        data.fullNameLo is string && data.fullNameLo.size() >= 1 && data.fullNameLo.size() <= 200 &&
+        (!('fullNameEn' in data) || (data.fullNameEn is string && data.fullNameEn.size() <= 200)) &&
+        (!('jobPositionTitle' in data) || (data.jobPositionTitle is string && data.jobPositionTitle.size() <= 200)) &&
+        (!('linkedUserId' in data) || (data.linkedUserId is string && data.linkedUserId.size() <= 128)) &&
+        data.roleTemplate in [
+          'SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'PAYROLL_ADMIN',
+          'DOCUMENT_ADMIN', 'PROCUREMENT_ADMIN', 'CONTRACT_ADMIN', 'ASSET_ADMIN',
+          'FLEET_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER', 'AUDITOR', 'EMPLOYEE_USER'
+        ] &&
+        data.employmentCategory in ['REGULAR_EMPLOYEE', 'CONTRACT_EMPLOYEE'] &&
+        data.authMethod in ['EMAIL_PASSWORD', 'PHONE_VERIFICATION'] &&
+        ((data.employmentCategory == 'REGULAR_EMPLOYEE' && data.authMethod == 'EMAIL_PASSWORD') ||
+          (data.employmentCategory == 'CONTRACT_EMPLOYEE' && data.authMethod == 'PHONE_VERIFICATION')) &&
+        data.contractType in ['PERMANENT', 'FIXED_TERM', 'PROBATION', 'CONSULTANT', 'UNSPECIFIED'] &&
+        (!('contractNumber' in data) || (data.contractNumber is string && data.contractNumber.size() <= 80)) &&
+        data.username is string && data.username.size() <= 200 &&
+        (!('referenceEmail' in data) || (data.referenceEmail is string && data.referenceEmail.size() <= 200)) &&
+        (!('referencePhone' in data) || (data.referencePhone is string && data.referencePhone.size() <= 40)) &&
+        (!('normalizedPhone' in data) || (data.normalizedPhone is string && data.normalizedPhone.size() <= 24)) &&
+        (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() >= 32 && data.passwordHash.size() <= 300 && data.passwordHash.matches('^scrypt\\$[a-fA-F0-9]+\\$[a-fA-F0-9]+$'))) &&
+        (!('passwordAlgorithm' in data) || data.passwordAlgorithm == 'scrypt-v1') &&
+        data.passwordSet is bool &&
+        (!('passwordUpdatedAt' in data) || (data.passwordUpdatedAt is string && data.passwordUpdatedAt.size() <= 64)) &&
+        data.mustChangePassword is bool &&
+        data.phoneVerificationStatus in ['NOT_REQUIRED', 'PENDING', 'VERIFIED'] &&
+        (!('phoneVerifiedAt' in data) || (data.phoneVerifiedAt is string && data.phoneVerifiedAt.size() <= 64)) &&
+        (!('phoneVerifiedBy' in data) || (data.phoneVerifiedBy is string && data.phoneVerifiedBy.size() <= 128)) &&
+        data.accountStatus in ['ACTIVE', 'PENDING_VERIFICATION', 'LOCKED', 'DISABLED'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /employee_credentials/{credentialId} {
+      allow get: if isAssignedActiveUser() && isValidId(credentialId) && (
+        isSuperAdmin() || isHrAdmin()
+      );
+      allow list: if isAssignedActiveUser() && (
+        isSuperAdmin() || isHrAdmin()
+      );
+      allow create: if isNotAuditor() &&
+        (isSuperAdmin() || isHrAdmin()) &&
+        isValidId(credentialId) &&
+        isValidEmployeeCredential(incoming()) &&
+        incoming().id == credentialId &&
+        incoming().employeeId == credentialId &&
+        exists(/databases/$(database)/documents/employees/$(credentialId)) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().version == 1 &&
+        (isSuperAdmin() || incoming().roleTemplate != 'SUPER_ADMIN');
+      allow update: if isNotAuditor() &&
+        (isSuperAdmin() || isHrAdmin()) &&
+        isValidId(credentialId) &&
+        isValidEmployeeCredential(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        (isSuperAdmin() || (existing().roleTemplate != 'SUPER_ADMIN' && incoming().roleTemplate != 'SUPER_ADMIN')) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'employeeCode', 'fullNameLo', 'fullNameEn', 'departmentId', 'jobPositionTitle',
+          'linkedUserId', 'roleTemplate', 'employmentCategory', 'authMethod',
+          'contractType', 'contractNumber', 'username', 'referenceEmail',
+          'referencePhone', 'normalizedPhone', 'passwordHash', 'passwordAlgorithm',
+          'passwordSet', 'passwordUpdatedAt', 'mustChangePassword',
+          'phoneVerificationStatus', 'phoneVerifiedAt', 'phoneVerifiedBy',
+          'accountStatus', 'notes', 'updatedAt', 'updatedBy', 'version'
         ]);
       allow delete: if false;
     }

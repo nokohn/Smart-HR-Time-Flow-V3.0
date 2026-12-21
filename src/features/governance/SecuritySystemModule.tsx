@@ -87,6 +87,14 @@ const V31_SECURITY_CONTROLS: SecurityControlItem[] = [
     scope: 'AUTH · RBAC'
   },
   {
+    id: 'hardened-login-guard',
+    titleLo: 'ລະບົບ Login ປ້ອງກັນ Brute-Force, Anti-Bot ແລະ Idle Auto-Lock',
+    titleEn: 'Hardened Login Guard, Anti-Bot Challenge & Idle Auto-Lock',
+    detailLo: 'ລັອກອັດຕະໂນມັດເມື່ອປ້ອນຜິດຊ້ຳ (Zero-Enumeration), ຕັ້ງ Session ແບບປິດແທັບລ້າງອັດຕະໂນມັດ, ບັງຄັບ Idle Timeout ຈາກ system_settings ແລະ ບັນທຶກ Audit ທຸກການເຂົ້າລະບົບ.',
+    detailEn: 'Zero-enumeration progressive lockout, HMAC anti-bot challenge, strict tab-only session default, live system_settings idle auto-lock, and immutable login audit trail.',
+    scope: 'LOGIN · SESSION'
+  },
+  {
     id: 'ssrf-gateway-allowlist',
     titleLo: 'ປ້ອງກັນ SSRF ສຳລັບເຄື່ອງສະແກນ ZKTeco',
     titleEn: 'Biometric Gateway SSRF Allowlist',

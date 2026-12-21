@@ -429,7 +429,12 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
     }
   }
 
-  if (!decoded.email_verified) {
+  const isPhoneAuthVerified =
+    decoded.firebase?.sign_in_provider === 'phone' &&
+    typeof decoded.phone_number === 'string' &&
+    decoded.phone_number.trim().length >= 8;
+
+  if (!decoded.email_verified && !isPhoneAuthVerified) {
     recordSecurityEvent({
       correlationId: req.correlationId,
       category: 'AUTH',

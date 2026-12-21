@@ -1344,6 +1344,83 @@
         "createdBy",
         "version"
       ]
+    },
+    "EmployeeCredential": {
+      "title": "EmployeeCredential",
+      "description": "Employee-registry-linked system login credentials: Email + hashed password for Regular Staff and Phone Verification for Contract Staff",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "organizationId": { "type": "string", "enum": ["LHSE"] },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 128 },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "fullNameLo": { "type": "string", "maxLength": 200 },
+        "fullNameEn": { "type": "string", "maxLength": 200 },
+        "jobPositionTitle": { "type": "string", "maxLength": 200 },
+        "linkedUserId": { "type": "string", "maxLength": 128 },
+        "roleTemplate": {
+          "type": "string",
+          "enum": [
+            "SUPER_ADMIN",
+            "HR_ADMIN",
+            "DEPARTMENT_ADMIN",
+            "PAYROLL_ADMIN",
+            "DOCUMENT_ADMIN",
+            "PROCUREMENT_ADMIN",
+            "CONTRACT_ADMIN",
+            "ASSET_ADMIN",
+            "FLEET_ADMIN",
+            "FINANCE_REVIEWER",
+            "EXECUTIVE_USER",
+            "AUDITOR",
+            "EMPLOYEE_USER"
+          ]
+        },
+        "employmentCategory": { "type": "string", "enum": ["REGULAR_EMPLOYEE", "CONTRACT_EMPLOYEE"] },
+        "authMethod": { "type": "string", "enum": ["EMAIL_PASSWORD", "PHONE_VERIFICATION"] },
+        "contractType": { "type": "string", "enum": ["PERMANENT", "FIXED_TERM", "PROBATION", "CONSULTANT", "UNSPECIFIED"] },
+        "contractNumber": { "type": "string", "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 200 },
+        "referenceEmail": { "type": "string", "maxLength": 200 },
+        "referencePhone": { "type": "string", "maxLength": 40 },
+        "normalizedPhone": { "type": "string", "maxLength": 24 },
+        "passwordHash": { "type": "string", "maxLength": 300 },
+        "passwordAlgorithm": { "type": "string", "enum": ["scrypt-v1"] },
+        "passwordSet": { "type": "boolean" },
+        "passwordUpdatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "mustChangePassword": { "type": "boolean" },
+        "phoneVerificationStatus": { "type": "string", "enum": ["NOT_REQUIRED", "PENDING", "VERIFIED"] },
+        "phoneVerifiedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "phoneVerifiedBy": { "type": "string", "maxLength": 128 },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "PENDING_VERIFICATION", "LOCKED", "DISABLED"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": [
+        "id",
+        "organizationId",
+        "departmentId",
+        "employeeId",
+        "employeeCode",
+        "fullNameLo",
+        "roleTemplate",
+        "employmentCategory",
+        "authMethod",
+        "contractType",
+        "username",
+        "passwordSet",
+        "mustChangePassword",
+        "phoneVerificationStatus",
+        "accountStatus",
+        "createdAt",
+        "createdBy",
+        "version"
+      ]
     }
   },
   "firestore": {
@@ -1554,6 +1631,10 @@
     "/employee_access_permissions/{permissionId}": {
       "schema": { "$ref": "#/entities/EmployeeAccessPermission" },
       "description": "Employee-registry-backed access tier (USER vs ADMIN), role template, and HR verification governance records"
+    },
+    "/employee_credentials/{credentialId}": {
+      "schema": { "$ref": "#/entities/EmployeeCredential" },
+      "description": "Employee-registry-linked username, scrypt password hash, and contract-staff phone verification records"
     }
   }
 }

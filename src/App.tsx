@@ -1,21 +1,23 @@
 import React, { Suspense } from 'react';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { onAuthStateChanged, sendEmailVerification, signOut } from 'firebase/auth';
 import { doc, limit, onSnapshot, where } from 'firebase/firestore';
 import { useTranslation } from 'react-i18next';
 import { auth, db, testFirestoreConnection } from './firebase';
 import {
+  apiFetch,
   buildDeptConstraints,
   endUserAccessSession,
   ensureUserProfileAndSeedOrg,
   formatDepartmentCode,
+  parseClientDeviceMeta,
   recordUserAccessLogin,
   subscribeScopedCollection,
   updateScopedDoc,
   writeAuditLog
 } from './services/firestoreService';
 import { AppShell } from './layouts/AppShell';
-import { LoginPage } from './features/auth/LoginPage';
-import { Button, ErrorState, LoadingSkeleton } from './components/ui';
+import { LoginPage, type LoginSessionNotice } from './features/auth/LoginPage';
+import { Button, ErrorState, LoadingSkeleton, Modal } from './components/ui';
 import { computeDepartmentHeadcounts, normalizeDepartmentKey } from './utils/departmentScope';
 import {
   clearSmartNoticeFeed,
@@ -37,6 +39,7 @@ import type {
   DocumentRecord,
   EmployeeAccessPermissionRecord,
   EmployeeAppointment,
+  EmployeeCredentialRecord,
   EmployeeKpiTargetRecord,
   EmployeePersonalProfileRecord,
   EmployeeRecord,
@@ -198,11 +201,18 @@ export default function App() {
   const [systemSettings, setSystemSettings] = React.useState<SystemSettingRecord[]>([]);
   const [userAccessLogs, setUserAccessLogs] = React.useState<UserAccessLogRecord[]>([]);
   const [accessPermissions, setAccessPermissions] = React.useState<EmployeeAccessPermissionRecord[]>([]);
+  const [employeeCredentials, setEmployeeCredentials] = React.useState<EmployeeCredentialRecord[]>([]);
   const [currentSessionId, setCurrentSessionId] = React.useState<string | null>(null);
   const activeSessionRef = React.useRef<{ uid: string; sessionId: string } | null>(null);
   const baselineTokenVersionRef = React.useRef<number | null>(null);
   const authSeqRef = React.useRef<number>(0);
   const [sessionRevokedReason, setSessionRevokedReason] = React.useState<'REVOKED' | 'TOKEN_ROTATED' | null>(null);
+  const [unverifiedUserEmail, setUnverifiedUserEmail] = React.useState<string | null>(null);
+  const [loginSessionNotice, setLoginSessionNotice] = React.useState<LoginSessionNotice>(null);
+  const [serverSessionTimeoutMin, setServerSessionTimeoutMin] = React.useState<number>(60);
+  const [idleWarningSeconds, setIdleWarningSeconds] = React.useState<number | null>(null);
+  const lastActivityAtRef = React.useRef<number>(Date.now());
+  const idleExpiryTriggeredRef = React.useRef<boolean>(false);
   const [deptHeadcounts, setDeptHeadcounts] = React.useState<Record<string, number>>({});
 
   React.useEffect(() => {
@@ -359,25 +369,33 @@ export default function App() {
       if (!fbUser) {
         baselineTokenVersionRef.current = null;
         setSessionRevokedReason(null);
+        setUnverifiedUserEmail(null);
+        setIdleWarningSeconds(null);
         setProfile(null);
         setAuthError(null);
         clearSmartNoticeFeed();
         setAuthReady(true);
         return;
       }
-      if (!fbUser.emailVerified) {
+      const isPhoneVerified =
+        Boolean(fbUser.phoneNumber) &&
+        fbUser.providerData.some((p) => p.providerId === 'phone');
+      if (!fbUser.emailVerified && !isPhoneVerified) {
         baselineTokenVersionRef.current = null;
         setSessionRevokedReason(null);
+        setUnverifiedUserEmail(fbUser.email || null);
+        setIdleWarningSeconds(null);
         setProfile(null);
         clearSmartNoticeFeed();
         setAuthError(
           i18n.language === 'en'
-            ? 'Verified Google email is required to access LHSE Enterprise System.'
-            : 'ຕ້ອງໃຊ້ບັນຊີອີເມວ Google ທີ່ຢືນຢັນແລ້ວ ເພື່ອເຂົ້າໃຊ້ງານລະບົບອົງກອນ.'
+            ? 'Verified email or verified phone number is required to access LHSE Enterprise System.'
+            : 'ຕ້ອງໃຊ້ບັນຊີອີເມວ ຫຼື ເບີໂທລະສັບທີ່ຢືນຢັນແລ້ວ ເພື່ອເຂົ້າໃຊ້ງານລະບົບອົງກອນ.'
         );
         setAuthReady(true);
         return;
       }
+      setUnverifiedUserEmail(null);
       try {
         const conn = await testFirestoreConnection();
         if (seq !== authSeqRef.current) return;
@@ -406,10 +424,31 @@ export default function App() {
         if (seq !== authSeqRef.current) return;
         baselineTokenVersionRef.current = loadedProfile.tokenVersion || 1;
         setSessionRevokedReason(null);
+        setLoginSessionNotice(null);
+        lastActivityAtRef.current = Date.now();
+        idleExpiryTriggeredRef.current = false;
         setProfile(loadedProfile);
         const isCross = ['SUPER_ADMIN', 'HR_ADMIN', 'EXECUTIVE_USER', 'AUDITOR'].includes(loadedProfile.roleTemplate);
         setSelectedDepartment(isCross ? 'ALL' : loadedProfile.departmentId);
         setAuthError(null);
+
+        // Server-side zero-trust session handshake: clears lockout buckets, syncs policy & records AUTH_SESSION_VERIFIED
+        void apiFetch<{
+          verified?: boolean;
+          policy?: { sessionTimeoutMinutes?: number };
+        }>('/api/v1/auth/verify-session', loadedProfile, {
+          method: 'POST',
+          body: JSON.stringify({})
+        })
+          .then((res) => {
+            const timeout = Number(res?.policy?.sessionTimeoutMinutes);
+            if (Number.isFinite(timeout) && timeout >= 15 && timeout <= 1440) {
+              setServerSessionTimeoutMin(Math.round(timeout));
+            }
+          })
+          .catch(() => {
+            // Non-blocking: live Firestore system_settings subscription also governs timeout
+          });
       } catch (err) {
         if (seq !== authSeqRef.current) return;
         setProfile(null);
@@ -501,7 +540,7 @@ export default function App() {
     }
   }, [profile?.departmentId, profile?.roleTemplate, selectedDepartment]);
 
-  // Record a single User Access session upon verified active sign-in (quota-efficient: 1 write per login)
+  // Record a single User Access session + immutable Audit Log entry upon verified active sign-in
   React.useEffect(() => {
     if (!profile || profile.status !== 'ACTIVE' || sessionRevokedReason) {
       activeSessionRef.current = null;
@@ -516,6 +555,16 @@ export default function App() {
         if (cancelled) return;
         activeSessionRef.current = { uid: profile.uid, sessionId };
         setCurrentSessionId(sessionId);
+        const dev = parseClientDeviceMeta();
+        const provider = auth.currentUser?.providerData?.[0]?.providerId || 'firebase';
+        void writeAuditLog(
+          profile,
+          'AUTH_LOGIN_SUCCESS',
+          'SESSION',
+          sessionId,
+          'SUCCESS',
+          `${profile.email || profile.uid} signed in via ${provider} (${dev.browser} / ${dev.platform})`
+        ).catch(() => {});
       })
       .catch(() => {
         if (!cancelled) {
@@ -526,6 +575,78 @@ export default function App() {
       cancelled = true;
     };
   }, [profile?.uid, profile?.status, sessionRevokedReason]);
+
+  // Enforce live idle session timeout configured in system_settings (SESSION_TIMEOUT_MINUTES)
+  const effectiveSessionTimeoutMin = React.useMemo(() => {
+    const setting = systemSettings.find((s) => s.key === 'SESSION_TIMEOUT_MINUTES');
+    const parsed = Number(setting?.value);
+    if (Number.isFinite(parsed) && parsed >= 15 && parsed <= 1440) {
+      return Math.round(parsed);
+    }
+    return serverSessionTimeoutMin;
+  }, [systemSettings, serverSessionTimeoutMin]);
+
+  React.useEffect(() => {
+    if (!profile || profile.status !== 'ACTIVE' || sessionRevokedReason) {
+      setIdleWarningSeconds(null);
+      return;
+    }
+    lastActivityAtRef.current = Date.now();
+    idleExpiryTriggeredRef.current = false;
+
+    const markActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityAtRef.current >= 10_000) {
+        lastActivityAtRef.current = now;
+      }
+      setIdleWarningSeconds((prev) => (prev !== null ? null : prev));
+    };
+
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'wheel'];
+    events.forEach((ev) => window.addEventListener(ev, markActivity, { passive: true }));
+
+    const interval = window.setInterval(() => {
+      const timeoutMs = effectiveSessionTimeoutMin * 60_000;
+      const remainingMs = timeoutMs - (Date.now() - lastActivityAtRef.current);
+
+      if (remainingMs <= 0) {
+        if (idleExpiryTriggeredRef.current) return;
+        idleExpiryTriggeredRef.current = true;
+        setIdleWarningSeconds(null);
+        const activeSessId = activeSessionRef.current?.sessionId;
+        void (async () => {
+          if (activeSessId) {
+            await endUserAccessSession(activeSessId).catch(() => {});
+            activeSessionRef.current = null;
+            setCurrentSessionId(null);
+          }
+          await writeAuditLog(
+            profile,
+            'SESSION_IDLE_TIMEOUT',
+            'SESSION',
+            activeSessId || profile.uid,
+            'SUCCESS',
+            `Auto-signed out after ${effectiveSessionTimeoutMin}m inactivity policy`
+          ).catch(() => {});
+          setLoginSessionNotice('IDLE_TIMEOUT');
+          clearAllEnterpriseState();
+          await signOut(auth).catch(() => {});
+        })();
+        return;
+      }
+
+      if (remainingMs <= 120_000) {
+        setIdleWarningSeconds(Math.max(1, Math.ceil(remainingMs / 1000)));
+      } else {
+        setIdleWarningSeconds((prev) => (prev !== null ? null : prev));
+      }
+    }, 5_000);
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, markActivity));
+      window.clearInterval(interval);
+    };
+  }, [profile, sessionRevokedReason, effectiveSessionTimeoutMin]);
 
   // Immediately clear all sensitive in-memory enterprise data on sign-out, account suspension, or session revocation
   const clearAllEnterpriseState = React.useCallback(() => {
@@ -573,6 +694,8 @@ export default function App() {
     setIntegrationEvents([]);
     setSystemSettings([]);
     setUserAccessLogs([]);
+    setAccessPermissions([]);
+    setEmployeeCredentials([]);
     setPersonalProfiles([]);
     setDeptHeadcounts({});
     setFocusedRegistryTarget(null);
@@ -759,8 +882,17 @@ export default function App() {
     if (isHr) {
       unsubs.push(subscribeScopedCollection<ImportJobRecord>('import_jobs', orgScope, setImportJobs));
       unsubs.push(subscribeScopedCollection<UserProfile>('users', orgScope, setUsers));
+      unsubs.push(
+        subscribeScopedCollection<EmployeeCredentialRecord>(
+          'employee_credentials',
+          orgScope,
+          setEmployeeCredentials,
+          () => setEmployeeCredentials([])
+        )
+      );
     } else {
       unsubs.push(subscribeScopedCollection<UserProfile>('users', [where('uid', '==', profile.uid)], setUsers));
+      setEmployeeCredentials([]);
     }
 
     if (isHr || profile.roleTemplate === 'AUDITOR') {
@@ -836,7 +968,7 @@ export default function App() {
     setActiveHrmSub('employees');
   };
 
-  const handleSignOut = async () => {
+  const handleSignOut = async (notice: LoginSessionNotice = null) => {
     const activeSessId = activeSessionRef.current?.sessionId;
     if (activeSessId) {
       await endUserAccessSession(activeSessId).catch(() => {});
@@ -846,7 +978,33 @@ export default function App() {
     if (profile) {
       await writeAuditLog(profile, 'AUTH_SIGNOUT', 'SESSION', profile.uid, 'SUCCESS', profile.email).catch(() => {});
     }
+    setIdleWarningSeconds(null);
+    if (notice) {
+      setLoginSessionNotice(notice);
+    }
     clearAllEnterpriseState();
+    await signOut(auth);
+  };
+
+  const handleExtendSession = async () => {
+    lastActivityAtRef.current = Date.now();
+    setIdleWarningSeconds(null);
+    try {
+      await auth.currentUser?.getIdToken(true);
+    } catch {
+      // ignore refresh errors; next API call will re-validate
+    }
+  };
+
+  const handleResendVerificationEmail = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    await sendEmailVerification(user);
+  };
+
+  const handleSignOutUnverified = async () => {
+    setUnverifiedUserEmail(null);
+    setAuthError(null);
     await signOut(auth);
   };
 
@@ -859,7 +1017,19 @@ export default function App() {
   }
 
   if (!profile) {
-    return <LoginPage lang={lang} onToggleLang={toggleLanguage} theme={theme} onToggleTheme={toggleTheme} errorMsg={authError} />;
+    return (
+      <LoginPage
+        lang={lang}
+        onToggleLang={toggleLanguage}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        errorMsg={authError}
+        sessionNotice={loginSessionNotice}
+        unverifiedUserEmail={unverifiedUserEmail}
+        onResendVerification={unverifiedUserEmail ? handleResendVerificationEmail : undefined}
+        onSignOutUnverified={unverifiedUserEmail ? handleSignOutUnverified : undefined}
+      />
+    );
   }
 
   if (sessionRevokedReason) {
@@ -886,7 +1056,10 @@ export default function App() {
                 : 'Your active session was revoked by a system administrator. Please sign out and sign in again.'
             }
           />
-          <Button variant="outline" onClick={handleSignOut}>
+          <Button
+            variant="outline"
+            onClick={() => void handleSignOut(sessionRevokedReason === 'TOKEN_ROTATED' ? 'TOKEN_ROTATED' : 'REVOKED')}
+          >
             {t('auth.signOut')}
           </Button>
         </div>
@@ -914,7 +1087,7 @@ export default function App() {
             }
             message={t('auth.disabledNotice')}
           />
-          <Button variant="outline" onClick={handleSignOut}>
+          <Button variant="outline" onClick={() => void handleSignOut(null)}>
             {t('auth.signOut')}
           </Button>
         </div>
@@ -964,7 +1137,7 @@ export default function App() {
       onToggleTheme={toggleTheme}
       notifications={notifications}
       onMarkNotificationRead={(id) => void updateScopedDoc('notifications', id, { isRead: true })}
-      onSignOut={handleSignOut}
+      onSignOut={() => void handleSignOut(null)}
     >
       {profile.departmentId === 'UNASSIGNED' && (
         <div className="mb-4 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-4 py-3 text-xs text-amber-900 dark:text-amber-100 flex flex-wrap items-center justify-between gap-2">
@@ -1162,6 +1335,11 @@ export default function App() {
             lang={lang}
             units={units}
             users={users}
+            employees={employees}
+            employmentContracts={employmentContracts}
+            personalProfiles={personalProfiles}
+            accessPermissions={accessPermissions}
+            employeeCredentials={employeeCredentials}
             auditLogs={auditLogs}
             integrationEvents={integrationEvents}
             systemSettings={systemSettings}
@@ -1290,6 +1468,42 @@ export default function App() {
         )}
       </Suspense>
       </AppShell>
+
+      <Modal
+        open={idleWarningSeconds !== null}
+        title={
+          lang === 'lo'
+            ? 'ແຈ້ງເຕືອນ Session ກຳລັງຈະໝົດອາຍຸ'
+            : 'Session Expiring Due to Inactivity'
+        }
+        onClose={() => void handleExtendSession()}
+      >
+        <div className="space-y-4 text-sm text-slate-700 dark:text-slate-300">
+          <p>
+            {lang === 'lo'
+              ? `ລະບົບຈະອອກຈາກການເຊື່ອມຕໍ່ອັດຕະໂນມັດຕາມນະໂຍບາຍຄວາມປອດໄພ (${effectiveSessionTimeoutMin} ນາທີ) ຫາກບໍ່ມີການເຄື່ອນໄຫວ.`
+              : `Your session will automatically sign out under LHSE inactivity policy (${effectiveSessionTimeoutMin} min) to protect enterprise data.`}
+          </p>
+          <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center justify-between text-xs font-semibold text-amber-900 dark:text-amber-200">
+            <span>{lang === 'lo' ? 'ເວລາຄົງເຫຼືອ:' : 'Time remaining:'}</span>
+            <span className="font-mono-tabular text-base">
+              {idleWarningSeconds !== null
+                ? `${String(Math.floor(idleWarningSeconds / 60)).padStart(2, '0')}:${String(
+                    idleWarningSeconds % 60
+                  ).padStart(2, '0')}`
+                : '00:00'}
+            </span>
+          </div>
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => void handleSignOut('IDLE_TIMEOUT')}>
+              {t('auth.signOut')}
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => void handleExtendSession()}>
+              {lang === 'lo' ? 'ສືບຕໍ່ການໃຊ້ງານ' : 'Continue Session'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </>
   );
 }
