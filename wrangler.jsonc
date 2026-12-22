@@ -1,6 +1,7 @@
 {
   "name": "smart-hr-time-flow-v3-0",
   "main": "dist-worker/worker.mjs",
+  "no_bundle": true,
   "compatibility_date": "2026-01-01",
   "compatibility_flags": [
     "nodejs_compat"
