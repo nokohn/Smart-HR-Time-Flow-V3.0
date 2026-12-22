@@ -1,8 +1,27 @@
 {
   "name": "smart-hr-time-flow-v3-0",
+  "main": "worker.ts",
   "compatibility_date": "2026-01-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "alias": {
+    "@aws-sdk/client-s3": "./server/security/workerModuleStub.ts",
+    "vite": "./server/security/workerModuleStub.ts",
+    "dotenv/config": "./server/security/workerModuleStub.ts"
+  },
+  "vars": {
+    "NODE_ENV": "production",
+    "TRUST_PROXY_HOPS": "1",
+    "LHSE_ENABLE_ADMIN_REVOCATION_CHECK": "false",
+    "LHSE_STRUCTURED_SECURITY_LOGS": "true"
   }
 }

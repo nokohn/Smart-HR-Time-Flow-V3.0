@@ -76,6 +76,7 @@ import {
   recordFailedLoginAttempt,
   verifyStepUpChallenge
 } from '../../security/authLoginGuard.ts';
+import { createWorkerSafeRateLimitStore } from '../../security/lazyRateLimitStore.ts';
 
 export const apiV1Router = express.Router();
 
@@ -102,6 +103,7 @@ const authenticatedRateLimitKey = (req: Request): string => {
 const qrVerifyLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 30,
+  store: createWorkerSafeRateLimitStore(),
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: authenticatedRateLimitKey,
@@ -115,6 +117,7 @@ const qrVerifyLimiter = rateLimit({
 const exportLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 20,
+  store: createWorkerSafeRateLimitStore(),
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: authenticatedRateLimitKey,
@@ -204,6 +207,7 @@ apiV1Router.get('/ready', (_req: Request, res: Response) => {
 const authPreCheckLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 25,
+  store: createWorkerSafeRateLimitStore(),
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req: Request) => ipKeyGenerator(req.ip || req.socket?.remoteAddress || '127.0.0.1'),
@@ -276,6 +280,7 @@ apiV1Router.use(asyncHandler(authenticate));
 const authSessionLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 30,
+  store: createWorkerSafeRateLimitStore(),
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: authenticatedRateLimitKey,
@@ -2018,6 +2023,7 @@ apiV1Router.post(
 const credentialAdminLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 30,
+  store: createWorkerSafeRateLimitStore(),
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: authenticatedRateLimitKey,

@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
@@ -7,6 +6,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { apiV1Router } from './server/api/v1/routes.ts';
+import { createWorkerSafeRateLimitStore } from './server/security/lazyRateLimitStore.ts';
 import { recordSecurityEvent } from './server/security/securityAuditTrail.ts';
 
 const PORT = (() => {
@@ -227,6 +227,7 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
     const apiLimiter = rateLimit({
       windowMs: 60 * 1000,
       max: 120,
+      store: createWorkerSafeRateLimitStore(),
       standardHeaders: true,
       legacyHeaders: false,
       validate: {
@@ -275,6 +276,8 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
 }
 
 async function startServer() {
+  const dotenvSpecifier = 'dotenv/config';
+  await import(dotenvSpecifier);
   const isProduction = process.env.NODE_ENV === 'production';
   if (isProduction) {
     const appOrigin = resolvePrimaryAppOrigin();
@@ -287,7 +290,8 @@ async function startServer() {
 
   if (!isProduction) {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
-    const { createServer: createViteServer } = await import('vite');
+    const viteSpecifier = 'vite';
+    const { createServer: createViteServer } = (await import(viteSpecifier)) as typeof import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -322,7 +326,9 @@ async function startServer() {
 
 const isMainEntry =
   !process.env.VITEST &&
-  process.argv[1] &&
+  Array.isArray(process.argv) &&
+  Boolean(process.argv[1]) &&
+  typeof import.meta.url === 'string' &&
   pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 
 if (isMainEntry) {

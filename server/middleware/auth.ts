@@ -1,11 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import type { MainModuleId, PermissionAction, RoleTemplate } from '../../src/types/enterprise.ts';
 import { ROLE_MODULE_MATRIX, ROLE_ACTION_MATRIX } from '../../src/types/rbac.ts';
 import { recordSecurityEvent } from '../security/securityAuditTrail.ts';
+import {
+  verifyFirebaseIdTokenWithJwks,
+  type VerifiedFirebaseIdToken
+} from '../security/firebaseJwtVerifier.ts';
+
+export type DecodedIdToken = VerifiedFirebaseIdToken;
 
 export { ROLE_MODULE_MATRIX, ROLE_ACTION_MATRIX };
 
@@ -32,6 +36,15 @@ try {
   firebaseProjectId = '';
 }
 
+export function configureServerFirebaseConfig(projectId: string, databaseId?: string): void {
+  if (projectId && projectId !== 'remixed-project-id') {
+    firebaseProjectId = String(projectId).trim();
+  }
+  if (databaseId && databaseId !== 'remixed-firestore-database-id') {
+    firestoreDatabaseId = String(databaseId).trim();
+  }
+}
+
 export function getServerFirebaseConfig(): { projectId: string; databaseId: string } {
   return {
     projectId: firebaseProjectId,
@@ -39,10 +52,35 @@ export function getServerFirebaseConfig(): { projectId: string; databaseId: stri
   };
 }
 
-function getFirebaseAdminAuth() {
-  if (!firebaseProjectId) return null;
-  const app = getApps().length ? getApp() : initializeApp({ projectId: firebaseProjectId });
-  return getAuth(app);
+async function verifyIdTokenWithAdminSdk(idToken: string, checkRevoked: boolean): Promise<DecodedIdToken> {
+  if (!firebaseProjectId) {
+    throw Object.assign(new Error('NOT_CONFIGURED: Firebase projectId unavailable'), {
+      code: 'NOT_CONFIGURED'
+    });
+  }
+  const isWorkersRuntime =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.userAgent === 'string' &&
+    navigator.userAgent.includes('Cloudflare-Workers');
+  if (isWorkersRuntime) {
+    throw Object.assign(new Error('Admin SDK revocation lookup unavailable in Cloudflare Workers'), {
+      code: 'REVOCATION_CHECK_UNAVAILABLE'
+    });
+  }
+  const adminAppSpecifier = 'firebase-admin/app';
+  const adminAuthSpecifier = 'firebase-admin/auth';
+  const adminAppMod = (await import(adminAppSpecifier)) as {
+    getApps: () => unknown[];
+    getApp: () => unknown;
+    initializeApp: (opts: { projectId: string }) => unknown;
+  };
+  const adminAuthMod = (await import(adminAuthSpecifier)) as {
+    getAuth: (app: unknown) => { verifyIdToken: (t: string, c?: boolean) => Promise<DecodedIdToken> };
+  };
+  const app = adminAppMod.getApps().length
+    ? adminAppMod.getApp()
+    : adminAppMod.initializeApp({ projectId: firebaseProjectId });
+  return adminAuthMod.getAuth(app).verifyIdToken(idToken, checkRevoked);
 }
 
 export type AccountStatus = 'ACTIVE' | 'DISABLED' | 'SUSPENDED' | 'INVITED';
@@ -362,12 +400,13 @@ export async function authenticate(req: AuthenticatedRequest, res: Response, nex
     if (customTokenVerifier && isTestRuntime()) {
       decoded = await customTokenVerifier(idToken, checkRevoked);
     } else {
-      const adminAuth = getFirebaseAdminAuth();
-      if (!adminAuth) {
+      if (!firebaseProjectId) {
         res.status(503).json({ error: 'NOT_CONFIGURED: Firebase projectId unavailable', code: 'NOT_CONFIGURED' });
         return;
       }
-      decoded = await adminAuth.verifyIdToken(idToken, checkRevoked);
+      decoded = checkRevoked
+        ? await verifyIdTokenWithAdminSdk(idToken, true)
+        : await verifyFirebaseIdTokenWithJwks(idToken, firebaseProjectId);
     }
   } catch (err) {
     const errCode = (err as { code?: string } | null)?.code || '';

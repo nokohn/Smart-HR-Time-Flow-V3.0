@@ -55,7 +55,7 @@ export function isAllowedEmploymentTransition(from: EmploymentStatus, to: Employ
  * In production, QR_SESSION_SECRET (>= 32 chars) is mandatory so signatures remain verifiable
  * across restarts and multi-instance deployments. Non-production runtimes use a random dev secret.
  */
-const DEV_EPHEMERAL_QR_SECRET = crypto.randomBytes(32).toString('hex');
+let devEphemeralQrSecret: string | null = null;
 
 export class QrSecretConfigurationError extends Error {
   public readonly code = 'QR_SECRET_NOT_CONFIGURED';
@@ -80,7 +80,10 @@ function resolveQrSigningSecret(): string {
       'QR_SESSION_SECRET (>= 32 characters) must be configured in production before issuing or verifying QR sessions'
     );
   }
-  return DEV_EPHEMERAL_QR_SECRET;
+  if (!devEphemeralQrSecret) {
+    devEphemeralQrSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return devEphemeralQrSecret;
 }
 
 export function signQrPayload(sessionId: string, departmentId: string, nonce: string, expiresAt: string): string {

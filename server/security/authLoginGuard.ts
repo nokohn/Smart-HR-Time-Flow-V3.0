@@ -4,12 +4,15 @@ import { recordSecurityEvent } from './securityAuditTrail.ts';
 
 const scryptAsync = promisify(crypto.scrypt);
 
-const EPHEMERAL_AUTH_GUARD_SECRET = crypto.randomBytes(32).toString('hex');
+let ephemeralAuthGuardSecret: string | null = null;
 
 function getAuthGuardSecret(): string {
   const configured = (process.env.LHSE_AUTH_GUARD_SECRET || process.env.LHSE_QR_SIGNING_SECRET || '').trim();
   if (configured.length >= 16) return configured;
-  return EPHEMERAL_AUTH_GUARD_SECRET;
+  if (!ephemeralAuthGuardSecret) {
+    ephemeralAuthGuardSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralAuthGuardSecret;
 }
 
 const WINDOW_MS = 15 * 60_000; // 15-minute sliding window
