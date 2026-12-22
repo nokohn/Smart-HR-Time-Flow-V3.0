@@ -52,6 +52,9 @@ import type {
   HrmSubmoduleId,
   ImportJobRecord,
   IntegrationEventRecord,
+  ItEquipmentRecord,
+  ItMaintenanceLogRecord,
+  ItTicketRecord,
   JobPosition,
   KpiEvaluationRecord,
   KpiProgressCheckinRecord,
@@ -60,7 +63,16 @@ import type {
   LeaveBalanceRecord,
   LeaveRequestRecord,
   LeaveTypeRecord,
+  LhseMeetingDelegateRecord,
+  LhseMeetingRecord,
+  LhseMeetingResolutionRecord,
   MainModuleId,
+  MeetingActionItemRecord,
+  MeetingRecord,
+  MeetingRoomRecord,
+  NewYearEventRecord,
+  NewYearGuestRecord,
+  NewYearTaskRecord,
   NotificationRecord,
   OfficeRecord,
   OrganizationalUnit,
@@ -89,6 +101,18 @@ const ExecutiveDashboard = React.lazy(() =>
 );
 const HrmModule = React.lazy(() => import('./features/hrm/HrmModule').then((m) => ({ default: m.HrmModule })));
 const OpsModules = React.lazy(() => import('./features/enterprise/OpsModules').then((m) => ({ default: m.OpsModules })));
+const ItOfficeModule = React.lazy(() =>
+  import('./features/enterprise/ItOfficeModule').then((m) => ({ default: m.ItOfficeModule }))
+);
+const MeetingsModule = React.lazy(() =>
+  import('./features/enterprise/MeetingsModule').then((m) => ({ default: m.MeetingsModule }))
+);
+const LhseMeetingsModule = React.lazy(() =>
+  import('./features/enterprise/LhseMeetingsModule').then((m) => ({ default: m.LhseMeetingsModule }))
+);
+const NewYearEventsModule = React.lazy(() =>
+  import('./features/enterprise/NewYearEventsModule').then((m) => ({ default: m.NewYearEventsModule }))
+);
 const DataImportCenter = React.lazy(() =>
   import('./features/imports/DataImportCenter').then((m) => ({ default: m.DataImportCenter }))
 );
@@ -195,6 +219,18 @@ export default function App() {
   const [assets, setAssets] = React.useState<AssetRecord[]>([]);
   const [vehicles, setVehicles] = React.useState<VehicleRecord[]>([]);
   const [vehicleBookings, setVehicleBookings] = React.useState<VehicleBookingRecord[]>([]);
+  const [itTickets, setItTickets] = React.useState<ItTicketRecord[]>([]);
+  const [itEquipment, setItEquipment] = React.useState<ItEquipmentRecord[]>([]);
+  const [itMaintenanceLogs, setItMaintenanceLogs] = React.useState<ItMaintenanceLogRecord[]>([]);
+  const [meetings, setMeetings] = React.useState<MeetingRecord[]>([]);
+  const [meetingRooms, setMeetingRooms] = React.useState<MeetingRoomRecord[]>([]);
+  const [meetingActionItems, setMeetingActionItems] = React.useState<MeetingActionItemRecord[]>([]);
+  const [lhseMeetings, setLhseMeetings] = React.useState<LhseMeetingRecord[]>([]);
+  const [lhseResolutions, setLhseResolutions] = React.useState<LhseMeetingResolutionRecord[]>([]);
+  const [lhseDelegates, setLhseDelegates] = React.useState<LhseMeetingDelegateRecord[]>([]);
+  const [newYearEvents, setNewYearEvents] = React.useState<NewYearEventRecord[]>([]);
+  const [newYearTasks, setNewYearTasks] = React.useState<NewYearTaskRecord[]>([]);
+  const [newYearGuests, setNewYearGuests] = React.useState<NewYearGuestRecord[]>([]);
   const [notifications, setNotifications] = React.useState<NotificationRecord[]>([]);
   const [users, setUsers] = React.useState<UserProfile[]>([]);
   const [auditLogs, setAuditLogs] = React.useState<AuditLogRecord[]>([]);
@@ -692,6 +728,15 @@ export default function App() {
     setAssets([]);
     setVehicles([]);
     setVehicleBookings([]);
+    setItTickets([]);
+    setItEquipment([]);
+    setItMaintenanceLogs([]);
+    setMeetings([]);
+    setMeetingRooms([]);
+    setMeetingActionItems([]);
+    setNewYearEvents([]);
+    setNewYearTasks([]);
+    setNewYearGuests([]);
     setNotifications([]);
     setUsers([]);
     setAuditLogs([]);
@@ -898,10 +943,24 @@ export default function App() {
   const needsContracts = opsSummaryView || activeModule === 'contracts';
   const needsAssets = opsSummaryView || activeModule === 'assets';
   const needsFleet = opsSummaryView || activeModule === 'fleet';
+  const needsItOffice = opsSummaryView || activeModule === 'it-office';
+  const needsMeetings = opsSummaryView || activeModule === 'meetings';
+  const needsLhseMeetings = opsSummaryView || activeModule === 'lhse-meetings';
+  const needsNewYearEvents = opsSummaryView || activeModule === 'new-year-events';
 
   React.useEffect(() => {
     if (!isAssignedActiveProfile || !profile) return;
-    if (!needsDocuments && !needsProcurement && !needsContracts && !needsAssets && !needsFleet) {
+    if (
+      !needsDocuments &&
+      !needsProcurement &&
+      !needsContracts &&
+      !needsAssets &&
+      !needsFleet &&
+      !needsItOffice &&
+      !needsMeetings &&
+      !needsLhseMeetings &&
+      !needsNewYearEvents
+    ) {
       return;
     }
 
@@ -978,6 +1037,88 @@ export default function App() {
       );
     }
 
+    if (needsItOffice) {
+      unsubs.push(
+        subscribeScopedCollection<ItTicketRecord>(
+          'it_tickets',
+          isCross || ['ASSET_ADMIN', 'FLEET_ADMIN'].includes(profile.roleTemplate)
+            ? [...orgScope, limit(250)]
+            : [...deptScope, limit(200)],
+          setItTickets
+        ),
+        subscribeScopedCollection<ItEquipmentRecord>(
+          'it_equipment',
+          [...orgScope, limit(300)],
+          setItEquipment
+        ),
+        subscribeScopedCollection<ItMaintenanceLogRecord>(
+          'it_maintenance_logs',
+          [...orgScope, limit(200)],
+          setItMaintenanceLogs
+        )
+      );
+    }
+
+    if (needsMeetings) {
+      unsubs.push(
+        subscribeScopedCollection<MeetingRecord>(
+          'meetings',
+          [...orgScope, limit(250)],
+          setMeetings
+        ),
+        subscribeScopedCollection<MeetingRoomRecord>(
+          'meeting_rooms',
+          [...orgScope, limit(100)],
+          setMeetingRooms
+        ),
+        subscribeScopedCollection<MeetingActionItemRecord>(
+          'meeting_action_items',
+          [...orgScope, limit(250)],
+          setMeetingActionItems
+        )
+      );
+    }
+
+    if (needsLhseMeetings) {
+      unsubs.push(
+        subscribeScopedCollection<LhseMeetingRecord>(
+          'lhse_meetings',
+          [...orgScope, limit(250)],
+          setLhseMeetings
+        ),
+        subscribeScopedCollection<LhseMeetingResolutionRecord>(
+          'lhse_meeting_resolutions',
+          [...orgScope, limit(300)],
+          setLhseResolutions
+        ),
+        subscribeScopedCollection<LhseMeetingDelegateRecord>(
+          'lhse_meeting_delegates',
+          [...orgScope, limit(300)],
+          setLhseDelegates
+        )
+      );
+    }
+
+    if (needsNewYearEvents) {
+      unsubs.push(
+        subscribeScopedCollection<NewYearEventRecord>(
+          'new_year_events',
+          [...orgScope, limit(150)],
+          setNewYearEvents
+        ),
+        subscribeScopedCollection<NewYearTaskRecord>(
+          'new_year_tasks',
+          [...orgScope, limit(250)],
+          setNewYearTasks
+        ),
+        subscribeScopedCollection<NewYearGuestRecord>(
+          'new_year_guests',
+          [...orgScope, limit(300)],
+          setNewYearGuests
+        )
+      );
+    }
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -989,7 +1130,11 @@ export default function App() {
     needsProcurement,
     needsContracts,
     needsAssets,
-    needsFleet
+    needsFleet,
+    needsItOffice,
+    needsMeetings,
+    needsLhseMeetings,
+    needsNewYearEvents
   ]);
 
   // 4. Module-demand Governance, Security, Audit & Import subscriptions
@@ -1378,6 +1523,18 @@ export default function App() {
             assets={assets}
             vehicles={vehicles}
             vehicleBookings={vehicleBookings}
+            itTickets={itTickets}
+            itEquipment={itEquipment}
+            itMaintenanceLogs={itMaintenanceLogs}
+            meetings={meetings}
+            meetingRooms={meetingRooms}
+            meetingActionItems={meetingActionItems}
+            lhseMeetings={lhseMeetings}
+            lhseResolutions={lhseResolutions}
+            lhseDelegates={lhseDelegates}
+            newYearEvents={newYearEvents}
+            newYearTasks={newYearTasks}
+            newYearGuests={newYearGuests}
             importJobs={importJobs}
             users={users}
             auditLogs={auditLogs}
@@ -1481,6 +1638,58 @@ export default function App() {
             vehicles={vehicles}
             vehicleBookings={vehicleBookings}
             selectedDepartment={selectedDepartment}
+          />
+        )}
+
+        {activeModule === 'it-office' && (
+          <ItOfficeModule
+            profile={profile}
+            lang={lang}
+            selectedDepartment={selectedDepartment}
+            units={units}
+            employees={employees}
+            itTickets={itTickets}
+            itEquipment={itEquipment}
+            itMaintenanceLogs={itMaintenanceLogs}
+          />
+        )}
+
+        {activeModule === 'meetings' && (
+          <MeetingsModule
+            profile={profile}
+            lang={lang}
+            selectedDepartment={selectedDepartment}
+            units={units}
+            employees={employees}
+            meetings={meetings}
+            meetingRooms={meetingRooms}
+            meetingActionItems={meetingActionItems}
+          />
+        )}
+
+        {activeModule === 'lhse-meetings' && (
+          <LhseMeetingsModule
+            profile={profile}
+            lang={lang}
+            selectedDepartment={selectedDepartment}
+            units={units}
+            employees={employees}
+            lhseMeetings={lhseMeetings}
+            lhseResolutions={lhseResolutions}
+            lhseDelegates={lhseDelegates}
+          />
+        )}
+
+        {activeModule === 'new-year-events' && (
+          <NewYearEventsModule
+            profile={profile}
+            lang={lang}
+            selectedDepartment={selectedDepartment}
+            units={units}
+            employees={employees}
+            newYearEvents={newYearEvents}
+            newYearTasks={newYearTasks}
+            newYearGuests={newYearGuests}
           />
         )}
 

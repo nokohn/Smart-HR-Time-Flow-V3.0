@@ -1,5 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
 import {
   authenticate,
@@ -1092,67 +1092,263 @@ apiV1Router.post('/schedules/calculate', authorizeModule('hrm'), handleScheduleC
 // =========================================================================
 // PAYROLL ENGINE (LHSE NO-OVERTIME POLICY + FIELD-LEVEL AUTHORIZATION)
 // =========================================================================
+export interface AuthoritativePayrollPolicy {
+  id: string;
+  nameLo: string;
+  nameEn: string;
+  status: string;
+  taxRatePercent: number;
+  socialSecurityRatePercent: number;
+  socialSecurityCeilingLak?: number | null;
+  socialSecurityEmployerRatePercent?: number | null;
+  overtimeMultiplier?: number;
+}
+
+type PayrollPolicyLoaderFn = (
+  policyId: string,
+  idToken: string
+) => Promise<{ status: 'FOUND'; policy: AuthoritativePayrollPolicy } | { status: 'NOT_FOUND' } | { status: 'UNAVAILABLE'; reason: string }>;
+
+let customPayrollPolicyLoader: PayrollPolicyLoaderFn | null = null;
+
+export function setPayrollPolicyLoaderTestHook(loader: PayrollPolicyLoaderFn | null): void {
+  if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+    throw new Error('SECURITY_VIOLATION: setPayrollPolicyLoaderTestHook is prohibited outside test runtimes');
+  }
+  customPayrollPolicyLoader = loader;
+}
+
+async function fetchAuthoritativePayrollPolicy(
+  policyId: string,
+  idToken: string
+): Promise<{ status: 'FOUND'; policy: AuthoritativePayrollPolicy } | { status: 'NOT_FOUND' } | { status: 'UNAVAILABLE'; reason: string }> {
+  if (customPayrollPolicyLoader && (process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST))) {
+    return customPayrollPolicyLoader(policyId, idToken);
+  }
+  const cfg = getServerFirebaseConfig();
+  if (!cfg.projectId) {
+    return { status: 'UNAVAILABLE', reason: 'FIREBASE_PROJECT_MISSING' };
+  }
+  const dbId = cfg.databaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(dbId)}/documents/payroll_policies/${encodeURIComponent(policyId)}`;
+  try {
+    const resp = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` }
+    });
+    if (resp.status === 404) return { status: 'NOT_FOUND' };
+    if (!resp.ok) return { status: 'UNAVAILABLE', reason: `FIRESTORE_HTTP_${resp.status}` };
+    const doc = (await resp.json()) as { fields?: Record<string, { stringValue?: string; integerValue?: string; doubleValue?: number }> };
+    const f = doc.fields || {};
+    const readStr = (k: string) => f[k]?.stringValue ?? '';
+    const readNum = (k: string): number | undefined => {
+      const v = f[k];
+      if (!v) return undefined;
+      if (typeof v.doubleValue === 'number') return v.doubleValue;
+      if (typeof v.integerValue === 'string') return Number(v.integerValue);
+      return undefined;
+    };
+    const taxRate = readNum('taxRatePercent');
+    const ssRate = readNum('socialSecurityRatePercent');
+    if (taxRate === undefined || ssRate === undefined) {
+      return { status: 'UNAVAILABLE', reason: 'POLICY_RATES_INCOMPLETE' };
+    }
+    return {
+      status: 'FOUND',
+      policy: {
+        id: policyId,
+        nameLo: readStr('nameLo'),
+        nameEn: readStr('nameEn'),
+        status: readStr('status'),
+        taxRatePercent: taxRate,
+        socialSecurityRatePercent: ssRate,
+        socialSecurityCeilingLak: readNum('socialSecurityCeilingLak') ?? null,
+        socialSecurityEmployerRatePercent: readNum('socialSecurityEmployerRatePercent') ?? null,
+        overtimeMultiplier: readNum('overtimeMultiplier') ?? 0
+      }
+    };
+  } catch (err) {
+    return { status: 'UNAVAILABLE', reason: err instanceof Error ? err.message : 'NETWORK_ERROR' };
+  }
+}
+
+const payrollTaxBracketSchema = z.object({
+  upToLak: z.number().positive().nullable(),
+  ratePercent: z.number().min(0).max(100)
+});
+
 const payrollCalcSchema = z.object({
   departmentId: z.string().min(2).max(64).default('ADM-FIN'),
+  policyId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/).optional(),
   policyApproved: z.boolean().default(true),
   creatorUid: z.string().optional(),
   approverUid: z.string().optional(),
-  baseSalaryLak: z.number().min(0),
-  allowancesLak: z.number().min(0).default(0),
+  baseSalaryLak: z.number().int().min(0),
+  allowancesLak: z.number().int().min(0).default(0),
   approvedOtLak: z.number().min(0).default(0),
-  bonusesLak: z.number().min(0).default(0),
-  deductionsLak: z.number().min(0).default(0),
-  taxRatePercent: z.number().min(0).max(100),
-  socialSecurityRatePercent: z.number().min(0).max(100)
+  bonusesLak: z.number().int().min(0).default(0),
+  deductionsLak: z.number().int().min(0).default(0),
+  taxRatePercent: z.number().min(0).max(100).optional(),
+  socialSecurityRatePercent: z.number().min(0).max(100).optional(),
+  socialSecurityCeilingLak: z.number().int().min(0).nullable().optional(),
+  socialSecurityEmployerRatePercent: z.number().min(0).max(100).nullable().optional(),
+  taxBrackets: z.array(payrollTaxBracketSchema).max(15).optional()
 });
 
-apiV1Router.post('/payroll/calculate', authorizeModule('hrm'), (req: AuthenticatedRequest, res: Response) => {
-  const ctx = req.authContext!;
-  if (ctx.roleTemplate === 'AUDITOR') {
-    res.status(403).json({ error: 'Read-only AUDITOR role cannot execute payroll calculations' });
-    return;
-  }
-  if (!authorizeField('SENSITIVE_SALARY', ctx)) {
-    res.status(403).json({ error: 'Field-level authorization denied: VIEW_SENSITIVE required for payroll engine' });
-    return;
-  }
-  const parsed = payrollCalcSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid payroll calculation input', issues: parsed.error.issues });
-    return;
-  }
-  if (!authorizeDepartment(parsed.data.departmentId, ctx) && !['PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(ctx.roleTemplate)) {
-    res.status(403).json({ error: 'Cross-department payroll calculation denied' });
-    return;
-  }
-  if (parsed.data.approvedOtLak > 0) {
-    recordSecurityEvent({
-      category: 'PAYROLL',
-      action: 'PAYROLL_OT_REJECTED',
-      outcome: 'BLOCKED',
-      actorUid: ctx.uid,
-      departmentId: parsed.data.departmentId,
-      detail: `Rejected non-zero approvedOtLak (${parsed.data.approvedOtLak}) under LHSE No-Overtime Policy`
+apiV1Router.post(
+  '/payroll/calculate',
+  authorizeModule('hrm'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const ctx = req.authContext!;
+    if (ctx.roleTemplate === 'AUDITOR') {
+      res.status(403).json({ error: 'Read-only AUDITOR role cannot execute payroll calculations', code: 'AUDITOR_READ_ONLY' });
+      return;
+    }
+    if (!authorizeField('SENSITIVE_SALARY', ctx)) {
+      res.status(403).json({ error: 'Field-level authorization denied: VIEW_SENSITIVE required for payroll engine', code: 'SENSITIVE_FIELD_DENIED' });
+      return;
+    }
+    const parsed = payrollCalcSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid payroll calculation input', code: 'INVALID_PAYROLL_INPUT', issues: parsed.error.issues });
+      return;
+    }
+    if (!authorizeDepartment(parsed.data.departmentId, ctx) && !['PAYROLL_ADMIN', 'FINANCE_REVIEWER'].includes(ctx.roleTemplate)) {
+      res.status(403).json({ error: 'Cross-department payroll calculation denied', code: 'CROSS_DEPARTMENT_DENIED' });
+      return;
+    }
+    if (parsed.data.approvedOtLak > 0) {
+      recordSecurityEvent({
+        correlationId: (req as Request & { correlationId?: string }).correlationId,
+        category: 'PAYROLL',
+        action: 'PAYROLL_OT_REJECTED',
+        outcome: 'BLOCKED',
+        actorUid: ctx.uid,
+        departmentId: parsed.data.departmentId,
+        detail: `Rejected non-zero approvedOtLak (${parsed.data.approvedOtLak}) under LHSE No-Overtime Policy`
+      });
+      res.status(403).json({
+        error: 'LHSE_NO_OVERTIME_POLICY: Overtime compensation is prohibited in payroll calculations.',
+        code: 'LHSE_NO_OVERTIME_POLICY'
+      });
+      return;
+    }
+
+    // Maker is ALWAYS the authenticated caller — never trust a spoofed creatorUid from the request body
+    const makerUid = ctx.uid;
+    if (parsed.data.creatorUid && parsed.data.creatorUid !== makerUid) {
+      recordSecurityEvent({
+        correlationId: (req as Request & { correlationId?: string }).correlationId,
+        category: 'PAYROLL',
+        action: 'PAYROLL_MAKER_SPOOF_BLOCKED',
+        outcome: 'BLOCKED',
+        actorUid: ctx.uid,
+        departmentId: parsed.data.departmentId,
+        detail: `Blocked payroll calculation with spoofed creatorUid (${parsed.data.creatorUid}) != authenticated caller (${makerUid})`
+      });
+      res.status(403).json({
+        error: 'Maker identity mismatch: creatorUid must match the authenticated user',
+        code: 'MAKER_IDENTITY_MISMATCH'
+      });
+      return;
+    }
+    if (parsed.data.approverUid && parsed.data.approverUid === makerUid) {
+      recordSecurityEvent({
+        correlationId: (req as Request & { correlationId?: string }).correlationId,
+        category: 'PAYROLL',
+        action: 'PAYROLL_SELF_APPROVAL_BLOCKED',
+        outcome: 'BLOCKED',
+        actorUid: ctx.uid,
+        departmentId: parsed.data.departmentId,
+        detail: `Blocked maker-checker self-approval attempt by ${makerUid}`
+      });
+      res.status(403).json({
+        error: 'Maker-checker violation: authenticated creator cannot approve own payroll record',
+        code: 'MAKER_CHECKER_SELF_APPROVAL'
+      });
+      return;
+    }
+
+    let effectiveTaxRate = parsed.data.taxRatePercent;
+    let effectiveSsRate = parsed.data.socialSecurityRatePercent;
+    let effectiveSsCeiling = parsed.data.socialSecurityCeilingLak ?? null;
+    let effectiveEmployerSsRate = parsed.data.socialSecurityEmployerRatePercent ?? null;
+    let authoritativePolicy: AuthoritativePayrollPolicy | null = null;
+    let isPolicyApproved = parsed.data.policyApproved;
+
+    if (parsed.data.policyId) {
+      const loaded = await fetchAuthoritativePayrollPolicy(parsed.data.policyId, ctx.idToken ?? '');
+      if (loaded.status === 'NOT_FOUND') {
+        res.status(404).json({
+          error: `Payroll policy "${parsed.data.policyId}" was not found`,
+          code: 'PAYROLL_POLICY_NOT_FOUND'
+        });
+        return;
+      }
+      if (loaded.status === 'UNAVAILABLE') {
+        res.status(503).json({
+          error: 'Unable to verify authoritative payroll policy right now; calculation denied fail-closed',
+          code: 'PAYROLL_POLICY_UNAVAILABLE'
+        });
+        return;
+      }
+      authoritativePolicy = loaded.policy;
+      if (authoritativePolicy.status !== 'APPROVED') {
+        res.status(403).json({
+          error: `Payroll policy "${authoritativePolicy.id}" has status "${authoritativePolicy.status}" and must be APPROVED before calculation`,
+          code: 'PAYROLL_POLICY_NOT_APPROVED'
+        });
+        return;
+      }
+      if ((authoritativePolicy.overtimeMultiplier ?? 0) !== 0) {
+        res.status(403).json({
+          error: 'LHSE_NO_OVERTIME_POLICY: Payroll policy overtime multiplier must be 0',
+          code: 'LHSE_NO_OVERTIME_POLICY'
+        });
+        return;
+      }
+      // Bind rates strictly from the authoritative approved policy record (ignore client-supplied overrides)
+      effectiveTaxRate = authoritativePolicy.taxRatePercent;
+      effectiveSsRate = authoritativePolicy.socialSecurityRatePercent;
+      effectiveSsCeiling = authoritativePolicy.socialSecurityCeilingLak ?? effectiveSsCeiling;
+      effectiveEmployerSsRate = authoritativePolicy.socialSecurityEmployerRatePercent ?? effectiveEmployerSsRate;
+      isPolicyApproved = true;
+    }
+
+    if (effectiveTaxRate === undefined || effectiveSsRate === undefined) {
+      res.status(400).json({
+        error: 'Both taxRatePercent and socialSecurityRatePercent are required (or specify an APPROVED policyId)',
+        code: 'MISSING_PAYROLL_RATES'
+      });
+      return;
+    }
+
+    const output = calculateDecimalSafePayroll({
+      baseSalaryLak: parsed.data.baseSalaryLak,
+      allowancesLak: parsed.data.allowancesLak,
+      bonusesLak: parsed.data.bonusesLak,
+      deductionsLak: parsed.data.deductionsLak,
+      approvedOtLak: 0,
+      taxRatePercent: effectiveTaxRate,
+      socialSecurityRatePercent: effectiveSsRate,
+      socialSecurityCeilingLak: effectiveSsCeiling,
+      socialSecurityEmployerRatePercent: effectiveEmployerSsRate,
+      taxBrackets: parsed.data.taxBrackets
     });
-    res.status(403).json({
-      error: 'LHSE_NO_OVERTIME_POLICY: Overtime compensation is prohibited in payroll calculations.'
+
+    res.json({
+      ...output,
+      makerUid,
+      policyId: authoritativePolicy?.id ?? parsed.data.policyId ?? null,
+      policyNameLo: authoritativePolicy?.nameLo ?? null,
+      policyNameEn: authoritativePolicy?.nameEn ?? null,
+      appliedTaxRatePercent: effectiveTaxRate,
+      appliedSocialSecurityRatePercent: effectiveSsRate,
+      canFinalize: isPolicyApproved,
+      blockingReason: isPolicyApproved ? null : 'Policy configuration requires HR/Finance approval before finalization'
     });
-    return;
-  }
-  if (parsed.data.creatorUid && parsed.data.approverUid && parsed.data.creatorUid === parsed.data.approverUid) {
-    res.status(403).json({ error: 'Maker-checker violation: creator cannot approve own payroll record' });
-    return;
-  }
-  const output = calculateDecimalSafePayroll({
-    ...parsed.data,
-    approvedOtLak: 0
-  });
-  res.json({
-    ...output,
-    canFinalize: parsed.data.policyApproved,
-    blockingReason: parsed.data.policyApproved ? null : 'Policy configuration requires HR/Finance approval before finalization'
-  });
-});
+  })
+);
 
 // =========================================================================
 // WORKFLOW TRANSITION ENGINE (V3.2 V32-001: SERVER-AUTHORITATIVE RECORD LOOKUP)

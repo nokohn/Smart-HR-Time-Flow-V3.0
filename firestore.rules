@@ -2239,5 +2239,806 @@ service cloud.firestore {
         ]);
       allow delete: if false;
     }
+
+    // =========================================================================
+    // INTERNAL OFFICE IT OPERATIONS (it_tickets, it_equipment, it_maintenance_logs)
+    // =========================================================================
+    function isItManager(deptId) {
+      return isNotAuditor() && (
+        isSuperAdmin() ||
+        isHrAdmin() ||
+        isAssetAdmin() ||
+        isFleetAdmin() ||
+        isDepartmentAdmin(deptId)
+      );
+    }
+
+    function isValidItTicket(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'ticketCode', 'title',
+          'category', 'priority', 'requesterName', 'description', 'status',
+          'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'ticketCode', 'title',
+          'category', 'priority', 'requesterName', 'requesterEmployeeId',
+          'locationRoom', 'deviceTag', 'assignedToName', 'assignedToUid',
+          'description', 'resolutionNotes', 'status', 'createdAt',
+          'updatedAt', 'resolvedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.ticketCode is string && data.ticketCode.size() >= 1 && data.ticketCode.size() <= 48 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.category in [
+          'HARDWARE', 'SOFTWARE', 'NETWORK_WIFI', 'EMAIL_ACCOUNT',
+          'PRINTER_SCANNER', 'BIOMETRIC_ZKTECO', 'ACCESS_SECURITY', 'OTHER'
+        ] &&
+        data.priority in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] &&
+        data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120 &&
+        (!('requesterEmployeeId' in data) || (data.requesterEmployeeId is string && data.requesterEmployeeId.size() <= 64)) &&
+        (!('locationRoom' in data) || (data.locationRoom is string && data.locationRoom.size() <= 80)) &&
+        (!('deviceTag' in data) || (data.deviceTag is string && data.deviceTag.size() <= 60)) &&
+        (!('assignedToName' in data) || (data.assignedToName is string && data.assignedToName.size() <= 120)) &&
+        (!('assignedToUid' in data) || (data.assignedToUid is string && data.assignedToUid.size() <= 128)) &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 1000 &&
+        (!('resolutionNotes' in data) || (data.resolutionNotes is string && data.resolutionNotes.size() <= 1000)) &&
+        data.status in ['OPEN', 'IN_PROGRESS', 'WAITING_PARTS', 'RESOLVED', 'CLOSED'] &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('resolvedAt' in data) || (data.resolvedAt is string && data.resolvedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /it_tickets/{ticketId} {
+      allow get: if isAssignedActiveUser() && isValidId(ticketId) && (
+        existing().createdBy == request.auth.uid ||
+        hasDepartmentScope(existing().departmentId) ||
+        isAssetAdmin() ||
+        isFleetAdmin()
+      );
+      allow list: if canListScopedResource() || (
+        isAssignedActiveUser() && userRecord().roleTemplate in ['ASSET_ADMIN', 'FLEET_ADMIN']
+      );
+      allow create: if isNotAuditor() &&
+        isValidId(ticketId) &&
+        isValidItTicket(incoming()) &&
+        incoming().id == ticketId &&
+        (isItManager(incoming().departmentId) || canWriteInDepartment(incoming().departmentId)) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        incoming().version == 1;
+      allow update: if isItManager(existing().departmentId) &&
+        isValidId(ticketId) &&
+        isValidItTicket(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().ticketCode == existing().ticketCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'assignedToUid', 'assignedToName', 'resolutionNotes', 'resolvedAt', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidItEquipment(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'assetTag', 'deviceName',
+          'deviceType', 'brandModel', 'status', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'assetTag', 'deviceName',
+          'deviceType', 'brandModel', 'serialNumber', 'ipAddress', 'locationRoom',
+          'assignedEmployeeId', 'assignedEmployeeName', 'warrantyExpiryDate',
+          'licenseSeats', 'status', 'notes', 'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.assetTag is string && data.assetTag.size() >= 1 && data.assetTag.size() <= 48 &&
+        data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 140 &&
+        data.deviceType in [
+          'DESKTOP', 'LAPTOP', 'PRINTER', 'ROUTER_SWITCH', 'WIFI_AP',
+          'SERVER_NAS', 'PROJECTOR', 'UPS', 'SOFTWARE_LICENSE', 'BIOMETRIC_TERMINAL'
+        ] &&
+        data.brandModel is string && data.brandModel.size() >= 1 && data.brandModel.size() <= 120 &&
+        (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 80)) &&
+        (!('ipAddress' in data) || (data.ipAddress is string && data.ipAddress.size() <= 48)) &&
+        (!('locationRoom' in data) || (data.locationRoom is string && data.locationRoom.size() <= 80)) &&
+        (!('assignedEmployeeId' in data) || (data.assignedEmployeeId is string && data.assignedEmployeeId.size() <= 64)) &&
+        (!('assignedEmployeeName' in data) || (data.assignedEmployeeName is string && data.assignedEmployeeName.size() <= 120)) &&
+        (!('warrantyExpiryDate' in data) || (data.warrantyExpiryDate is string && data.warrantyExpiryDate.size() <= 32)) &&
+        (!('licenseSeats' in data) || (data.licenseSeats is number && data.licenseSeats >= 0 && data.licenseSeats <= 10000)) &&
+        data.status in ['OPERATIONAL', 'ASSIGNED', 'IN_REPAIR', 'SPARE', 'RETIRED'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /it_equipment/{equipmentId} {
+      allow get: if isAssignedActiveUser() && isValidId(equipmentId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isItManager(incoming().departmentId) &&
+        isValidId(equipmentId) &&
+        isValidItEquipment(incoming()) &&
+        incoming().id == equipmentId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().version == 1;
+      allow update: if isItManager(existing().departmentId) &&
+        isValidId(equipmentId) &&
+        isValidItEquipment(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'assetTag', 'deviceName', 'deviceType', 'brandModel', 'serialNumber',
+          'ipAddress', 'locationRoom', 'assignedEmployeeId', 'assignedEmployeeName',
+          'warrantyExpiryDate', 'licenseSeats', 'status', 'notes', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidItMaintenanceLog(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'taskCode', 'title',
+          'taskType', 'targetSystem', 'scheduledDate', 'performedByName',
+          'downtimeMinutes', 'status', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'taskCode', 'title',
+          'taskType', 'targetSystem', 'scheduledDate', 'completedDate',
+          'performedByName', 'downtimeMinutes', 'status', 'findings',
+          'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.taskCode is string && data.taskCode.size() >= 1 && data.taskCode.size() <= 48 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.taskType in [
+          'NETWORK_CHECK', 'SERVER_BACKUP', 'ANTIVIRUS_PATCH', 'PRINTER_SERVICE',
+          'CCTV_ACCESS', 'ZKTECO_SYNC_CHECK', 'PREVENTIVE_CLEANING'
+        ] &&
+        data.targetSystem is string && data.targetSystem.size() >= 1 && data.targetSystem.size() <= 120 &&
+        data.scheduledDate is string && data.scheduledDate.size() >= 8 && data.scheduledDate.size() <= 32 &&
+        (!('completedDate' in data) || (data.completedDate is string && data.completedDate.size() <= 32)) &&
+        data.performedByName is string && data.performedByName.size() >= 1 && data.performedByName.size() <= 120 &&
+        data.downtimeMinutes is number && data.downtimeMinutes >= 0 && data.downtimeMinutes <= 10080 &&
+        data.status in ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'ISSUE_FOUND'] &&
+        (!('findings' in data) || (data.findings is string && data.findings.size() <= 1000)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /it_maintenance_logs/{logId} {
+      allow get: if isAssignedActiveUser() && isValidId(logId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isItManager(incoming().departmentId) &&
+        isValidId(logId) &&
+        isValidItMaintenanceLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().version == 1;
+      allow update: if isItManager(existing().departmentId) &&
+        isValidId(logId) &&
+        isValidItMaintenanceLog(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().taskCode == existing().taskCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'completedDate', 'findings', 'downtimeMinutes', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // MEETINGS MANAGEMENT (meetings, meeting_rooms, meeting_action_items)
+    // =========================================================================
+    function isOfficeCoordinator(deptId) {
+      return isNotAuditor() && (
+        isSuperAdmin() ||
+        isHrAdmin() ||
+        isDocumentAdmin() ||
+        isAssetAdmin() ||
+        isFleetAdmin() ||
+        isDepartmentAdmin(deptId)
+      );
+    }
+
+    function isValidMeeting(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'meetingCode', 'title',
+          'meetingType', 'meetingDate', 'startTime', 'endTime', 'roomName',
+          'chairpersonName', 'expectedAttendees', 'agendaSummary', 'status',
+          'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'meetingCode', 'title',
+          'meetingType', 'meetingDate', 'startTime', 'endTime', 'roomName',
+          'roomId', 'onlineLink', 'chairpersonName', 'secretaryName',
+          'expectedAttendees', 'agendaSummary', 'minutesSummary', 'status',
+          'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.meetingCode is string && data.meetingCode.size() >= 1 && data.meetingCode.size() <= 48 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.meetingType in ['EXECUTIVE', 'DEPARTMENT', 'COMMITTEE', 'EXTERNAL', 'ONLINE'] &&
+        data.meetingDate is string && data.meetingDate.size() >= 8 && data.meetingDate.size() <= 32 &&
+        data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 16 &&
+        data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 16 &&
+        data.roomName is string && data.roomName.size() >= 1 && data.roomName.size() <= 120 &&
+        (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 64)) &&
+        (!('onlineLink' in data) || (data.onlineLink is string && data.onlineLink.size() <= 240)) &&
+        data.chairpersonName is string && data.chairpersonName.size() >= 1 && data.chairpersonName.size() <= 120 &&
+        (!('secretaryName' in data) || (data.secretaryName is string && data.secretaryName.size() <= 120)) &&
+        data.expectedAttendees is number && data.expectedAttendees >= 1 && data.expectedAttendees <= 500 &&
+        data.agendaSummary is string && data.agendaSummary.size() >= 1 && data.agendaSummary.size() <= 1000 &&
+        (!('minutesSummary' in data) || (data.minutesSummary is string && data.minutesSummary.size() <= 1500)) &&
+        data.status in ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /meetings/{meetingId} {
+      allow get: if isAssignedActiveUser() && isValidId(meetingId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isNotAuditor() &&
+        isValidId(meetingId) &&
+        isValidMeeting(incoming()) &&
+        incoming().id == meetingId &&
+        (isOfficeCoordinator(incoming().departmentId) || canWriteInDepartment(incoming().departmentId)) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'SCHEDULED' &&
+        incoming().version == 1;
+      allow update: if isNotAuditor() &&
+        (isOfficeCoordinator(existing().departmentId) || existing().createdBy == request.auth.uid) &&
+        isValidId(meetingId) &&
+        isValidMeeting(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().meetingCode == existing().meetingCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'minutesSummary', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidMeetingRoom(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'roomCode', 'roomName',
+          'floorLocation', 'capacity', 'status', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'roomCode', 'roomName',
+          'floorLocation', 'capacity', 'equipmentList', 'status', 'notes',
+          'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.roomCode is string && data.roomCode.size() >= 1 && data.roomCode.size() <= 32 &&
+        data.roomName is string && data.roomName.size() >= 1 && data.roomName.size() <= 120 &&
+        data.floorLocation is string && data.floorLocation.size() >= 1 && data.floorLocation.size() <= 80 &&
+        data.capacity is number && data.capacity >= 2 && data.capacity <= 500 &&
+        (!('equipmentList' in data) || (data.equipmentList is string && data.equipmentList.size() <= 300)) &&
+        data.status in ['AVAILABLE', 'IN_USE', 'MAINTENANCE'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /meeting_rooms/{roomId} {
+      allow get: if isAssignedActiveUser() && isValidId(roomId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isOfficeCoordinator(incoming().departmentId) &&
+        isValidId(roomId) &&
+        isValidMeetingRoom(incoming()) &&
+        incoming().id == roomId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().version == 1;
+      allow update: if isOfficeCoordinator(existing().departmentId) &&
+        isValidId(roomId) &&
+        isValidMeetingRoom(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'roomCode', 'roomName', 'floorLocation', 'capacity',
+          'equipmentList', 'status', 'notes', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidMeetingActionItem(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'actionCode', 'meetingId',
+          'meetingTitle', 'title', 'assigneeName', 'dueDate', 'priority',
+          'status', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'actionCode', 'meetingId',
+          'meetingTitle', 'title', 'assigneeName', 'assigneeEmployeeId', 'dueDate',
+          'priority', 'status', 'notes', 'completedDate', 'createdAt', 'updatedAt',
+          'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.actionCode is string && data.actionCode.size() >= 1 && data.actionCode.size() <= 48 &&
+        data.meetingId is string && data.meetingId.size() >= 1 && data.meetingId.size() <= 64 &&
+        data.meetingTitle is string && data.meetingTitle.size() >= 1 && data.meetingTitle.size() <= 180 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.assigneeName is string && data.assigneeName.size() >= 1 && data.assigneeName.size() <= 120 &&
+        (!('assigneeEmployeeId' in data) || (data.assigneeEmployeeId is string && data.assigneeEmployeeId.size() <= 64)) &&
+        data.dueDate is string && data.dueDate.size() >= 8 && data.dueDate.size() <= 32 &&
+        data.priority in ['LOW', 'MEDIUM', 'HIGH'] &&
+        data.status in ['PENDING', 'IN_PROGRESS', 'COMPLETED', 'OVERDUE'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 600)) &&
+        (!('completedDate' in data) || (data.completedDate is string && data.completedDate.size() <= 32)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /meeting_action_items/{actionId} {
+      allow get: if isAssignedActiveUser() && isValidId(actionId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isNotAuditor() &&
+        isValidId(actionId) &&
+        isValidMeetingActionItem(incoming()) &&
+        incoming().id == actionId &&
+        (isOfficeCoordinator(incoming().departmentId) || canWriteInDepartment(incoming().departmentId)) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().version == 1;
+      allow update: if isNotAuditor() &&
+        (isOfficeCoordinator(existing().departmentId) || existing().createdBy == request.auth.uid) &&
+        isValidId(actionId) &&
+        isValidMeetingActionItem(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().actionCode == existing().actionCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'completedDate', 'notes', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // LAO & INTERNATIONAL NEW YEAR EVENTS (new_year_events, new_year_tasks, new_year_guests)
+    // =========================================================================
+    function isValidNewYearEvent(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'eventCode', 'title',
+          'festivalType', 'eventYear', 'eventDate', 'startTime', 'endTime',
+          'venue', 'leadOrganizerName', 'expectedGuests', 'budgetPlannedLak',
+          'budgetActualLak', 'status', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'eventCode', 'title',
+          'festivalType', 'eventYear', 'eventDate', 'startTime', 'endTime',
+          'venue', 'leadOrganizerName', 'leadEmployeeId', 'expectedGuests',
+          'budgetPlannedLak', 'budgetActualLak', 'programHighlights', 'status',
+          'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.eventCode is string && data.eventCode.size() >= 1 && data.eventCode.size() <= 48 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.festivalType in ['LAO_NEW_YEAR', 'INTL_NEW_YEAR'] &&
+        data.eventYear is number && data.eventYear >= 2020 && data.eventYear <= 2100 &&
+        data.eventDate is string && data.eventDate.size() >= 8 && data.eventDate.size() <= 32 &&
+        data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 16 &&
+        data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 16 &&
+        data.venue is string && data.venue.size() >= 1 && data.venue.size() <= 160 &&
+        data.leadOrganizerName is string && data.leadOrganizerName.size() >= 1 && data.leadOrganizerName.size() <= 120 &&
+        (!('leadEmployeeId' in data) || (data.leadEmployeeId is string && data.leadEmployeeId.size() <= 64)) &&
+        data.expectedGuests is number && data.expectedGuests >= 1 && data.expectedGuests <= 5000 &&
+        data.budgetPlannedLak is number && data.budgetPlannedLak >= 0 &&
+        data.budgetActualLak is number && data.budgetActualLak >= 0 &&
+        (!('programHighlights' in data) || (data.programHighlights is string && data.programHighlights.size() <= 1000)) &&
+        data.status in ['PLANNING', 'APPROVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /new_year_events/{eventId} {
+      allow get: if isAssignedActiveUser() && isValidId(eventId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isNotAuditor() &&
+        isValidId(eventId) &&
+        isValidNewYearEvent(incoming()) &&
+        incoming().id == eventId &&
+        (isOfficeCoordinator(incoming().departmentId) || canWriteInDepartment(incoming().departmentId)) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'PLANNING' &&
+        incoming().version == 1;
+      allow update: if isOfficeCoordinator(existing().departmentId) &&
+        isValidId(eventId) &&
+        isValidNewYearEvent(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().eventCode == existing().eventCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'budgetActualLak', 'programHighlights', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidNewYearTask(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'taskCode', 'eventId',
+          'eventTitle', 'festivalType', 'category', 'title', 'assigneeName',
+          'dueDate', 'estimatedCostLak', 'actualCostLak', 'status',
+          'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'taskCode', 'eventId',
+          'eventTitle', 'festivalType', 'category', 'title', 'assigneeName',
+          'assigneeEmployeeId', 'dueDate', 'estimatedCostLak', 'actualCostLak',
+          'status', 'notes', 'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.taskCode is string && data.taskCode.size() >= 1 && data.taskCode.size() <= 48 &&
+        data.eventId is string && data.eventId.size() >= 1 && data.eventId.size() <= 64 &&
+        data.eventTitle is string && data.eventTitle.size() >= 1 && data.eventTitle.size() <= 180 &&
+        data.festivalType in ['LAO_NEW_YEAR', 'INTL_NEW_YEAR'] &&
+        data.category in [
+          'BACI_CEREMONY', 'CATERING_BANQUET', 'STAGE_SOUND',
+          'GIFTS_LUCKY_DRAW', 'INVITATION_DECOR', 'VENUE_SECURITY'
+        ] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.assigneeName is string && data.assigneeName.size() >= 1 && data.assigneeName.size() <= 120 &&
+        (!('assigneeEmployeeId' in data) || (data.assigneeEmployeeId is string && data.assigneeEmployeeId.size() <= 64)) &&
+        data.dueDate is string && data.dueDate.size() >= 8 && data.dueDate.size() <= 32 &&
+        data.estimatedCostLak is number && data.estimatedCostLak >= 0 &&
+        data.actualCostLak is number && data.actualCostLak >= 0 &&
+        data.status in ['PENDING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 600)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /new_year_tasks/{taskId} {
+      allow get: if isAssignedActiveUser() && isValidId(taskId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isNotAuditor() &&
+        isValidId(taskId) &&
+        isValidNewYearTask(incoming()) &&
+        incoming().id == taskId &&
+        (isOfficeCoordinator(incoming().departmentId) || canWriteInDepartment(incoming().departmentId)) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().version == 1;
+      allow update: if isNotAuditor() &&
+        (isOfficeCoordinator(existing().departmentId) || existing().createdBy == request.auth.uid) &&
+        isValidId(taskId) &&
+        isValidNewYearTask(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().taskCode == existing().taskCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'actualCostLak', 'notes', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidNewYearGuest(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'guestCode', 'eventId',
+          'eventTitle', 'festivalType', 'guestName', 'organizationOrDept',
+          'guestType', 'rsvpStatus', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'guestCode', 'eventId',
+          'eventTitle', 'festivalType', 'guestName', 'organizationOrDept',
+          'guestType', 'phone', 'rsvpStatus', 'tableAssignment', 'notes',
+          'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.guestCode is string && data.guestCode.size() >= 1 && data.guestCode.size() <= 48 &&
+        data.eventId is string && data.eventId.size() >= 1 && data.eventId.size() <= 64 &&
+        data.eventTitle is string && data.eventTitle.size() >= 1 && data.eventTitle.size() <= 180 &&
+        data.festivalType in ['LAO_NEW_YEAR', 'INTL_NEW_YEAR'] &&
+        data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 120 &&
+        data.organizationOrDept is string && data.organizationOrDept.size() >= 1 && data.organizationOrDept.size() <= 140 &&
+        data.guestType in ['VIP_EXECUTIVE', 'STAFF', 'PARTNER_ORG', 'RETIRED_SENIOR'] &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        data.rsvpStatus in ['INVITED', 'CONFIRMED', 'ATTENDED', 'DECLINED'] &&
+        (!('tableAssignment' in data) || (data.tableAssignment is string && data.tableAssignment.size() <= 40)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /new_year_guests/{guestId} {
+      allow get: if isAssignedActiveUser() && isValidId(guestId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isNotAuditor() &&
+        isValidId(guestId) &&
+        isValidNewYearGuest(incoming()) &&
+        incoming().id == guestId &&
+        (isOfficeCoordinator(incoming().departmentId) || canWriteInDepartment(incoming().departmentId)) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().rsvpStatus == 'INVITED' &&
+        incoming().version == 1;
+      allow update: if isNotAuditor() &&
+        (isOfficeCoordinator(existing().departmentId) || existing().createdBy == request.auth.uid) &&
+        isValidId(guestId) &&
+        isValidNewYearGuest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().guestCode == existing().guestCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'rsvpStatus', 'tableAssignment', 'notes', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // LHSE CORPORATE GOVERNANCE MEETINGS (lhse_meetings, lhse_meeting_resolutions, lhse_meeting_delegates)
+    // =========================================================================
+    function isValidLhseMeeting(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'sessionCode', 'sessionNumber',
+          'title', 'category', 'meetingDate', 'startTime', 'endTime', 'venue',
+          'chairpersonName', 'quorumRequired', 'quorumPresent', 'agendaOverview',
+          'status', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'sessionCode', 'sessionNumber',
+          'title', 'category', 'meetingDate', 'startTime', 'endTime', 'venue',
+          'chairpersonName', 'secretaryName', 'quorumRequired', 'quorumPresent',
+          'agendaOverview', 'minutesRefNumber', 'minutesSummary', 'status',
+          'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.sessionCode is string && data.sessionCode.size() >= 1 && data.sessionCode.size() <= 32 &&
+        data.sessionNumber is string && data.sessionNumber.size() >= 1 && data.sessionNumber.size() <= 64 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.category in [
+          'BOARD_OF_DIRECTORS', 'EXECUTIVE_COMMITTEE', 'SHAREHOLDER_AGM',
+          'PARTY_COMMITTEE', 'ANNUAL_REVIEW', 'MINISTRY_COORD'
+        ] &&
+        data.meetingDate is string && data.meetingDate.size() >= 8 && data.meetingDate.size() <= 16 &&
+        data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 10 &&
+        data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 10 &&
+        data.venue is string && data.venue.size() >= 1 && data.venue.size() <= 160 &&
+        data.chairpersonName is string && data.chairpersonName.size() >= 1 && data.chairpersonName.size() <= 120 &&
+        (!('secretaryName' in data) || (data.secretaryName is string && data.secretaryName.size() <= 120)) &&
+        data.quorumRequired is number && data.quorumRequired >= 1 && data.quorumRequired <= 500 &&
+        data.quorumPresent is number && data.quorumPresent >= 0 && data.quorumPresent <= 500 &&
+        data.agendaOverview is string && data.agendaOverview.size() >= 1 && data.agendaOverview.size() <= 1200 &&
+        (!('minutesRefNumber' in data) || (data.minutesRefNumber is string && data.minutesRefNumber.size() <= 64)) &&
+        (!('minutesSummary' in data) || (data.minutesSummary is string && data.minutesSummary.size() <= 1500)) &&
+        data.status in ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'POSTPONED', 'CANCELLED'] &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /lhse_meetings/{meetingId} {
+      allow get: if isAssignedActiveUser() && isValidId(meetingId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isNotAuditor() &&
+        isValidId(meetingId) &&
+        isValidLhseMeeting(incoming()) &&
+        incoming().id == meetingId &&
+        (isOfficeCoordinator(incoming().departmentId) || canWriteInDepartment(incoming().departmentId)) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'SCHEDULED' &&
+        incoming().version == 1;
+      allow update: if isNotAuditor() &&
+        (isOfficeCoordinator(existing().departmentId) || existing().createdBy == request.auth.uid) &&
+        (!(existing().status in ['COMPLETED', 'CANCELLED']) || isSuperAdmin()) &&
+        isValidId(meetingId) &&
+        isValidLhseMeeting(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().sessionCode == existing().sessionCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'minutesRefNumber', 'quorumPresent', 'minutesSummary', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidLhseMeetingResolution(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'resolutionCode', 'resolutionNumber',
+          'meetingId', 'meetingTitle', 'subject', 'decisionText', 'responsiblePersonName',
+          'targetDeadline', 'priority', 'status', 'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'resolutionCode', 'resolutionNumber',
+          'meetingId', 'meetingTitle', 'subject', 'decisionText', 'responsiblePersonName',
+          'responsibleEmployeeId', 'targetDeadline', 'priority', 'status', 'progressNotes',
+          'completedDate', 'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.resolutionCode is string && data.resolutionCode.size() >= 1 && data.resolutionCode.size() <= 32 &&
+        data.resolutionNumber is string && data.resolutionNumber.size() >= 1 && data.resolutionNumber.size() <= 64 &&
+        data.meetingId is string && data.meetingId.size() >= 1 && data.meetingId.size() <= 128 &&
+        data.meetingTitle is string && data.meetingTitle.size() >= 1 && data.meetingTitle.size() <= 180 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200 &&
+        data.decisionText is string && data.decisionText.size() >= 1 && data.decisionText.size() <= 1200 &&
+        data.responsiblePersonName is string && data.responsiblePersonName.size() >= 1 && data.responsiblePersonName.size() <= 120 &&
+        (!('responsibleEmployeeId' in data) || (data.responsibleEmployeeId is string && data.responsibleEmployeeId.size() <= 128)) &&
+        data.targetDeadline is string && data.targetDeadline.size() >= 8 && data.targetDeadline.size() <= 16 &&
+        data.priority in ['NORMAL', 'HIGH', 'URGENT'] &&
+        data.status in ['OPEN', 'IN_PROGRESS', 'IMPLEMENTED', 'DEFERRED'] &&
+        (!('progressNotes' in data) || (data.progressNotes is string && data.progressNotes.size() <= 800)) &&
+        (!('completedDate' in data) || (data.completedDate is string && data.completedDate.size() <= 16)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /lhse_meeting_resolutions/{resolutionId} {
+      allow get: if isAssignedActiveUser() && isValidId(resolutionId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isNotAuditor() &&
+        isValidId(resolutionId) &&
+        isValidLhseMeetingResolution(incoming()) &&
+        incoming().id == resolutionId &&
+        (isOfficeCoordinator(incoming().departmentId) || canWriteInDepartment(incoming().departmentId)) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        incoming().version == 1;
+      allow update: if isNotAuditor() &&
+        (existing().status != 'IMPLEMENTED' || isSuperAdmin()) &&
+        isValidId(resolutionId) &&
+        isValidLhseMeetingResolution(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().resolutionCode == existing().resolutionCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        (
+          (
+            isOfficeCoordinator(existing().departmentId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'departmentId', 'responsiblePersonName', 'responsibleEmployeeId',
+              'targetDeadline', 'priority', 'status', 'completedDate',
+              'progressNotes', 'updatedAt', 'version'
+            ])
+          ) ||
+          (
+            existing().createdBy == request.auth.uid &&
+            incoming().departmentId == existing().departmentId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'responsiblePersonName', 'responsibleEmployeeId',
+              'targetDeadline', 'priority', 'status', 'completedDate',
+              'progressNotes', 'updatedAt', 'version'
+            ])
+          ) ||
+          (
+            canWriteInDepartment(existing().departmentId) &&
+            incoming().departmentId == existing().departmentId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'completedDate', 'progressNotes', 'updatedAt', 'version'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    function isValidLhseMeetingDelegate(data) {
+      return isValidOrgMeta(data) &&
+        hasNoRestrictedKeys(data) &&
+        data.keys().hasAll([
+          'id', 'organizationId', 'departmentId', 'delegateCode', 'meetingId',
+          'meetingTitle', 'fullName', 'positionTitle', 'organizationName',
+          'delegateRole', 'attendanceStatus', 'briefingPackSent',
+          'createdAt', 'createdBy', 'version'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'organizationId', 'departmentId', 'delegateCode', 'meetingId',
+          'meetingTitle', 'fullName', 'positionTitle', 'organizationName',
+          'delegateRole', 'attendanceStatus', 'briefingPackSent', 'notes',
+          'createdAt', 'updatedAt', 'createdBy', 'version'
+        ]) &&
+        data.id is string && isValidId(data.id) &&
+        data.departmentId != 'UNASSIGNED' &&
+        data.delegateCode is string && data.delegateCode.size() >= 1 && data.delegateCode.size() <= 32 &&
+        data.meetingId is string && data.meetingId.size() >= 1 && data.meetingId.size() <= 128 &&
+        data.meetingTitle is string && data.meetingTitle.size() >= 1 && data.meetingTitle.size() <= 180 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.positionTitle is string && data.positionTitle.size() >= 1 && data.positionTitle.size() <= 140 &&
+        data.organizationName is string && data.organizationName.size() >= 1 && data.organizationName.size() <= 140 &&
+        data.delegateRole in [
+          'CHAIRPERSON', 'BOARD_MEMBER', 'EXECUTIVE', 'MINISTRY_REP',
+          'JV_PARTNER', 'SECRETARY', 'OBSERVER'
+        ] &&
+        data.attendanceStatus in ['INVITED', 'CONFIRMED', 'ATTENDED', 'EXCUSED'] &&
+        data.briefingPackSent is bool &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        data.version is number && data.version >= 1 && data.version <= 1000000;
+    }
+
+    match /lhse_meeting_delegates/{delegateId} {
+      allow get: if isAssignedActiveUser() && isValidId(delegateId) && existing().organizationId == 'LHSE';
+      allow list: if isAssignedActiveUser() && resource.data.organizationId == 'LHSE';
+      allow create: if isNotAuditor() &&
+        isValidId(delegateId) &&
+        isValidLhseMeetingDelegate(incoming()) &&
+        incoming().id == delegateId &&
+        (isOfficeCoordinator(incoming().departmentId) || canWriteInDepartment(incoming().departmentId)) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().attendanceStatus == 'INVITED' &&
+        incoming().version == 1;
+      allow update: if isNotAuditor() &&
+        (isOfficeCoordinator(existing().departmentId) || existing().createdBy == request.auth.uid) &&
+        isValidId(delegateId) &&
+        isValidLhseMeetingDelegate(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().departmentId == existing().departmentId &&
+        incoming().delegateCode == existing().delegateCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().version == existing().version + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'attendanceStatus', 'briefingPackSent', 'notes', 'updatedAt', 'version'
+        ]);
+      allow delete: if false;
+    }
   }
 }

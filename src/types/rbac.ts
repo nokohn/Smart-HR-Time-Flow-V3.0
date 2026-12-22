@@ -11,6 +11,10 @@ export const ROLE_MODULE_MATRIX: Record<RoleTemplate, MainModuleId[]> = {
     'contracts',
     'assets',
     'fleet',
+    'it-office',
+    'meetings',
+    'lhse-meetings',
+    'new-year-events',
     'imports',
     'reports',
     'admin',
@@ -22,7 +26,7 @@ export const ROLE_MODULE_MATRIX: Record<RoleTemplate, MainModuleId[]> = {
     'approvals',
     'portal'
   ],
-  HR_ADMIN: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'imports', 'reports', 'audit', 'access-permissions', 'user-access', 'approvals', 'portal'],
+  HR_ADMIN: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'it-office', 'meetings', 'lhse-meetings', 'new-year-events', 'imports', 'reports', 'audit', 'access-permissions', 'user-access', 'approvals', 'portal'],
   DEPARTMENT_ADMIN: [
     'hub',
     'dashboard',
@@ -33,17 +37,21 @@ export const ROLE_MODULE_MATRIX: Record<RoleTemplate, MainModuleId[]> = {
     'contracts',
     'assets',
     'fleet',
+    'it-office',
+    'meetings',
+    'lhse-meetings',
+    'new-year-events',
     'reports',
     'approvals',
     'portal'
   ],
-  PAYROLL_ADMIN: ['hub', 'dashboard', 'hrm', 'personal-profile', 'reports', 'approvals', 'portal'],
-  DOCUMENT_ADMIN: ['hub', 'dashboard', 'personal-profile', 'documents', 'reports', 'approvals', 'portal'],
-  PROCUREMENT_ADMIN: ['hub', 'dashboard', 'personal-profile', 'procurement', 'contracts', 'assets', 'reports', 'approvals', 'portal'],
-  CONTRACT_ADMIN: ['hub', 'dashboard', 'personal-profile', 'contracts', 'procurement', 'reports', 'approvals', 'portal'],
-  ASSET_ADMIN: ['hub', 'dashboard', 'personal-profile', 'assets', 'fleet', 'procurement', 'reports', 'approvals', 'portal'],
-  FLEET_ADMIN: ['hub', 'dashboard', 'personal-profile', 'fleet', 'assets', 'hrm', 'reports', 'approvals', 'portal'],
-  FINANCE_REVIEWER: ['hub', 'dashboard', 'hrm', 'personal-profile', 'procurement', 'contracts', 'reports', 'approvals', 'portal'],
+  PAYROLL_ADMIN: ['hub', 'dashboard', 'hrm', 'personal-profile', 'it-office', 'meetings', 'lhse-meetings', 'new-year-events', 'reports', 'approvals', 'portal'],
+  DOCUMENT_ADMIN: ['hub', 'dashboard', 'personal-profile', 'documents', 'it-office', 'meetings', 'lhse-meetings', 'new-year-events', 'reports', 'approvals', 'portal'],
+  PROCUREMENT_ADMIN: ['hub', 'dashboard', 'personal-profile', 'procurement', 'contracts', 'assets', 'it-office', 'meetings', 'lhse-meetings', 'new-year-events', 'reports', 'approvals', 'portal'],
+  CONTRACT_ADMIN: ['hub', 'dashboard', 'personal-profile', 'contracts', 'procurement', 'it-office', 'meetings', 'lhse-meetings', 'new-year-events', 'reports', 'approvals', 'portal'],
+  ASSET_ADMIN: ['hub', 'dashboard', 'personal-profile', 'assets', 'fleet', 'it-office', 'meetings', 'lhse-meetings', 'new-year-events', 'procurement', 'reports', 'approvals', 'portal'],
+  FLEET_ADMIN: ['hub', 'dashboard', 'personal-profile', 'fleet', 'it-office', 'meetings', 'lhse-meetings', 'new-year-events', 'assets', 'hrm', 'reports', 'approvals', 'portal'],
+  FINANCE_REVIEWER: ['hub', 'dashboard', 'hrm', 'personal-profile', 'procurement', 'contracts', 'it-office', 'meetings', 'lhse-meetings', 'new-year-events', 'reports', 'approvals', 'portal'],
   EXECUTIVE_USER: [
     'hub',
     'dashboard',
@@ -54,12 +62,16 @@ export const ROLE_MODULE_MATRIX: Record<RoleTemplate, MainModuleId[]> = {
     'contracts',
     'assets',
     'fleet',
+    'it-office',
+    'meetings',
+    'lhse-meetings',
+    'new-year-events',
     'reports',
     'approvals',
     'portal'
   ],
-  AUDITOR: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'procurement', 'contracts', 'assets', 'fleet', 'imports', 'reports', 'admin', 'audit', 'access-permissions', 'user-access', 'security-system', 'portal'],
-  EMPLOYEE_USER: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'portal', 'approvals']
+  AUDITOR: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'procurement', 'contracts', 'assets', 'fleet', 'it-office', 'meetings', 'lhse-meetings', 'new-year-events', 'imports', 'reports', 'admin', 'audit', 'access-permissions', 'user-access', 'security-system', 'portal'],
+  EMPLOYEE_USER: ['hub', 'dashboard', 'hrm', 'personal-profile', 'documents', 'it-office', 'meetings', 'lhse-meetings', 'new-year-events', 'portal', 'approvals']
 };
 
 export const ROLE_ACTION_MATRIX: Record<RoleTemplate, PermissionAction[]> = {

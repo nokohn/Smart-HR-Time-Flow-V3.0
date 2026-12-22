@@ -22,6 +22,7 @@ import {
 import { KpiWeightConfigModal } from './KpiWeightConfigModal';
 import { EmployeeKpiTargetModal } from './EmployeeKpiTargetModal';
 import { KpiCheckinReviewModal } from '../portal/KpiCheckinReviewModal';
+import { KpiEvaluationSummaryWidget } from '../../components/hrm/KpiEvaluationSummaryWidget';
 import { useToast } from '../../hooks/useToast';
 import {
   apiFetch,
@@ -46,6 +47,9 @@ import {
 } from '../../utils/kpiWeightConfig';
 import { buildKpiEvaluationsCsvExport } from '../../utils/kpiExport';
 import { computeSingleTargetAttainment } from '../../utils/employeeKpiTargets';
+import { formatLakDisplay, getMoneyParseErrorMessage, parseWholeKipLak } from '../../utils/moneyInput';
+import { getPercentParseErrorMessage, parsePercentRate } from '../../utils/percentInput';
+import { LHSE_PENDING_CONFIRMATIONS } from '../../config/lhseConfig';
 import type {
   BenefitRequestRecord,
   BusinessTripRecord,
@@ -108,11 +112,12 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
     profile.departmentId !== 'UNASSIGNED' &&
     ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN'].includes(profile.roleTemplate);
 
-  // Payroll Policy modal
+  // Payroll Policy modal — no guessed default tax or social security rates
   const [policyOpen, setPolicyOpen] = React.useState(false);
-  const [pNameLo, setPNameLo] = React.useState('ນະໂຍບາຍເງິນເດືອນ LHSE 2026');
-  const [pTax, setPTax] = React.useState('5');
-  const [pSso, setPSso] = React.useState('5.5');
+  const [pNameLo, setPNameLo] = React.useState('');
+  const [pNameEn, setPNameEn] = React.useState('');
+  const [pTax, setPTax] = React.useState('');
+  const [pSso, setPSso] = React.useState('');
   const [runPeriod, setRunPeriod] = React.useState(new Date().toISOString().slice(0, 7));
   const [selectedPayslip, setSelectedPayslip] = React.useState<PayrollRecordItem | null>(null);
 
@@ -142,15 +147,17 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   const [trnOpen, setTrnOpen] = React.useState(false);
   const [trnEmpId, setTrnEmpId] = React.useState('');
   const [trnTitleLo, setTrnTitleLo] = React.useState('');
+  const [trnTitleEn, setTrnTitleEn] = React.useState('');
   const [trnProvider, setTrnProvider] = React.useState('');
-  const [trnCost, setTrnCost] = React.useState('0');
+  const [trnCost, setTrnCost] = React.useState('');
   const [trnExpiry, setTrnExpiry] = React.useState('');
 
   // Welfare modal
   const [welOpen, setWelOpen] = React.useState(false);
   const [welType, setWelType] = React.useState('MEDICAL');
   const [welTitleLo, setWelTitleLo] = React.useState('');
-  const [welAmount, setWelAmount] = React.useState('0');
+  const [welTitleEn, setWelTitleEn] = React.useState('');
+  const [welAmount, setWelAmount] = React.useState('');
 
   // Business Travel modal
   const [tripOpen, setTripOpen] = React.useState(false);
@@ -158,7 +165,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   const [tripDest, setTripDest] = React.useState('');
   const [tripDep, setTripDep] = React.useState(new Date().toISOString().slice(0, 10));
   const [tripRet, setTripRet] = React.useState(new Date().toISOString().slice(0, 10));
-  const [tripBudget, setTripBudget] = React.useState('0');
+  const [tripBudget, setTripBudget] = React.useState('');
   const [tripNeedVehicle, setTripNeedVehicle] = React.useState(false);
 
   const selfEmp = employees.find(
@@ -414,15 +421,35 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   const handleCreatePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManagePayroll) return;
+    if (!pNameLo.trim() || !pNameEn.trim()) {
+      pushToast(
+        'error',
+        isLo
+          ? 'ກະລຸນາປ້ອນຊື່ນະໂຍບາຍທັງພາສາລາວ ແລະ ພາສາອັງກິດແຍກກັນ'
+          : 'Both Lao and English policy names are required'
+      );
+      return;
+    }
+    const taxRes = parsePercentRate(pTax);
+    if (!taxRes.ok || taxRes.value === null) {
+      pushToast('error', getPercentParseErrorMessage(taxRes.errorCode, isLo ? 'ອັດຕາອາກອນ (%)' : 'Tax Rate (%)', lang));
+      return;
+    }
+    const ssoRes = parsePercentRate(pSso);
+    if (!ssoRes.ok || ssoRes.value === null) {
+      pushToast('error', getPercentParseErrorMessage(ssoRes.errorCode, isLo ? 'ອັດຕາປະກັນສັງຄົມ (%)' : 'Social Security Rate (%)', lang));
+      return;
+    }
+
     const id = `pol-${Date.now()}`;
     await saveScopedDoc('payroll_policies', id, {
       id,
       organizationId: 'LHSE',
       departmentId: profile.departmentId,
       nameLo: pNameLo.trim(),
-      nameEn: pNameLo.trim(),
-      taxRatePercent: Number(pTax) || 0,
-      socialSecurityRatePercent: Number(pSso) || 0,
+      nameEn: pNameEn.trim(),
+      taxRatePercent: taxRes.value,
+      socialSecurityRatePercent: ssoRes.value,
       overtimeMultiplier: 0,
       effectiveDate: new Date().toISOString().slice(0, 10),
       approvalStatus: 'NEEDS_APPROVAL',
@@ -432,6 +459,10 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
     });
     await writeAuditLog(profile, 'PAYROLL_POLICY_CREATED', 'PAYROLL_POLICY', id, 'SUCCESS', pNameLo.trim());
     pushToast('info', isLo ? 'ບັນທຶກນະໂຍບາຍເງິນເດືອນແລ້ວ (ລໍຖ້າການກວດສອບ ແລະ ອະນຸມັດ)' : 'Payroll policy saved as NEEDS_APPROVAL until authorized review');
+    setPNameLo('');
+    setPNameEn('');
+    setPTax('');
+    setPSso('');
     setPolicyOpen(false);
   };
 
@@ -462,10 +493,16 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       return;
     }
     let created = 0;
+    const missingSalaryNames: string[] = [];
     for (const emp of activeEmps) {
       const contract = employmentContracts.find((c) => c.employeeId === emp.id && c.status === 'ACTIVE');
-      const baseSalaryLak = contract?.baseSalaryLak || 0;
+      const baseSalaryLak = contract?.baseSalaryLak ?? 0;
+      if (!contract || baseSalaryLak <= 0) {
+        missingSalaryNames.push(emp.employeeCode || emp.fullNameLo);
+        continue;
+      }
 
+      const idempotencyKey = `pay-calc-${runPeriod}-${emp.id}-${approvedPolicy.id}`;
       // LHSE No-Overtime Policy: overtime pay is permanently excluded (0 LAK)
       const calc = await apiFetch<{
         grossEarningsLak: number;
@@ -474,8 +511,10 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
         netSalaryLak: number;
       }>('/api/v1/payroll/calculate', profile, {
         method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({
           departmentId: emp.departmentId,
+          policyId: approvedPolicy.id,
           policyApproved: approvedPolicy.approvalStatus === 'APPROVED',
           baseSalaryLak,
           allowancesLak: 0,
@@ -512,8 +551,24 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       });
       created++;
     }
-    await writeAuditLog(profile, 'PAYROLL_CALCULATED', 'PAYROLL', runPeriod, 'SUCCESS', `Calculated ${created} payslips`);
-    pushToast('success', isLo ? `ຄິດໄລ່ເງິນເດືອນສຳເລັດ ${created} ລາຍການ ສຳລັບງວດ ${runPeriod}` : `Calculated ${created} payroll records for ${runPeriod}`);
+    await writeAuditLog(
+      profile,
+      'PAYROLL_CALCULATED',
+      'PAYROLL',
+      runPeriod,
+      'SUCCESS',
+      `Calculated ${created} payslips (policy=${approvedPolicy.id}; skipped missing salary=${missingSalaryNames.length})`
+    );
+    if (missingSalaryNames.length > 0) {
+      pushToast(
+        'info',
+        isLo
+          ? `ຄິດໄລ່ສຳເລັດ ${created} ຄົນ — ຂ້າມ ${missingSalaryNames.length} ຄົນທີ່ຍັງບໍ່ມີສັນຍາເງິນເດືອນ (>0 ₭): ${missingSalaryNames.slice(0, 5).join(', ')}`
+          : `Calculated ${created} payslip(s) — skipped ${missingSalaryNames.length} employee(s) missing active salary > 0 LAK: ${missingSalaryNames.slice(0, 5).join(', ')}`
+      );
+    } else {
+      pushToast('success', isLo ? `ຄິດໄລ່ເງິນເດືອນສຳເລັດ ${created} ລາຍການ ສຳລັບງວດ ${runPeriod}` : `Calculated ${created} payroll records for ${runPeriod}`);
+    }
   };
 
   const commitHrmWorkflowApproval = async (params: {
@@ -638,6 +693,15 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
 
   const handleSaveTraining = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!trnTitleLo.trim() || !trnTitleEn.trim()) {
+      pushToast('error', isLo ? 'ກະລຸນາປ້ອນຊື່ຫຼັກສູດທັງພາສາລາວ ແລະ ພາສາອັງກິດ' : 'Both Lao and English course titles are required');
+      return;
+    }
+    const costRes = parseWholeKipLak(trnCost, { allowZero: true });
+    if (!costRes.ok || costRes.value === null) {
+      pushToast('error', getMoneyParseErrorMessage(costRes.errorCode, isLo ? 'ຄ່າໃຊ້ຈ່າຍຝຶກອົບຮົມ (ກີບ)' : 'Training Cost (LAK)', lang));
+      return;
+    }
     const targetEmp = employees.find((emp) => emp.id === trnEmpId) || selfEmp;
     const id = `trn-${Date.now()}`;
     await saveScopedDoc('training_enrollments', id, {
@@ -646,9 +710,9 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       departmentId: targetEmp?.departmentId || profile.departmentId,
       employeeId: targetEmp?.id || profile.uid,
       courseTitleLo: trnTitleLo.trim(),
-      courseTitleEn: trnTitleLo.trim(),
+      courseTitleEn: trnTitleEn.trim(),
       providerName: trnProvider.trim(),
-      costLak: Number(trnCost) || 0,
+      costLak: costRes.value,
       certificateExpiry: trnExpiry || '',
       status: 'NOMINATED',
       createdAt: new Date().toISOString(),
@@ -656,11 +720,23 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       version: 1
     });
     pushToast('success', isLo ? 'ບັນທຶກການສະເໜີຊື່ຝຶກອົບຮົມສຳເລັດແລ້ວ' : 'Training nomination recorded');
+    setTrnTitleLo('');
+    setTrnTitleEn('');
+    setTrnCost('');
     setTrnOpen(false);
   };
 
   const handleSaveWelfare = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!welTitleLo.trim() || !welTitleEn.trim()) {
+      pushToast('error', isLo ? 'ກະລຸນາປ້ອນຫົວຂໍ້ຄຳຮ້ອງທັງພາສາລາວ ແລະ ພາສາອັງກິດ' : 'Both Lao and English claim titles are required');
+      return;
+    }
+    const amountRes = parseWholeKipLak(welAmount, { requirePositive: true });
+    if (!amountRes.ok || amountRes.value === null) {
+      pushToast('error', getMoneyParseErrorMessage(amountRes.errorCode, isLo ? 'ຈຳນວນເງິນສະຫວັດດີການ (ກີບ)' : 'Welfare Claim Amount (LAK)', lang));
+      return;
+    }
     const id = `ben-${Date.now()}`;
     await saveScopedDoc('benefit_requests', id, {
       id,
@@ -669,19 +745,27 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       employeeId: selfEmp?.id || profile.uid,
       benefitTypeCode: welType,
       titleLo: welTitleLo.trim(),
-      titleEn: welTitleLo.trim(),
-      amountLak: Number(welAmount) || 0,
+      titleEn: welTitleEn.trim(),
+      amountLak: amountRes.value,
       status: 'SUBMITTED',
       createdAt: new Date().toISOString(),
       createdBy: profile.uid,
       version: 1
     });
     pushToast('success', isLo ? 'ສົ່ງຄຳຮ້ອງເບີກສະຫວັດດີການສຳເລັດແລ້ວ' : 'Welfare benefit claim submitted');
+    setWelTitleLo('');
+    setWelTitleEn('');
+    setWelAmount('');
     setWelOpen(false);
   };
 
   const handleSaveTrip = async (e: React.FormEvent) => {
     e.preventDefault();
+    const budgetRes = parseWholeKipLak(tripBudget, { requirePositive: true });
+    if (!budgetRes.ok || budgetRes.value === null) {
+      pushToast('error', getMoneyParseErrorMessage(budgetRes.errorCode, isLo ? 'ງົບປະມານເດີນທາງ (ກີບ)' : 'Travel Budget (LAK)', lang));
+      return;
+    }
     const id = `trp-${Date.now()}`;
     const dept = selfEmp?.departmentId || profile.departmentId;
     await saveScopedDoc('business_trips', id, {
@@ -693,7 +777,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       destination: tripDest.trim(),
       departureDate: tripDep,
       returnDate: tripRet,
-      estimatedBudgetLak: Number(tripBudget) || 0,
+      estimatedBudgetLak: budgetRes.value,
       fleetRequestStatus: tripNeedVehicle ? 'PENDING_FLEET_MODULE' : 'NOT_NEEDED',
       status: 'SUBMITTED',
       createdAt: new Date().toISOString(),
@@ -704,6 +788,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       await emitIntegrationEvent(profile, 'business-travel', 'fleet', 'TRIP_REQUIRES_VEHICLE', id, 'pending-booking', dept);
     }
     pushToast('success', isLo ? 'ສົ່ງຄຳຮ້ອງເດີນທາງໄປວຽກສຳເລັດແລ້ວ' : 'Business travel request submitted');
+    setTripBudget('');
     setTripOpen(false);
   };
 
@@ -974,6 +1059,26 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
               icon={<Sliders className="w-4 h-4" />}
             />
           </div>
+
+          <KpiEvaluationSummaryWidget
+            lang={lang}
+            metrics={activeMatrixTemplate.metrics}
+            templateName={isLo ? activeMatrixTemplate.nameLo : activeMatrixTemplate.nameEn}
+            isCustomTemplate={activeMatrixTemplate.isCustom}
+            evaluations={filteredKpiEvaluations}
+            employees={employees}
+            activeCycleLabel={kpiCycleFilter}
+            canManageHr={canManageHr}
+            onEditWeights={canManageHr ? () => openWeightConfigForDept(matrixPreviewDeptId) : undefined}
+            onNewEvaluation={
+              canManageHr
+                ? () => {
+                    setKEmpId(employees[0]?.id || '');
+                    setKpiOpen(true);
+                  }
+                : undefined
+            }
+          />
 
           {/* Active Departmental Weighted Scoring Matrix Card */}
           <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3.5">
@@ -1656,44 +1761,143 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
         </>
       )}
 
-      {/* Printable Payslip Modal */}
+      {/* Printable Payslip Modal — LHSE Memorable Large Net-Pay Block + Quiet Step Breakdown */}
       <Modal
         open={Boolean(selectedPayslip)}
         onClose={() => setSelectedPayslip(null)}
-        title={`${isLo ? 'ໃບແຈ້ງເງິນເດືອນ' : 'Payslip'} · ${selectedPayslip?.periodCode || ''}`}
+        title={`${isLo ? 'ໃບແຈ້ງເງິນເດືອນ' : 'Personal Payslip'} (${selectedPayslip?.periodCode || ''})`}
       >
-        {selectedPayslip && (
-          <div className="space-y-4 text-xs">
-            <div className="flex justify-between border-b pb-2">
-              <strong>{isLo ? 'ລັດວິສາຫະກິດຖືຮຸ້ນລາວ (ລຖລ)' : 'LHSE — Lao Holding State Enterprise'}</strong>
-              <span className="font-mono-tabular">{selectedPayslip.periodCode}</span>
+        {selectedPayslip && (() => {
+          const appliedPol = payrollPolicies.find((p) => p.id === selectedPayslip.policyId);
+          const empRec = employees.find((e) => e.id === selectedPayslip.employeeId);
+          return (
+            <div className="space-y-5 text-sm">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div>
+                  <div className="font-bold text-[#000055] dark:text-white">
+                    {isLo ? 'ລັດວິສາຫະກິດຖືຮຸ້ນລາວ (ລຖລ)' : 'Lao Holding State Enterprise (LHSE)'}
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-slate-400">
+                    {empRec
+                      ? `${empRec.employeeCode} — ${isLo ? empRec.fullNameLo : empRec.fullNameEn || empRec.fullNameLo}`
+                      : selectedPayslip.employeeId}
+                  </div>
+                </div>
+                <div className="text-right text-xs font-mono-tabular text-slate-600 dark:text-slate-300">
+                  <div>{selectedPayslip.periodCode}</div>
+                  <div>{selectedPayslip.status}</div>
+                </div>
+              </div>
+
+              {/* Memorable Net-Pay Focal Block */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-[#F4F6F9] dark:bg-slate-900/70 px-5 py-5 text-center space-y-1">
+                <div className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isLo ? 'ເງິນເດືອນສຸດທິທີ່ໄດ້ຮັບ (ກີບ)' : 'Net Pay Payable (LAK)'}
+                </div>
+                <div className="text-3xl sm:text-4xl font-bold font-mono-tabular text-[#000055] dark:text-white tracking-tight">
+                  {formatLakDisplay(selectedPayslip.netSalaryLak)}
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400 pt-1">
+                  {isLo ? 'ນະໂຍບາຍອ້າງອີງ:' : 'Applied Policy:'}{' '}
+                  <span className="font-medium text-slate-800 dark:text-slate-200">
+                    {appliedPol
+                      ? `${isLo ? appliedPol.nameLo : appliedPol.nameEn || appliedPol.nameLo} (${appliedPol.id})`
+                      : selectedPayslip.policyId || '—'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Quiet Step-by-Step Calculation Breakdown */}
+              <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300">
+                <div className="flex justify-between py-1">
+                  <span>{isLo ? '1. ເງິນເດືອນພື້ນຖານ' : '1. Base Salary'}</span>
+                  <span className="font-mono-tabular">{formatLakDisplay(selectedPayslip.baseSalaryLak)}</span>
+                </div>
+                <div className="flex justify-between py-1">
+                  <span>{isLo ? '2. ເງິນອຸດໜູນ ແລະ ໂບນັດ' : '2. Allowances & Bonuses'}</span>
+                  <span className="font-mono-tabular">
+                    {formatLakDisplay((selectedPayslip.allowancesLak || 0) + (selectedPayslip.bonusesLak || 0))}
+                  </span>
+                </div>
+                <div className="flex justify-between py-1 text-slate-500 dark:text-slate-400">
+                  <span>{isLo ? '3. ຄ່າລ່ວງເວລາ (ນະໂຍບາຍ LHSE = 0 ₭)' : '3. Overtime Pay (LHSE Policy = 0 LAK)'}</span>
+                  <span className="font-mono-tabular">{formatLakDisplay(0)}</span>
+                </div>
+                <div className="flex justify-between font-semibold border-t border-slate-200 dark:border-slate-800 pt-2 text-slate-900 dark:text-white">
+                  <span>{isLo ? 'ລາຍຮັບລວມກ່ອນຫັກ (Gross)' : 'Gross Earnings'}</span>
+                  <span className="font-mono-tabular">{formatLakDisplay(selectedPayslip.grossEarningsLak)}</span>
+                </div>
+                <div className="flex justify-between py-1 text-[#C90808] dark:text-red-400">
+                  <span>{isLo ? 'ຫັກ: ປະກັນສັງຄົມ' : 'Less: Social Security'}</span>
+                  <span className="font-mono-tabular">{formatLakDisplay(-(selectedPayslip.socialSecurityLak || 0))}</span>
+                </div>
+                <div className="flex justify-between py-1 text-[#C90808] dark:text-red-400">
+                  <span>{isLo ? 'ຫັກ: ອາກອນລາຍໄດ້ສ່ວນບຸກຄົນ' : 'Less: Personal Income Tax'}</span>
+                  <span className="font-mono-tabular">{formatLakDisplay(-(selectedPayslip.taxLak || 0))}</span>
+                </div>
+                <div className="flex justify-between py-1 text-[#C90808] dark:text-red-400">
+                  <span>{isLo ? 'ຫັກ: ລາຍການຫັກອື່ນໆ' : 'Less: Other Deductions'}</span>
+                  <span className="font-mono-tabular">{formatLakDisplay(-(selectedPayslip.deductionsLak || 0))}</span>
+                </div>
+                <div className="flex justify-between text-sm font-bold border-t border-slate-200 dark:border-slate-800 pt-2.5 text-[#4F8F34] dark:text-emerald-400">
+                  <span>{isLo ? 'ຍອດສຸດທິໂອນເຂົ້າບັນຊີ' : 'Net Pay (Whole LAK)'}</span>
+                  <span className="font-mono-tabular">{formatLakDisplay(selectedPayslip.netSalaryLak)}</span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 no-print pt-1">
+                <Button variant="outline" onClick={() => window.print()}>
+                  <Printer className="w-4 h-4" /> {isLo ? 'ພິມໃບແຈ້ງເງິນເດືອນ' : 'Print Payslip'}
+                </Button>
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <div className="flex justify-between"><span>{isLo ? 'ເງິນເດືອນພື້ນຖານ' : 'Base Salary'}</span><span className="font-mono-tabular">{formatCurrencyLak(selectedPayslip.baseSalaryLak, lang)}</span></div>
-              <div className="flex justify-between"><span>{isLo ? 'ເງິນອຸດໜູນ ແລະ ໂບນັດ' : 'Allowances & Bonuses'}</span><span className="font-mono-tabular">{formatCurrencyLak((selectedPayslip.allowancesLak || 0) + (selectedPayslip.bonusesLak || 0), lang)}</span></div>
-              <div className="flex justify-between font-semibold border-t pt-1"><span>{isLo ? 'ລາຍຮັບລວມ' : 'Gross Earnings'}</span><span className="font-mono-tabular">{formatCurrencyLak(selectedPayslip.grossEarningsLak, lang)}</span></div>
-              <div className="flex justify-between text-[#D64545]"><span>{isLo ? 'ອາກອນລາຍໄດ້' : 'Income Tax'}</span><span className="font-mono-tabular">-{formatCurrencyLak(selectedPayslip.taxLak, lang)}</span></div>
-              <div className="flex justify-between text-[#D64545]"><span>{isLo ? 'ປະກັນສັງຄົມ' : 'Social Security'}</span><span className="font-mono-tabular">-{formatCurrencyLak(selectedPayslip.socialSecurityLak, lang)}</span></div>
-              <div className="flex justify-between text-sm font-bold border-t pt-2"><span>{isLo ? 'ເງິນເດືອນສຸດທິ (ກີບ)' : 'Net Pay (LAK)'}</span><span className="font-mono-tabular text-[#15966B]">{formatCurrencyLak(selectedPayslip.netSalaryLak, lang)}</span></div>
-            </div>
-            <div className="flex justify-end gap-2 no-print">
-              <Button variant="outline" onClick={() => window.print()}><Printer className="w-4 h-4" /> {isLo ? 'ພິມໃບແຈ້ງເງິນເດືອນ' : 'Print Payslip'}</Button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </Modal>
 
       <Modal open={policyOpen} onClose={() => setPolicyOpen(false)} title={isLo ? 'ຕັ້ງຄ່ານະໂຍບາຍເງິນເດືອນ' : 'Configure LHSE Payroll Policy'}>
         <form onSubmit={handleCreatePolicy} className="space-y-3">
+          <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800 text-xs text-amber-950 dark:text-amber-200 space-y-1">
+            <div className="font-semibold">
+              {isLo ? 'ຕ້ອງຢືນຢັນ (To Verify) — ບໍ່ໃຊ້ອັດຕາເລີ່ມຕົ້ນອັດຕະໂນມັດ' : 'To Verify — No Default Regulatory Rates'}
+            </div>
+            <p className="leading-relaxed">
+              {isLo
+                ? 'ອັດຕາພາສີລາຍໄດ້ສ່ວນບຸກຄົນ, ອັດຕາປະກັນສັງຄົມ ແລະ ໜ່ວຍປັດເສດຕ້ອງປ້ອນຕາມແຈ້ງການທາງການ ແລະ ອະນຸມັດກ່ອນຄິດໄລ່.'
+                : 'Personal income tax rates, social security rates, and rounding units must be explicitly entered from verified official notices and approved before calculation.'}
+            </p>
+            <div className="text-[11px] text-amber-900/80 dark:text-amber-300/80">
+              {LHSE_PENDING_CONFIRMATIONS.filter((c) => c.category === 'PAYROLL_TAX' || c.category === 'SOCIAL_SECURITY')
+                .map((c) => (isLo ? c.labelLo : c.labelEn))
+                .join(' · ')}
+            </div>
+          </div>
           <Input label={isLo ? 'ຊື່ນະໂຍບາຍ (ພາສາລາວ)' : 'Policy Name (Lao)'} value={pNameLo} onChange={(e) => setPNameLo(e.target.value)} required />
+          <Input label={isLo ? 'ຊື່ນະໂຍບາຍ (ພາສາອັງກິດ)' : 'Policy Name (English)'} value={pNameEn} onChange={(e) => setPNameEn(e.target.value)} required />
           <div className="grid grid-cols-2 gap-2">
-            <Input label={isLo ? 'ອາກອນ (%)' : 'Tax %'} type="number" step="0.1" value={pTax} onChange={(e) => setPTax(e.target.value)} />
-            <Input label={isLo ? 'ປະກັນສັງຄົມ (%)' : 'SSO %'} type="number" step="0.1" value={pSso} onChange={(e) => setPSso(e.target.value)} />
+            <Input
+              label={isLo ? 'ອາກອນ (%) — ຕ້ອງປ້ອນ' : 'Tax Rate (%) — Required'}
+              type="text"
+              inputMode="decimal"
+              placeholder={isLo ? 'ເຊັ່ນ 5 ຫຼື 10' : 'e.g. 5 or 10'}
+              value={pTax}
+              onChange={(e) => setPTax(e.target.value)}
+              required
+            />
+            <Input
+              label={isLo ? 'ປະກັນສັງຄົມ (%) — ຕ້ອງປ້ອນ' : 'Social Security (%) — Required'}
+              type="text"
+              inputMode="decimal"
+              placeholder={isLo ? 'ເຊັ່ນ 5.5' : 'e.g. 5.5'}
+              value={pSso}
+              onChange={(e) => setPSso(e.target.value)}
+              required
+            />
           </div>
           <p className="text-[11px] text-slate-600 dark:text-slate-400">
             {isLo
-              ? 'ນະໂຍບາຍ LHSE: ບໍ່ມີການຄິດໄລ່ຄ່າລ່ວງເວລາ (OT = 0%).'
-              : 'LHSE Policy: Overtime compensation is permanently disabled (0%).'}
+              ? 'ນະໂຍບາຍ LHSE: ບໍ່ມີການຄິດໄລ່ຄ່າລ່ວງເວລາ (OT = 0%). ຕ້ອງຜ່ານການອະນຸມັດຈາກຜູ້ກວດສອບຄົນລະຄົນກ່ອນນຳໃຊ້.'
+              : 'LHSE Policy: Overtime compensation is permanently disabled (0%). Maker-checker approval required before use.'}
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setPolicyOpen(false)}>{t('common.cancel')}</Button>
@@ -1898,9 +2102,18 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
         <form onSubmit={handleSaveTraining} className="space-y-3">
           <Select label={isLo ? 'ພະນັກງານ' : 'Employee'} value={trnEmpId} onChange={(e) => setTrnEmpId(e.target.value)} options={employees.map((e) => ({ value: e.id, label: `${e.employeeCode} · ${e.fullNameLo}` }))} />
           <Input label={isLo ? 'ຊື່ຫຼັກສູດ (ພາສາລາວ)' : 'Course Title (Lao)'} value={trnTitleLo} onChange={(e) => setTrnTitleLo(e.target.value)} required />
+          <Input label={isLo ? 'ຊື່ຫຼັກສູດ (ພາສາອັງກິດ)' : 'Course Title (English)'} value={trnTitleEn} onChange={(e) => setTrnTitleEn(e.target.value)} required />
           <Input label={isLo ? 'ສະຖາບັນ / ຜູ້ຈັດອົບຮົມ' : 'Provider'} value={trnProvider} onChange={(e) => setTrnProvider(e.target.value)} />
           <div className="grid grid-cols-2 gap-2">
-            <Input label={isLo ? 'ຄ່າໃຊ້ຈ່າຍ (ກີບ)' : 'Cost (LAK)'} type="number" value={trnCost} onChange={(e) => setTrnCost(e.target.value)} />
+            <Input
+              label={isLo ? 'ຄ່າໃຊ້ຈ່າຍ (ຈຳນວນເຕັມກີບ — ປ້ອນ 0 ຖ້າຟຣີ)' : 'Cost (Whole LAK — enter 0 if free)'}
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
+              value={trnCost}
+              onChange={(e) => setTrnCost(e.target.value)}
+              required
+            />
             <DatePicker label={isLo ? 'ວັນໝົດອາຍຸໃບຢັ້ງຢືນ' : 'Certificate Expiry'} value={trnExpiry} onChange={(e) => setTrnExpiry(e.target.value)} />
           </div>
           <div className="flex justify-end gap-2">
@@ -1924,7 +2137,16 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
             ]}
           />
           <Input label={isLo ? 'ຫົວຂໍ້ຄຳຮ້ອງ (ພາສາລາວ)' : 'Title (Lao)'} value={welTitleLo} onChange={(e) => setWelTitleLo(e.target.value)} required />
-          <Input label={isLo ? 'ຈຳນວນເງິນທີ່ຂໍເບີກ (ກີບ)' : 'Requested Amount (LAK)'} type="number" value={welAmount} onChange={(e) => setWelAmount(e.target.value)} required />
+          <Input label={isLo ? 'ຫົວຂໍ້ຄຳຮ້ອງ (ພາສາອັງກິດ)' : 'Title (English)'} value={welTitleEn} onChange={(e) => setWelTitleEn(e.target.value)} required />
+          <Input
+            label={isLo ? 'ຈຳນວນເງິນທີ່ຂໍເບີກ (ຈຳນວນເຕັມກີບ, > 0)' : 'Requested Amount (Whole LAK, > 0)'}
+            type="text"
+            inputMode="numeric"
+            placeholder="500,000"
+            value={welAmount}
+            onChange={(e) => setWelAmount(e.target.value)}
+            required
+          />
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setWelOpen(false)}>{t('common.cancel')}</Button>
             <Button type="submit">{t('common.submit')}</Button>
@@ -1940,7 +2162,15 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
             <DatePicker label={isLo ? 'ວັນທີອອກເດີນທາງ' : 'Departure'} value={tripDep} onChange={(e) => setTripDep(e.target.value)} required />
             <DatePicker label={isLo ? 'ວັນທີກັບຄືນ' : 'Return'} value={tripRet} onChange={(e) => setTripRet(e.target.value)} required />
           </div>
-          <Input label={isLo ? 'ງົບປະມານຄາດຄະເນ (ກີບ)' : 'Estimated Budget (LAK)'} type="number" value={tripBudget} onChange={(e) => setTripBudget(e.target.value)} />
+          <Input
+            label={isLo ? 'ງົບປະມານຄາດຄະເນ (ຈຳນວນເຕັມກີບ, > 0)' : 'Estimated Budget (Whole LAK, > 0)'}
+            type="text"
+            inputMode="numeric"
+            placeholder="1,500,000"
+            value={tripBudget}
+            onChange={(e) => setTripBudget(e.target.value)}
+            required
+          />
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={tripNeedVehicle} onChange={(e) => setTripNeedVehicle(e.target.checked)} />
             {isLo ? 'ຕ້ອງການລົດສຳນັກງານ (ສົ່ງຕໍ່ໄປລະບົບຈອງລົດອັດຕະໂນມັດ)' : 'Requires Corporate Vehicle (triggers Fleet Booking workflow)'}

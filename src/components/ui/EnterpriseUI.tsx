@@ -81,6 +81,33 @@ export const Input: React.FC<InputProps> = ({ label, error, id, className = '', 
   );
 };
 
+// 2b. Textarea
+export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
+  label?: string;
+  error?: string;
+}
+
+export const Textarea: React.FC<TextareaProps> = ({ label, error, id, className = '', ...rest }) => {
+  const textareaId = id || (label ? `txt-${label.replace(/\s+/g, '-').toLowerCase()}` : undefined);
+  return (
+    <div className="space-y-1.5">
+      {label && (
+        <label htmlFor={textareaId} className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+          {label}
+        </label>
+      )}
+      <textarea
+        id={textareaId}
+        className={`w-full px-3 py-2 text-sm rounded-md bg-white dark:bg-slate-900 border ${
+          error ? 'border-[#C52828]' : 'border-slate-300 dark:border-slate-600'
+        } text-slate-950 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2196D3]/30 focus:border-[#0755AD] ${className}`}
+        {...rest}
+      />
+      {error && <p className="text-xs font-medium text-[#C52828] dark:text-rose-300">{error}</p>}
+    </div>
+  );
+};
+
 // 3. Select
 export interface SelectOption {
   value: string;

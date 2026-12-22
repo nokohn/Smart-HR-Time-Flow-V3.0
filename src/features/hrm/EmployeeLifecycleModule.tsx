@@ -44,6 +44,7 @@ import {
   translateDomainEnum,
   translateStatus
 } from '../../utils/laoLabels';
+import { getMoneyParseErrorMessage, parseWholeKipLak } from '../../utils/moneyInput';
 import type {
   AttendanceEventRecord,
   BenefitRequestRecord,
@@ -380,9 +381,14 @@ export const EmployeeLifecycleModule: React.FC<{
     }
     const targetEmp = employees.find((emp) => emp.id === cEmployeeId);
     if (!targetEmp) return;
+    const salaryRes = parseWholeKipLak(cSalaryLak, { requirePositive: true });
+    if (!salaryRes.ok || salaryRes.value === null) {
+      pushToast('error', getMoneyParseErrorMessage(salaryRes.errorCode, isLo ? 'ເງິນເດືອນພື້ນຖານ (ກີບ)' : 'Base Salary (LAK)', lang));
+      return;
+    }
     const now = new Date().toISOString();
     const id = `ec-${Date.now()}`;
-    const salaryNum = Math.max(0, Number(cSalaryLak) || 0);
+    const salaryNum = salaryRes.value;
     await saveScopedDoc('employment_contracts', id, {
       id,
       organizationId: 'LHSE',

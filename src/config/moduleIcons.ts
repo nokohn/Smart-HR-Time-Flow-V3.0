@@ -21,12 +21,16 @@ import {
   HeartHandshake,
   Inbox,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   LayoutGrid,
+  Monitor,
   Network,
   Package,
+  PartyPopper,
   PieChart,
   Plane,
+  Presentation,
   Receipt,
   Settings,
   ShieldAlert,
@@ -108,6 +112,34 @@ export const MAIN_MODULE_ICONS: Record<MainModuleId, ModuleIconMeta> = {
     sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
     surfaceBadge: 'bg-gradient-to-br from-[#0F5C44] to-[#15966B] text-white shadow-xs',
     accentText: 'text-[#15966B] dark:text-emerald-400'
+  },
+  'it-office': {
+    icon: Monitor,
+    sidebarBadge: 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/25',
+    sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
+    surfaceBadge: 'bg-gradient-to-br from-[#0369A1] to-[#0EA5E9] text-white shadow-xs',
+    accentText: 'text-[#0284C7] dark:text-sky-400'
+  },
+  meetings: {
+    icon: Presentation,
+    sidebarBadge: 'bg-violet-500/20 text-violet-300 ring-1 ring-violet-400/25',
+    sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
+    surfaceBadge: 'bg-gradient-to-br from-[#4F46E5] to-[#7C3AED] text-white shadow-xs',
+    accentText: 'text-[#5B21B6] dark:text-violet-400'
+  },
+  'lhse-meetings': {
+    icon: Landmark,
+    sidebarBadge: 'bg-blue-500/20 text-blue-200 ring-1 ring-blue-400/30',
+    sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
+    surfaceBadge: 'bg-gradient-to-br from-[#0B2447] to-[#0755AD] text-white shadow-xs',
+    accentText: 'text-[#0755AD] dark:text-sky-300'
+  },
+  'new-year-events': {
+    icon: PartyPopper,
+    sidebarBadge: 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/25',
+    sidebarActiveBadge: 'bg-white/20 text-white ring-1 ring-white/30',
+    surfaceBadge: 'bg-gradient-to-br from-[#D97706] to-[#EA580C] text-white shadow-xs',
+    accentText: 'text-[#C2410C] dark:text-amber-400'
   },
   imports: {
     icon: FileSpreadsheet,

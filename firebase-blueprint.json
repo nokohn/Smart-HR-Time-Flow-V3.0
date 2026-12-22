@@ -1421,6 +1421,334 @@
         "createdBy",
         "version"
       ]
+    },
+    "ItTicket": {
+      "title": "ItTicket",
+      "description": "Internal office IT helpdesk support ticket linked to department and employee registry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "ticketCode": { "type": "string", "maxLength": 48 },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["HARDWARE", "SOFTWARE", "NETWORK_WIFI", "EMAIL_ACCOUNT", "PRINTER_SCANNER", "BIOMETRIC_ZKTECO", "ACCESS_SECURITY", "OTHER"] },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        "requesterName": { "type": "string", "maxLength": 120 },
+        "requesterEmployeeId": { "type": "string", "maxLength": 64 },
+        "locationRoom": { "type": "string", "maxLength": 80 },
+        "deviceTag": { "type": "string", "maxLength": 60 },
+        "assignedToName": { "type": "string", "maxLength": 120 },
+        "assignedToUid": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "resolutionNotes": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "WAITING_PARTS", "RESOLVED", "CLOSED"] },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "resolvedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "ticketCode", "title", "category", "priority", "requesterName", "description", "status", "createdAt", "createdBy", "version"]
+    },
+    "ItEquipment": {
+      "title": "ItEquipment",
+      "description": "Internal office IT hardware, network gear, biometric terminal, and software license inventory",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "assetTag": { "type": "string", "maxLength": 48 },
+        "deviceName": { "type": "string", "maxLength": 140 },
+        "deviceType": { "type": "string", "enum": ["DESKTOP", "LAPTOP", "PRINTER", "ROUTER_SWITCH", "WIFI_AP", "SERVER_NAS", "PROJECTOR", "UPS", "SOFTWARE_LICENSE", "BIOMETRIC_TERMINAL"] },
+        "brandModel": { "type": "string", "maxLength": 120 },
+        "serialNumber": { "type": "string", "maxLength": 80 },
+        "ipAddress": { "type": "string", "maxLength": 48 },
+        "locationRoom": { "type": "string", "maxLength": 80 },
+        "assignedEmployeeId": { "type": "string", "maxLength": 64 },
+        "assignedEmployeeName": { "type": "string", "maxLength": 120 },
+        "warrantyExpiryDate": { "type": "string", "maxLength": 32 },
+        "licenseSeats": { "type": "number" },
+        "status": { "type": "string", "enum": ["OPERATIONAL", "ASSIGNED", "IN_REPAIR", "SPARE", "RETIRED"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "assetTag", "deviceName", "deviceType", "brandModel", "status", "createdAt", "createdBy", "version"]
+    },
+    "ItMaintenanceLog": {
+      "title": "ItMaintenanceLog",
+      "description": "Office network, server backup, antivirus, CCTV, and preventive IT maintenance log",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "taskCode": { "type": "string", "maxLength": 48 },
+        "title": { "type": "string", "maxLength": 160 },
+        "taskType": { "type": "string", "enum": ["NETWORK_CHECK", "SERVER_BACKUP", "ANTIVIRUS_PATCH", "PRINTER_SERVICE", "CCTV_ACCESS", "ZKTECO_SYNC_CHECK", "PREVENTIVE_CLEANING"] },
+        "targetSystem": { "type": "string", "maxLength": 120 },
+        "scheduledDate": { "type": "string", "maxLength": 32 },
+        "completedDate": { "type": "string", "maxLength": 32 },
+        "performedByName": { "type": "string", "maxLength": 120 },
+        "downtimeMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["SCHEDULED", "IN_PROGRESS", "COMPLETED", "ISSUE_FOUND"] },
+        "findings": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "taskCode", "title", "taskType", "targetSystem", "scheduledDate", "performedByName", "downtimeMinutes", "status", "createdAt", "createdBy", "version"]
+    },
+    "Meeting": {
+      "title": "Meeting",
+      "description": "Organization meeting schedule, agenda, room booking reference, and minutes summary",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "meetingCode": { "type": "string", "maxLength": 48 },
+        "title": { "type": "string", "maxLength": 180 },
+        "meetingType": { "type": "string", "enum": ["EXECUTIVE", "DEPARTMENT", "COMMITTEE", "EXTERNAL", "ONLINE"] },
+        "meetingDate": { "type": "string", "maxLength": 32 },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "roomName": { "type": "string", "maxLength": 120 },
+        "roomId": { "type": "string", "maxLength": 64 },
+        "onlineLink": { "type": "string", "maxLength": 240 },
+        "chairpersonName": { "type": "string", "maxLength": 120 },
+        "secretaryName": { "type": "string", "maxLength": 120 },
+        "expectedAttendees": { "type": "number" },
+        "agendaSummary": { "type": "string", "maxLength": 1000 },
+        "minutesSummary": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["SCHEDULED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "meetingCode", "title", "meetingType", "meetingDate", "startTime", "endTime", "roomName", "chairpersonName", "expectedAttendees", "agendaSummary", "status", "createdAt", "createdBy", "version"]
+    },
+    "MeetingRoom": {
+      "title": "MeetingRoom",
+      "description": "Office conference and meeting room registry with capacity and AV equipment",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "roomCode": { "type": "string", "maxLength": 32 },
+        "roomName": { "type": "string", "maxLength": 120 },
+        "floorLocation": { "type": "string", "maxLength": 80 },
+        "capacity": { "type": "number" },
+        "equipmentList": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["AVAILABLE", "IN_USE", "MAINTENANCE"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "roomCode", "roomName", "floorLocation", "capacity", "status", "createdAt", "createdBy", "version"]
+    },
+    "MeetingActionItem": {
+      "title": "MeetingActionItem",
+      "description": "Post-meeting decision and assigned follow-up action item",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "actionCode": { "type": "string", "maxLength": 48 },
+        "meetingId": { "type": "string", "maxLength": 64 },
+        "meetingTitle": { "type": "string", "maxLength": 180 },
+        "title": { "type": "string", "maxLength": 200 },
+        "assigneeName": { "type": "string", "maxLength": 120 },
+        "assigneeEmployeeId": { "type": "string", "maxLength": 64 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"] },
+        "status": { "type": "string", "enum": ["PENDING", "IN_PROGRESS", "COMPLETED", "OVERDUE"] },
+        "notes": { "type": "string", "maxLength": 600 },
+        "completedDate": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "actionCode", "meetingId", "meetingTitle", "title", "assigneeName", "dueDate", "priority", "status", "createdAt", "createdBy", "version"]
+    },
+    "NewYearEvent": {
+      "title": "NewYearEvent",
+      "description": "Lao New Year (Pi Mai Lao) and International New Year annual celebration plan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "eventCode": { "type": "string", "maxLength": 48 },
+        "title": { "type": "string", "maxLength": 180 },
+        "festivalType": { "type": "string", "enum": ["LAO_NEW_YEAR", "INTL_NEW_YEAR"] },
+        "eventYear": { "type": "number" },
+        "eventDate": { "type": "string", "maxLength": 32 },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "venue": { "type": "string", "maxLength": 160 },
+        "leadOrganizerName": { "type": "string", "maxLength": 120 },
+        "leadEmployeeId": { "type": "string", "maxLength": 64 },
+        "expectedGuests": { "type": "number" },
+        "budgetPlannedLak": { "type": "number" },
+        "budgetActualLak": { "type": "number" },
+        "programHighlights": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["PLANNING", "APPROVED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "eventCode", "title", "festivalType", "eventYear", "eventDate", "startTime", "endTime", "venue", "leadOrganizerName", "expectedGuests", "budgetPlannedLak", "budgetActualLak", "status", "createdAt", "createdBy", "version"]
+    },
+    "NewYearTask": {
+      "title": "NewYearTask",
+      "description": "Committee preparation checklist and budget expense item for Lao and International New Year events",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "taskCode": { "type": "string", "maxLength": 48 },
+        "eventId": { "type": "string", "maxLength": 64 },
+        "eventTitle": { "type": "string", "maxLength": 180 },
+        "festivalType": { "type": "string", "enum": ["LAO_NEW_YEAR", "INTL_NEW_YEAR"] },
+        "category": { "type": "string", "enum": ["BACI_CEREMONY", "CATERING_BANQUET", "STAGE_SOUND", "GIFTS_LUCKY_DRAW", "INVITATION_DECOR", "VENUE_SECURITY"] },
+        "title": { "type": "string", "maxLength": 180 },
+        "assigneeName": { "type": "string", "maxLength": 120 },
+        "assigneeEmployeeId": { "type": "string", "maxLength": 64 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "estimatedCostLak": { "type": "number" },
+        "actualCostLak": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "taskCode", "eventId", "eventTitle", "festivalType", "category", "title", "assigneeName", "dueDate", "estimatedCostLak", "actualCostLak", "status", "createdAt", "createdBy", "version"]
+    },
+    "NewYearGuest": {
+      "title": "NewYearGuest",
+      "description": "Invited VIP, partner, retired senior, and staff guest list with RSVP check-in tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "guestCode": { "type": "string", "maxLength": 48 },
+        "eventId": { "type": "string", "maxLength": 64 },
+        "eventTitle": { "type": "string", "maxLength": 180 },
+        "festivalType": { "type": "string", "enum": ["LAO_NEW_YEAR", "INTL_NEW_YEAR"] },
+        "guestName": { "type": "string", "maxLength": 120 },
+        "organizationOrDept": { "type": "string", "maxLength": 140 },
+        "guestType": { "type": "string", "enum": ["VIP_EXECUTIVE", "STAFF", "PARTNER_ORG", "RETIRED_SENIOR"] },
+        "phone": { "type": "string", "maxLength": 32 },
+        "rsvpStatus": { "type": "string", "enum": ["INVITED", "CONFIRMED", "ATTENDED", "DECLINED"] },
+        "tableAssignment": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "guestCode", "eventId", "eventTitle", "festivalType", "guestName", "organizationOrDept", "guestType", "rsvpStatus", "createdAt", "createdBy", "version"]
+    },
+    "LhseMeeting": {
+      "title": "LhseMeeting",
+      "description": "LHSE corporate governance session (Board of Directors, Executive Committee, AGM, Party Committee, Annual Review, Ministry Coordination) with quorum and official minutes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "sessionCode": { "type": "string", "maxLength": 32 },
+        "sessionNumber": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 180 },
+        "category": { "type": "string", "enum": ["BOARD_OF_DIRECTORS", "EXECUTIVE_COMMITTEE", "SHAREHOLDER_AGM", "PARTY_COMMITTEE", "ANNUAL_REVIEW", "MINISTRY_COORD"] },
+        "meetingDate": { "type": "string", "maxLength": 16 },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "venue": { "type": "string", "maxLength": 160 },
+        "chairpersonName": { "type": "string", "maxLength": 120 },
+        "secretaryName": { "type": "string", "maxLength": 120 },
+        "quorumRequired": { "type": "number" },
+        "quorumPresent": { "type": "number" },
+        "agendaOverview": { "type": "string", "maxLength": 1200 },
+        "minutesRefNumber": { "type": "string", "maxLength": 64 },
+        "minutesSummary": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["SCHEDULED", "IN_PROGRESS", "COMPLETED", "POSTPONED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "sessionCode", "sessionNumber", "title", "category", "meetingDate", "startTime", "endTime", "venue", "chairpersonName", "quorumRequired", "quorumPresent", "agendaOverview", "status", "createdAt", "createdBy", "version"]
+    },
+    "LhseMeetingResolution": {
+      "title": "LhseMeetingResolution",
+      "description": "Official binding resolution adopted during an LHSE governance meeting with responsible owner and implementation tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "resolutionCode": { "type": "string", "maxLength": 32 },
+        "resolutionNumber": { "type": "string", "maxLength": 64 },
+        "meetingId": { "type": "string", "maxLength": 128 },
+        "meetingTitle": { "type": "string", "maxLength": 180 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "decisionText": { "type": "string", "maxLength": 1200 },
+        "responsiblePersonName": { "type": "string", "maxLength": 120 },
+        "responsibleEmployeeId": { "type": "string", "maxLength": 128 },
+        "targetDeadline": { "type": "string", "maxLength": 16 },
+        "priority": { "type": "string", "enum": ["NORMAL", "HIGH", "URGENT"] },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "IMPLEMENTED", "DEFERRED"] },
+        "progressNotes": { "type": "string", "maxLength": 800 },
+        "completedDate": { "type": "string", "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "resolutionCode", "resolutionNumber", "meetingId", "meetingTitle", "subject", "decisionText", "responsiblePersonName", "targetDeadline", "priority", "status", "createdAt", "createdBy", "version"]
+    },
+    "LhseMeetingDelegate": {
+      "title": "LhseMeetingDelegate",
+      "description": "Corporate governance delegate roster, attendance status, and briefing pack dispatch tracker for LHSE meetings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "delegateCode": { "type": "string", "maxLength": 32 },
+        "meetingId": { "type": "string", "maxLength": 128 },
+        "meetingTitle": { "type": "string", "maxLength": 180 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "positionTitle": { "type": "string", "maxLength": 140 },
+        "organizationName": { "type": "string", "maxLength": 140 },
+        "delegateRole": { "type": "string", "enum": ["CHAIRPERSON", "BOARD_MEMBER", "EXECUTIVE", "MINISTRY_REP", "JV_PARTNER", "SECRETARY", "OBSERVER"] },
+        "attendanceStatus": { "type": "string", "enum": ["INVITED", "CONFIRMED", "ATTENDED", "EXCUSED"] },
+        "briefingPackSent": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "departmentId", "delegateCode", "meetingId", "meetingTitle", "fullName", "positionTitle", "organizationName", "delegateRole", "attendanceStatus", "briefingPackSent", "createdAt", "createdBy", "version"]
     }
   },
   "firestore": {
@@ -1635,6 +1963,54 @@
     "/employee_credentials/{credentialId}": {
       "schema": { "$ref": "#/entities/EmployeeCredential" },
       "description": "Employee-registry-linked username, scrypt password hash, and contract-staff phone verification records"
+    },
+    "/it_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/ItTicket" },
+      "description": "Internal office IT helpdesk support tickets"
+    },
+    "/it_equipment/{equipmentId}": {
+      "schema": { "$ref": "#/entities/ItEquipment" },
+      "description": "Internal office IT equipment, network devices, and software license inventory"
+    },
+    "/it_maintenance_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ItMaintenanceLog" },
+      "description": "Office IT preventive maintenance, backup, and security check logs"
+    },
+    "/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/Meeting" },
+      "description": "Executive, department, committee, and online meeting schedules and minutes"
+    },
+    "/meeting_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/MeetingRoom" },
+      "description": "Office conference and meeting room directory"
+    },
+    "/meeting_action_items/{actionId}": {
+      "schema": { "$ref": "#/entities/MeetingActionItem" },
+      "description": "Post-meeting decisions and follow-up action items"
+    },
+    "/new_year_events/{eventId}": {
+      "schema": { "$ref": "#/entities/NewYearEvent" },
+      "description": "Lao New Year (Pi Mai Lao) and International New Year event plans"
+    },
+    "/new_year_tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/NewYearTask" },
+      "description": "Committee preparation checklist and budget items for New Year celebrations"
+    },
+    "/new_year_guests/{guestId}": {
+      "schema": { "$ref": "#/entities/NewYearGuest" },
+      "description": "Invited guests and RSVP attendance records for New Year celebrations"
+    },
+    "/lhse_meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/LhseMeeting" },
+      "description": "LHSE corporate governance sessions (Board, Executive, AGM, Ministry Coordination) and official minutes"
+    },
+    "/lhse_meeting_resolutions/{resolutionId}": {
+      "schema": { "$ref": "#/entities/LhseMeetingResolution" },
+      "description": "Official binding resolutions adopted at LHSE meetings and implementation progress"
+    },
+    "/lhse_meeting_delegates/{delegateId}": {
+      "schema": { "$ref": "#/entities/LhseMeetingDelegate" },
+      "description": "LHSE meeting delegates, attendance confirmations, and briefing pack distribution"
     }
   }
 }

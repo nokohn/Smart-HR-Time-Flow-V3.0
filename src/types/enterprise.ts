@@ -52,6 +52,10 @@ export type MainModuleId =
   | 'contracts'
   | 'assets'
   | 'fleet'
+  | 'it-office'
+  | 'meetings'
+  | 'lhse-meetings'
+  | 'new-year-events'
   | 'imports'
   | 'reports'
   | 'admin'
@@ -1346,4 +1350,370 @@ export interface EmployeeCredentialRecord {
   updatedBy?: string;
   version: number;
 }
+
+export type ItTicketCategory =
+  | 'HARDWARE'
+  | 'SOFTWARE'
+  | 'NETWORK_WIFI'
+  | 'EMAIL_ACCOUNT'
+  | 'PRINTER_SCANNER'
+  | 'BIOMETRIC_ZKTECO'
+  | 'ACCESS_SECURITY'
+  | 'OTHER';
+
+export type ItTicketPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
+export type ItTicketStatus = 'OPEN' | 'IN_PROGRESS' | 'WAITING_PARTS' | 'RESOLVED' | 'CLOSED';
+
+export interface ItTicketRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  ticketCode: string;
+  title: string;
+  category: ItTicketCategory;
+  priority: ItTicketPriority;
+  requesterName: string;
+  requesterEmployeeId?: string;
+  locationRoom?: string;
+  deviceTag?: string;
+  assignedToName?: string;
+  assignedToUid?: string;
+  description: string;
+  resolutionNotes?: string;
+  status: ItTicketStatus;
+  createdAt: string;
+  updatedAt?: string;
+  resolvedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+export type ItEquipmentType =
+  | 'DESKTOP'
+  | 'LAPTOP'
+  | 'PRINTER'
+  | 'ROUTER_SWITCH'
+  | 'WIFI_AP'
+  | 'SERVER_NAS'
+  | 'PROJECTOR'
+  | 'UPS'
+  | 'SOFTWARE_LICENSE'
+  | 'BIOMETRIC_TERMINAL';
+
+export type ItEquipmentStatus = 'OPERATIONAL' | 'ASSIGNED' | 'IN_REPAIR' | 'SPARE' | 'RETIRED';
+
+export interface ItEquipmentRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  assetTag: string;
+  deviceName: string;
+  deviceType: ItEquipmentType;
+  brandModel: string;
+  serialNumber?: string;
+  ipAddress?: string;
+  locationRoom?: string;
+  assignedEmployeeId?: string;
+  assignedEmployeeName?: string;
+  warrantyExpiryDate?: string;
+  licenseSeats?: number;
+  status: ItEquipmentStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+export type ItMaintenanceTaskType =
+  | 'NETWORK_CHECK'
+  | 'SERVER_BACKUP'
+  | 'ANTIVIRUS_PATCH'
+  | 'PRINTER_SERVICE'
+  | 'CCTV_ACCESS'
+  | 'ZKTECO_SYNC_CHECK'
+  | 'PREVENTIVE_CLEANING';
+
+export type ItMaintenanceStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'ISSUE_FOUND';
+
+export interface ItMaintenanceLogRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  taskCode: string;
+  title: string;
+  taskType: ItMaintenanceTaskType;
+  targetSystem: string;
+  scheduledDate: string;
+  completedDate?: string;
+  performedByName: string;
+  downtimeMinutes: number;
+  status: ItMaintenanceStatus;
+  findings?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+// Meetings Management (ວຽກກອງປະຊຸມ)
+export type MeetingType =
+  | 'EXECUTIVE'
+  | 'DEPARTMENT'
+  | 'COMMITTEE'
+  | 'EXTERNAL'
+  | 'ONLINE';
+
+export type MeetingStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+
+export interface MeetingRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  meetingCode: string;
+  title: string;
+  meetingType: MeetingType;
+  meetingDate: string;
+  startTime: string;
+  endTime: string;
+  roomName: string;
+  roomId?: string;
+  onlineLink?: string;
+  chairpersonName: string;
+  secretaryName?: string;
+  expectedAttendees: number;
+  agendaSummary: string;
+  minutesSummary?: string;
+  status: MeetingStatus;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+export type MeetingRoomStatus = 'AVAILABLE' | 'IN_USE' | 'MAINTENANCE';
+
+export interface MeetingRoomRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  roomCode: string;
+  roomName: string;
+  floorLocation: string;
+  capacity: number;
+  equipmentList?: string;
+  status: MeetingRoomStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+export type MeetingActionPriority = 'LOW' | 'MEDIUM' | 'HIGH';
+export type MeetingActionStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'OVERDUE';
+
+export interface MeetingActionItemRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  actionCode: string;
+  meetingId: string;
+  meetingTitle: string;
+  title: string;
+  assigneeName: string;
+  assigneeEmployeeId?: string;
+  dueDate: string;
+  priority: MeetingActionPriority;
+  status: MeetingActionStatus;
+  notes?: string;
+  completedDate?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+// Lao New Year & International New Year Events (ວຽກຈັດງານປີໃໝ່ລາວ ແລະ ປີໃໝ່ສາກົນ)
+export type NewYearFestivalType = 'LAO_NEW_YEAR' | 'INTL_NEW_YEAR';
+export type NewYearEventStatus = 'PLANNING' | 'APPROVED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+
+export interface NewYearEventRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  eventCode: string;
+  title: string;
+  festivalType: NewYearFestivalType;
+  eventYear: number;
+  eventDate: string;
+  startTime: string;
+  endTime: string;
+  venue: string;
+  leadOrganizerName: string;
+  leadEmployeeId?: string;
+  expectedGuests: number;
+  budgetPlannedLak: number;
+  budgetActualLak: number;
+  programHighlights?: string;
+  status: NewYearEventStatus;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+export type NewYearTaskCategory =
+  | 'BACI_CEREMONY'
+  | 'CATERING_BANQUET'
+  | 'STAGE_SOUND'
+  | 'GIFTS_LUCKY_DRAW'
+  | 'INVITATION_DECOR'
+  | 'VENUE_SECURITY';
+
+export type NewYearTaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+
+export interface NewYearTaskRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  taskCode: string;
+  eventId: string;
+  eventTitle: string;
+  festivalType: NewYearFestivalType;
+  category: NewYearTaskCategory;
+  title: string;
+  assigneeName: string;
+  assigneeEmployeeId?: string;
+  dueDate: string;
+  estimatedCostLak: number;
+  actualCostLak: number;
+  status: NewYearTaskStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+export type NewYearGuestType = 'VIP_EXECUTIVE' | 'STAFF' | 'PARTNER_ORG' | 'RETIRED_SENIOR';
+export type NewYearRsvpStatus = 'INVITED' | 'CONFIRMED' | 'ATTENDED' | 'DECLINED';
+
+export interface NewYearGuestRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  guestCode: string;
+  eventId: string;
+  eventTitle: string;
+  festivalType: NewYearFestivalType;
+  guestName: string;
+  organizationOrDept: string;
+  guestType: NewYearGuestType;
+  phone?: string;
+  rsvpStatus: NewYearRsvpStatus;
+  tableAssignment?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+// LHSE Corporate & Board Meetings (ວຽກກອງປະຊຸມ ລຮລ)
+export type LhseMeetingCategory =
+  | 'BOARD_OF_DIRECTORS'
+  | 'EXECUTIVE_COMMITTEE'
+  | 'SHAREHOLDER_AGM'
+  | 'PARTY_COMMITTEE'
+  | 'ANNUAL_REVIEW'
+  | 'MINISTRY_COORD';
+
+export type LhseMeetingStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'POSTPONED' | 'CANCELLED';
+
+export interface LhseMeetingRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  sessionCode: string;
+  sessionNumber: string;
+  title: string;
+  category: LhseMeetingCategory;
+  meetingDate: string;
+  startTime: string;
+  endTime: string;
+  venue: string;
+  chairpersonName: string;
+  secretaryName?: string;
+  quorumRequired: number;
+  quorumPresent: number;
+  agendaOverview: string;
+  minutesRefNumber?: string;
+  minutesSummary?: string;
+  status: LhseMeetingStatus;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+export type LhseResolutionPriority = 'NORMAL' | 'HIGH' | 'URGENT';
+export type LhseResolutionStatus = 'OPEN' | 'IN_PROGRESS' | 'IMPLEMENTED' | 'DEFERRED';
+
+export interface LhseMeetingResolutionRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  resolutionCode: string;
+  resolutionNumber: string;
+  meetingId: string;
+  meetingTitle: string;
+  subject: string;
+  decisionText: string;
+  responsiblePersonName: string;
+  responsibleEmployeeId?: string;
+  targetDeadline: string;
+  priority: LhseResolutionPriority;
+  status: LhseResolutionStatus;
+  progressNotes?: string;
+  completedDate?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+export type LhseDelegateRole =
+  | 'CHAIRPERSON'
+  | 'BOARD_MEMBER'
+  | 'EXECUTIVE'
+  | 'MINISTRY_REP'
+  | 'JV_PARTNER'
+  | 'SECRETARY'
+  | 'OBSERVER';
+
+export type LhseDelegateAttendance = 'INVITED' | 'CONFIRMED' | 'ATTENDED' | 'EXCUSED';
+
+export interface LhseMeetingDelegateRecord {
+  id: string;
+  organizationId: string;
+  departmentId: string;
+  delegateCode: string;
+  meetingId: string;
+  meetingTitle: string;
+  fullName: string;
+  positionTitle: string;
+  organizationName: string;
+  delegateRole: LhseDelegateRole;
+  attendanceStatus: LhseDelegateAttendance;
+  briefingPackSent: boolean;
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+  version: number;
+}
+
+
 

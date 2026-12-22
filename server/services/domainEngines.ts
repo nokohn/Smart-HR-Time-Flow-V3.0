@@ -438,8 +438,16 @@ export function calculateScheduleAttendance(
 }
 
 /**
- * PHASE 09: Decimal-safe LAK Payroll Engine (LHSE No-Overtime Policy enforced: OT pay is always 0)
+ * PHASE 09: Exact BigInt LAK Payroll Engine (LHSE No-Overtime Policy enforced: OT pay is always 0)
+ * - Uses exact BigInt decimal scaling (up to 6 fractional digits on percentage rates)
+ * - Rounds HALF_UP to whole kip (LAK) in a single step — zero floating-point drift
+ * - Supports optional progressive tax brackets and social security salary ceiling & employer share
  */
+export interface PayrollTaxBracket {
+  upToLak: number | null; // null = no upper cap (top bracket)
+  ratePercent: number;
+}
+
 export interface PayrollInput {
   baseSalaryLak: number;
   allowancesLak: number;
@@ -448,14 +456,89 @@ export interface PayrollInput {
   deductionsLak: number;
   taxRatePercent: number;
   socialSecurityRatePercent: number;
+  socialSecurityCeilingLak?: number | null;
+  socialSecurityEmployerRatePercent?: number | null;
+  taxBrackets?: PayrollTaxBracket[];
+}
+
+export interface PayrollCalculationStep {
+  code: string;
+  label: string;
+  amountLak: number;
+  formula: string;
 }
 
 export interface PayrollOutput {
   grossEarningsLak: number;
+  taxableBaseLak: number;
+  socialSecurityBaseLak: number;
   taxLak: number;
   socialSecurityLak: number;
+  employerSocialSecurityLak: number;
   netSalaryLak: number;
   approvedOtLak: 0;
+  calculationSteps: PayrollCalculationStep[];
+}
+
+const RATE_DECIMAL_PLACES = 6;
+const RATE_SCALE = 10n ** BigInt(RATE_DECIMAL_PLACES); // 1_000_000n
+const PERCENT_DENOMINATOR = 100n * RATE_SCALE; // 100_000_000n
+
+/**
+ * Parses a non-negative percentage (0..100, up to 6 decimals) into an exact scaled BigInt
+ * without multiplying floats (avoids `1.005 * 100 = 100.49999999999999`).
+ */
+function parseRateToScaledBigInt(ratePercent: number): bigint {
+  if (!Number.isFinite(ratePercent) || ratePercent < 0 || ratePercent > 100) {
+    throw new Error(`Invalid payroll ratePercent "${ratePercent}": expected finite value between 0 and 100`);
+  }
+  // Format with fixed precision, strip trailing noise only beyond 6 decimals via string parsing
+  const rawStr = ratePercent.toFixed(RATE_DECIMAL_PLACES);
+  const [intPart, fracPart = ''] = rawStr.split('.');
+  const normalizedFrac = fracPart.padEnd(RATE_DECIMAL_PLACES, '0').slice(0, RATE_DECIMAL_PLACES);
+  return BigInt(intPart) * RATE_SCALE + BigInt(normalizedFrac);
+}
+
+/**
+ * Exact BigInt percentage calculation with HALF_UP rounding to whole kip (LAK).
+ * Example: percentOfLakHalfUp(10_000_000, 1.005) === 100_500
+ * Example: percentOfLakHalfUp(10_000_000, 0.125) === 12_500
+ */
+export function percentOfLakHalfUp(amountLak: number, ratePercent: number): number {
+  if (!Number.isFinite(amountLak) || amountLak <= 0 || ratePercent <= 0) {
+    return 0;
+  }
+  const wholeAmount = BigInt(Math.round(amountLak));
+  const scaledRate = parseRateToScaledBigInt(ratePercent);
+  const numerator = wholeAmount * scaledRate;
+  const quotient = numerator / PERCENT_DENOMINATOR;
+  const remainder = numerator % PERCENT_DENOMINATOR;
+  const rounded = remainder * 2n >= PERCENT_DENOMINATOR ? quotient + 1n : quotient;
+  return Number(rounded);
+}
+
+export function calculateProgressiveTaxLak(taxableBaseLak: number, brackets: PayrollTaxBracket[]): number {
+  if (taxableBaseLak <= 0 || brackets.length === 0) return 0;
+  const sorted = [...brackets].sort((a, b) => {
+    if (a.upToLak === null && b.upToLak === null) return 0;
+    if (a.upToLak === null) return 1;
+    if (b.upToLak === null) return -1;
+    return a.upToLak - b.upToLak;
+  });
+
+  let prevCap = 0;
+  let totalTax = 0;
+  for (const bracket of sorted) {
+    if (taxableBaseLak <= prevCap) break;
+    const upper = bracket.upToLak === null ? taxableBaseLak : Math.min(taxableBaseLak, Math.max(prevCap, Math.round(bracket.upToLak)));
+    const slice = Math.max(0, upper - prevCap);
+    if (slice > 0) {
+      totalTax += percentOfLakHalfUp(slice, bracket.ratePercent);
+    }
+    if (bracket.upToLak === null) break;
+    prevCap = Math.max(prevCap, Math.round(bracket.upToLak));
+  }
+  return totalTax;
 }
 
 export function calculateDecimalSafePayroll(input: PayrollInput): PayrollOutput {
@@ -466,16 +549,69 @@ export function calculateDecimalSafePayroll(input: PayrollInput): PayrollOutput 
   const deductions = Math.max(0, Math.round(input.deductionsLak));
 
   const grossEarningsLak = base + allow + bonus;
-  const taxLak = Math.round((grossEarningsLak * Math.round(input.taxRatePercent * 100)) / 10000);
-  const socialSecurityLak = Math.round((grossEarningsLak * Math.round(input.socialSecurityRatePercent * 100)) / 10000);
+  const ssCeiling =
+    typeof input.socialSecurityCeilingLak === 'number' && Number.isFinite(input.socialSecurityCeilingLak) && input.socialSecurityCeilingLak > 0
+      ? Math.round(input.socialSecurityCeilingLak)
+      : null;
+  const socialSecurityBaseLak = ssCeiling !== null ? Math.min(grossEarningsLak, ssCeiling) : grossEarningsLak;
+  const socialSecurityLak = percentOfLakHalfUp(socialSecurityBaseLak, input.socialSecurityRatePercent);
+  const employerSsRate =
+    typeof input.socialSecurityEmployerRatePercent === 'number' && Number.isFinite(input.socialSecurityEmployerRatePercent) && input.socialSecurityEmployerRatePercent > 0
+      ? input.socialSecurityEmployerRatePercent
+      : 0;
+  const employerSocialSecurityLak = percentOfLakHalfUp(socialSecurityBaseLak, employerSsRate);
+
+  const taxableBaseLak = grossEarningsLak;
+  const useBrackets = Array.isArray(input.taxBrackets) && input.taxBrackets.length > 0;
+  const taxLak = useBrackets
+    ? calculateProgressiveTaxLak(taxableBaseLak, input.taxBrackets!)
+    : percentOfLakHalfUp(taxableBaseLak, input.taxRatePercent);
+
   const netSalaryLak = Math.max(0, grossEarningsLak - deductions - taxLak - socialSecurityLak);
+
+  const calculationSteps: PayrollCalculationStep[] = [
+    {
+      code: 'GROSS',
+      label: 'Gross Earnings (Base + Allowances + Bonuses; OT = 0)',
+      amountLak: grossEarningsLak,
+      formula: `${base} + ${allow} + ${bonus} + 0 (OT)`
+    },
+    {
+      code: 'SOCIAL_SECURITY',
+      label: ssCeiling !== null ? `Social Security (Capped at ${ssCeiling} LAK)` : 'Social Security (Employee)',
+      amountLak: socialSecurityLak,
+      formula: `${socialSecurityBaseLak} × ${input.socialSecurityRatePercent}% (HALF_UP)`
+    },
+    {
+      code: 'INCOME_TAX',
+      label: useBrackets ? 'Personal Income Tax (Progressive Brackets)' : 'Personal Income Tax',
+      amountLak: taxLak,
+      formula: useBrackets ? `${taxableBaseLak} across ${input.taxBrackets!.length} bracket(s)` : `${taxableBaseLak} × ${input.taxRatePercent}% (HALF_UP)`
+    },
+    {
+      code: 'DEDUCTIONS',
+      label: 'Other Deductions',
+      amountLak: deductions,
+      formula: `${deductions}`
+    },
+    {
+      code: 'NET_PAY',
+      label: 'Net Salary Payable (LAK)',
+      amountLak: netSalaryLak,
+      formula: `${grossEarningsLak} - ${deductions} - ${taxLak} - ${socialSecurityLak}`
+    }
+  ];
 
   return {
     grossEarningsLak,
+    taxableBaseLak,
+    socialSecurityBaseLak,
     taxLak,
     socialSecurityLak,
+    employerSocialSecurityLak,
     netSalaryLak,
-    approvedOtLak: 0
+    approvedOtLak: 0,
+    calculationSteps
   };
 }
 

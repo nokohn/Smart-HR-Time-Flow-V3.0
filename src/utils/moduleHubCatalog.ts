@@ -19,11 +19,23 @@ import type {
   HolidayRecord,
   HrmSubmoduleId,
   ImportJobRecord,
+  ItEquipmentRecord,
+  ItMaintenanceLogRecord,
+  ItTicketRecord,
   JobPosition,
   KpiEvaluationRecord,
   LanguageCode,
   LeaveRequestRecord,
+  LhseMeetingDelegateRecord,
+  LhseMeetingRecord,
+  LhseMeetingResolutionRecord,
   MainModuleId,
+  MeetingActionItemRecord,
+  MeetingRecord,
+  MeetingRoomRecord,
+  NewYearEventRecord,
+  NewYearGuestRecord,
+  NewYearTaskRecord,
   OfficeRecord,
   OrganizationalUnit,
   PayrollRecordItem,
@@ -118,6 +130,18 @@ export interface ModuleHubInput {
   assets: AssetRecord[];
   vehicles: VehicleRecord[];
   vehicleBookings: VehicleBookingRecord[];
+  itTickets?: ItTicketRecord[];
+  itEquipment?: ItEquipmentRecord[];
+  itMaintenanceLogs?: ItMaintenanceLogRecord[];
+  meetings?: MeetingRecord[];
+  meetingRooms?: MeetingRoomRecord[];
+  meetingActionItems?: MeetingActionItemRecord[];
+  lhseMeetings?: LhseMeetingRecord[];
+  lhseResolutions?: LhseMeetingResolutionRecord[];
+  lhseDelegates?: LhseMeetingDelegateRecord[];
+  newYearEvents?: NewYearEventRecord[];
+  newYearTasks?: NewYearTaskRecord[];
+  newYearGuests?: NewYearGuestRecord[];
   importJobs: ImportJobRecord[];
   users: UserProfile[];
   auditLogs: AuditLogRecord[];
@@ -135,6 +159,10 @@ export const SELECTABLE_MODULE_ORDER: SelectableModuleId[] = [
   'contracts',
   'assets',
   'fleet',
+  'it-office',
+  'meetings',
+  'lhse-meetings',
+  'new-year-events',
   'approvals',
   'reports',
   'imports',
@@ -208,7 +236,26 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
   const scopedAssets = byDept(input.assets);
   const scopedVehicles = byDept(input.vehicles);
   const scopedBookings = byDept(input.vehicleBookings);
+  const scopedItTickets = byDept(input.itTickets || []);
+  const scopedItEquipment = byDept(input.itEquipment || []);
+  const scopedItMaintenance = byDept(input.itMaintenanceLogs || []);
+  const scopedMeetings = byDept(input.meetings || []);
+  const scopedMeetingRooms = byDept(input.meetingRooms || []);
+  const scopedMeetingActions = byDept(input.meetingActionItems || []);
+  const scopedLhseMeetings = byDept(input.lhseMeetings || []);
+  const scopedLhseResolutions = byDept(input.lhseResolutions || []);
+  const scopedLhseDelegates = byDept(input.lhseDelegates || []);
+  const scopedNewYearEvents = byDept(input.newYearEvents || []);
+  const scopedNewYearTasks = byDept(input.newYearTasks || []);
+  const scopedNewYearGuests = byDept(input.newYearGuests || []);
   const scopedAudit = byDept(input.auditLogs);
+  const openItTickets = scopedItTickets.filter((t) => ['OPEN', 'IN_PROGRESS', 'WAITING_PARTS'].includes(t.status));
+  const upcomingMeetings = scopedMeetings.filter((m) => ['SCHEDULED', 'IN_PROGRESS'].includes(m.status));
+  const openMeetingActions = scopedMeetingActions.filter((a) => ['PENDING', 'IN_PROGRESS', 'OVERDUE'].includes(a.status));
+  const upcomingLhseMeetings = scopedLhseMeetings.filter((m) => ['SCHEDULED', 'IN_PROGRESS'].includes(m.status));
+  const openLhseResolutions = scopedLhseResolutions.filter((r) => ['OPEN', 'IN_PROGRESS'].includes(r.status));
+  const activeNewYearEvents = scopedNewYearEvents.filter((e) => ['PLANNING', 'APPROVED', 'IN_PROGRESS'].includes(e.status));
+  const pendingNewYearTasks = scopedNewYearTasks.filter((t) => ['PENDING', 'IN_PROGRESS'].includes(t.status));
 
   const pendingLeaves = scopedLeaves.filter((l) => isPendingStatus(l.status));
   const pendingTransfers = scopedTransfers.filter((t) => isPendingStatus(t.status));
@@ -877,6 +924,261 @@ export function buildModuleHubCatalog(input: ModuleHubInput): HubModuleSummary[]
           statusLabel: translateStatus(b.status, lang),
           metaRight: `${b.passengerCount} ${isLo ? 'ຄົນ' : 'pax'}`,
           targetModule: 'fleet' as const
+        }))
+      ]
+    },
+
+    'it-office': {
+      id: 'it-office',
+      category: 'OPERATIONS',
+      descriptionLo: 'ແຈ້ງບັນຫາໄອທີ (Helpdesk), ທະບຽນອຸປະກອນໄອທີ-ເຄືອຂ່າຍ ແລະ ບັນທຶກບຳລຸງຮັກສາລະບົບພາຍໃນສຳນັກງານ',
+      descriptionEn: 'Internal office IT helpdesk tickets, hardware/software/network inventory, and preventive maintenance logs',
+      totalCount: scopedItTickets.length + scopedItEquipment.length,
+      pendingCount: openItTickets.length,
+      primaryMetricLabelLo: 'ບັນຫາໄອທີເປີດຢູ່',
+      primaryMetricLabelEn: 'Open IT Tickets',
+      secondaryNoteLo: `ອຸປະກອນໄອທີ ${scopedItEquipment.length} · ບຳລຸງຮັກສາ ${scopedItMaintenance.length}`,
+      secondaryNoteEn: `${scopedItEquipment.length} IT devices · ${scopedItMaintenance.length} maintenance logs`,
+      stats: [
+        { label: isLo ? 'ບັນຫາໄອທີເປີດຢູ່' : 'Open Tickets', value: openItTickets.length },
+        { label: isLo ? 'ໃບແຈ້ງບັນຫາທັງໝົດ' : 'Total Tickets', value: scopedItTickets.length },
+        { label: isLo ? 'ອຸປະກອນໄອທີ & ຊອບແວ' : 'IT Equipment', value: scopedItEquipment.length },
+        { label: isLo ? 'ບັນທຶກບຳລຸງຮັກສາ' : 'Maintenance Logs', value: scopedItMaintenance.length }
+      ],
+      submenus: [
+        {
+          id: 'it-office-helpdesk',
+          labelLo: 'ແຈ້ງບັນຫາ & ຊ່ວຍເຫຼືອໄອທີ',
+          labelEn: 'IT Helpdesk & Support',
+          descriptionLo: 'ຕິດຕາມການແຈ້ງສ້ອມ, ເຄືອຂ່າຍ, ອີເມວ ແລະ ເຄື່ອງສະແກນ',
+          descriptionEn: 'Track support requests for workstations, Wi-Fi, email, and terminals',
+          count: scopedItTickets.length,
+          pendingCount: openItTickets.length,
+          targetModule: 'it-office'
+        },
+        {
+          id: 'it-office-inventory',
+          labelLo: 'ອຸປະກອນໄອທີ & ບຳລຸງຮັກສາລະບົບ',
+          labelEn: 'IT Inventory & Maintenance',
+          descriptionLo: 'ທະບຽນຄອມພິວເຕີ, ເຄື່ອງພິມ, Router, Backup ແລະ ການກວດກາປະຈຳເດືອນ',
+          descriptionEn: 'Manage office computers, printers, network gear, backups, and routine checks',
+          count: scopedItEquipment.length + scopedItMaintenance.length,
+          pendingCount: scopedItMaintenance.filter((m) => m.status === 'SCHEDULED' || m.status === 'ISSUE_FOUND').length,
+          targetModule: 'it-office'
+        }
+      ],
+      previewRecords: [
+        ...sortRecent(scopedItTickets).slice(0, 5).map((tk) => ({
+          id: tk.id,
+          primary: `${tk.ticketCode} · ${tk.title}`,
+          secondary: `${tk.requesterName}${tk.locationRoom ? ` · ${tk.locationRoom}` : ''}`,
+          departmentCode: formatDepartmentCode(tk.departmentId),
+          status: tk.status,
+          statusLabel: translateStatus(tk.status, lang),
+          metaRight: tk.priority,
+          targetModule: 'it-office' as const
+        })),
+        ...sortRecent(scopedItEquipment).slice(0, 3).map((eq) => ({
+          id: `eq-${eq.id}`,
+          primary: `${eq.assetTag} · ${eq.deviceName}`,
+          secondary: `${eq.brandModel}${eq.assignedEmployeeName ? ` · ${eq.assignedEmployeeName}` : ''}`,
+          departmentCode: formatDepartmentCode(eq.departmentId),
+          status: eq.status,
+          statusLabel: translateStatus(eq.status, lang),
+          metaRight: eq.ipAddress || eq.deviceType,
+          targetModule: 'it-office' as const
+        }))
+      ]
+    },
+
+    meetings: {
+      id: 'meetings',
+      category: 'OPERATIONS',
+      descriptionLo: 'ຕາຕະລາງກອງປະຊຸມ, ຈອງຫ້ອງປະຊຸມສຳນັກງານ, ວາລະກອງປະຊຸມ ແລະ ຕິດຕາມມະຕິ/ວຽກມອບໝາຍຫຼັງກອງປະຊຸມ',
+      descriptionEn: 'Meeting schedule & agenda, office meeting rooms, and post-meeting minutes & action item tracking',
+      totalCount: scopedMeetings.length,
+      pendingCount: upcomingMeetings.length + openMeetingActions.length,
+      primaryMetricLabelLo: 'ກອງປະຊຸມທັງໝົດ',
+      primaryMetricLabelEn: 'Meetings',
+      secondaryNoteLo: `ກຳລັງຈະມາເຖິງ ${upcomingMeetings.length} · ຫ້ອງປະຊຸມ ${scopedMeetingRooms.length} · ວຽກຄ້າງ ${openMeetingActions.length}`,
+      secondaryNoteEn: `${upcomingMeetings.length} upcoming · ${scopedMeetingRooms.length} rooms · ${openMeetingActions.length} open actions`,
+      stats: [
+        { label: isLo ? 'ກອງປະຊຸມກຳລັງຈະມາ' : 'Upcoming Meetings', value: upcomingMeetings.length },
+        { label: isLo ? 'ກອງປະຊຸມທັງໝົດ' : 'Total Meetings', value: scopedMeetings.length },
+        { label: isLo ? 'ຫ້ອງປະຊຸມສຳນັກງານ' : 'Meeting Rooms', value: scopedMeetingRooms.length },
+        { label: isLo ? 'ມະຕິ/ວຽກຕິດຕາມຄ້າງ' : 'Open Action Items', value: openMeetingActions.length }
+      ],
+      submenus: [
+        {
+          id: 'meetings-schedule',
+          labelLo: 'ຕາຕະລາງ & ວາລະກອງປະຊຸມ',
+          labelEn: 'Meeting Schedule & Agenda',
+          descriptionLo: 'ຈັດຕາຕະລາງກອງປະຊຸມຄະນະບໍລິຫານ, ພະແນກ ແລະ ກອງປະຊຸມອອນລາຍ',
+          descriptionEn: 'Plan executive, department, committee, and online meetings',
+          count: scopedMeetings.length,
+          pendingCount: upcomingMeetings.length,
+          targetModule: 'meetings'
+        },
+        {
+          id: 'meetings-rooms-actions',
+          labelLo: 'ຫ້ອງປະຊຸມ & ມະຕິຕິດຕາມ',
+          labelEn: 'Rooms & Action Items',
+          descriptionLo: 'ຄຸ້ມຄອງຫ້ອງປະຊຸມ ແລະ ຕິດຕາມຜົນການປະຕິບັດມະຕິກອງປະຊຸມ',
+          descriptionEn: 'Manage office meeting rooms and track assigned action items',
+          count: scopedMeetingRooms.length + scopedMeetingActions.length,
+          pendingCount: openMeetingActions.length,
+          targetModule: 'meetings'
+        }
+      ],
+      previewRecords: [
+        ...sortRecent(scopedMeetings).slice(0, 5).map((m) => ({
+          id: m.id,
+          primary: `${m.meetingCode} · ${m.title}`,
+          secondary: `${m.meetingDate} ${m.startTime}–${m.endTime} · ${m.roomName}`,
+          departmentCode: formatDepartmentCode(m.departmentId),
+          status: m.status,
+          statusLabel: translateStatus(m.status, lang),
+          metaRight: `${m.expectedAttendees} ${isLo ? 'ຄົນ' : 'pax'}`,
+          targetModule: 'meetings' as const
+        })),
+        ...sortRecent(scopedMeetingActions).slice(0, 3).map((a) => ({
+          id: `ma-${a.id}`,
+          primary: `${a.actionCode} · ${a.title}`,
+          secondary: `${a.assigneeName} · ${a.meetingTitle}`,
+          departmentCode: formatDepartmentCode(a.departmentId),
+          status: a.status,
+          statusLabel: translateStatus(a.status, lang),
+          metaRight: a.dueDate,
+          targetModule: 'meetings' as const
+        }))
+      ]
+    },
+
+    'lhse-meetings': {
+      id: 'lhse-meetings',
+      category: 'OPERATIONS',
+      descriptionLo: 'ກອງປະຊຸມສະພາບໍລິຫານ ລຮລ, ຄະນະອຳນວຍການ, ຜູ້ຖືຮຸ້ນ, ບັນທຶກມະຕິຕົກລົງ ລຮລ ແລະ ຄະນະຜູ້ແທນເຂົ້າຮ່ວມ',
+      descriptionEn: 'LHSE Board of Directors, Executive Committee & AGM sessions, official binding resolutions, and delegate rosters',
+      totalCount: scopedLhseMeetings.length,
+      pendingCount: upcomingLhseMeetings.length + openLhseResolutions.length,
+      primaryMetricLabelLo: 'ກອງປະຊຸມ ລຮລ',
+      primaryMetricLabelEn: 'LHSE Sessions',
+      secondaryNoteLo: `ກຳລັງຈະມາເຖິງ ${upcomingLhseMeetings.length} · ມະຕິກຳລັງປະຕິບັດ ${openLhseResolutions.length} · ຜູ້ແທນ ${scopedLhseDelegates.length}`,
+      secondaryNoteEn: `${upcomingLhseMeetings.length} upcoming · ${openLhseResolutions.length} open resolutions · ${scopedLhseDelegates.length} delegates`,
+      stats: [
+        { label: isLo ? 'ກອງປະຊຸມ ລຮລ ທັງໝົດ' : 'LHSE Sessions', value: scopedLhseMeetings.length },
+        { label: isLo ? 'ກຳລັງຈະມາເຖິງ' : 'Upcoming Sessions', value: upcomingLhseMeetings.length },
+        { label: isLo ? 'ມະຕິຕົກລົງ ລຮລ' : 'Official Resolutions', value: scopedLhseResolutions.length, detail: `${openLhseResolutions.length} ${isLo ? 'ກຳລັງປະຕິບັດ' : 'open'}` },
+        { label: isLo ? 'ຄະນະຜູ້ແທນ' : 'Delegates', value: scopedLhseDelegates.length }
+      ],
+      submenus: [
+        {
+          id: 'lhse-sessions',
+          labelLo: 'ຕາຕະລາງກອງປະຊຸມ ລຮລ',
+          labelEn: 'LHSE Governance Sessions',
+          descriptionLo: 'ສະພາບໍລິຫານ, ຄະນະອຳນວຍການ, ຜູ້ຖືຮຸ້ນ, ສະຫຼຸບປະຈຳປີ ແລະ ບັນທຶກກອງປະຊຸມ',
+          descriptionEn: 'Board, Executive, AGM, annual review sessions, quorum, and official minutes',
+          count: scopedLhseMeetings.length,
+          pendingCount: upcomingLhseMeetings.length,
+          targetModule: 'lhse-meetings'
+        },
+        {
+          id: 'lhse-resolutions-delegates',
+          labelLo: 'ມະຕິກອງປະຊຸມ & ຄະນະຜູ້ແທນ',
+          labelEn: 'Resolutions & Delegates',
+          descriptionLo: 'ຕິດຕາມຜົນການປະຕິບັດມະຕິ ລຮລ ແລະ ການຈັດສົ່ງເອກະສານປະກອບກອງປະຊຸມ',
+          descriptionEn: 'Track binding LHSE resolutions, deadlines, delegates, and briefing packs',
+          count: scopedLhseResolutions.length + scopedLhseDelegates.length,
+          pendingCount: openLhseResolutions.length,
+          targetModule: 'lhse-meetings'
+        }
+      ],
+      previewRecords: [
+        ...sortRecent(scopedLhseMeetings).slice(0, 5).map((s) => ({
+          id: s.id,
+          primary: `${s.sessionCode} · ${s.title}`,
+          secondary: `${s.sessionNumber} · ${s.meetingDate} · ${s.chairpersonName}`,
+          departmentCode: formatDepartmentCode(s.departmentId),
+          status: s.status,
+          statusLabel: translateStatus(s.status, lang),
+          metaRight: `${s.quorumPresent}/${s.quorumRequired}`,
+          targetModule: 'lhse-meetings' as const
+        })),
+        ...sortRecent(scopedLhseResolutions).slice(0, 3).map((r) => ({
+          id: `lr-${r.id}`,
+          primary: `${r.resolutionNumber} · ${r.subject}`,
+          secondary: `${r.responsiblePersonName} · ${r.meetingTitle}`,
+          departmentCode: formatDepartmentCode(r.departmentId),
+          status: r.status,
+          statusLabel: translateStatus(r.status, lang),
+          metaRight: r.targetDeadline,
+          targetModule: 'lhse-meetings' as const
+        }))
+      ]
+    },
+
+    'new-year-events': {
+      id: 'new-year-events',
+      category: 'OPERATIONS',
+      descriptionLo: 'ແຜນຈັດງານບຸນປີໃໝ່ລາວ (ບາສີສູ່ຂວັນ, ຫົດນ້ຳພະ) ແລະ ປີໃໝ່ສາກົນ, ງົບປະມານ, ການກະກຽມ ແລະ ລາຍຊື່ແຂກ',
+      descriptionEn: 'Lao New Year (Pi Mai Lao) and International New Year celebration planning, budget checklists, and guest RSVP lists',
+      totalCount: scopedNewYearEvents.length,
+      pendingCount: pendingNewYearTasks.length,
+      primaryMetricLabelLo: 'ງານປີໃໝ່ທັງໝົດ',
+      primaryMetricLabelEn: 'New Year Events',
+      secondaryNoteLo: `ກຳລັງກະກຽມ ${activeNewYearEvents.length} · ໜ້າວຽກຄ້າງ ${pendingNewYearTasks.length} · ແຂກ ${scopedNewYearGuests.length}`,
+      secondaryNoteEn: `${activeNewYearEvents.length} active events · ${pendingNewYearTasks.length} open tasks · ${scopedNewYearGuests.length} guests`,
+      stats: [
+        { label: isLo ? 'ແຜນງານປີໃໝ່' : 'Event Plans', value: scopedNewYearEvents.length },
+        { label: isLo ? 'ໜ້າວຽກກະກຽມຄ້າງ' : 'Open Tasks', value: pendingNewYearTasks.length },
+        { label: isLo ? 'ລາຍຊື່ແຂກຖືກເຊີນ' : 'Invited Guests', value: scopedNewYearGuests.length },
+        {
+          label: isLo ? 'ແຂກຢືນຢັນ/ເຂົ້າຮ່ວມ' : 'Confirmed / Attended',
+          value: scopedNewYearGuests.filter((g) => g.rsvpStatus === 'CONFIRMED' || g.rsvpStatus === 'ATTENDED').length
+        }
+      ],
+      submenus: [
+        {
+          id: 'ny-events-plan',
+          labelLo: 'ແຜນງານປີໃໝ່ລາວ & ປີໃໝ່ສາກົນ',
+          labelEn: 'Lao & Intl New Year Programs',
+          descriptionLo: 'ກຳນົດການ, ສະຖານທີ່, ງົບປະມານ ແລະ ຄະນະຮັບຜິດຊອບຈັດງານ',
+          descriptionEn: 'Manage schedules, venues, budgets, and organizing leads',
+          count: scopedNewYearEvents.length,
+          pendingCount: activeNewYearEvents.length,
+          targetModule: 'new-year-events'
+        },
+        {
+          id: 'ny-tasks-guests',
+          labelLo: 'ງົບປະມານ, ການກະກຽມ & ລາຍຊື່ແຂກ',
+          labelEn: 'Checklist & Guest RSVP',
+          descriptionLo: 'ພາຂວັນບາສີ, ອາຫານ-ເຄື່ອງດື່ມ, ຂອງຂວັນຈັບສະຫຼາກ ແລະ ເຊັກຊື່ແຂກ',
+          descriptionEn: 'Track Baci trays, catering, gifts, and guest RSVP attendance',
+          count: scopedNewYearTasks.length + scopedNewYearGuests.length,
+          pendingCount: pendingNewYearTasks.length,
+          targetModule: 'new-year-events'
+        }
+      ],
+      previewRecords: [
+        ...sortRecent(scopedNewYearEvents).slice(0, 5).map((ev) => ({
+          id: ev.id,
+          primary: `${ev.eventCode} · ${ev.title}`,
+          secondary: `${ev.eventDate} · ${ev.venue}`,
+          departmentCode: formatDepartmentCode(ev.departmentId),
+          status: ev.status,
+          statusLabel: translateStatus(ev.status, lang),
+          metaRight: formatCurrencyLak(ev.budgetPlannedLak, lang),
+          targetModule: 'new-year-events' as const
+        })),
+        ...sortRecent(scopedNewYearTasks).slice(0, 3).map((tk) => ({
+          id: `nyt-${tk.id}`,
+          primary: `${tk.taskCode} · ${tk.title}`,
+          secondary: `${tk.assigneeName} · ${tk.eventTitle}`,
+          departmentCode: formatDepartmentCode(tk.departmentId),
+          status: tk.status,
+          statusLabel: translateStatus(tk.status, lang),
+          metaRight: tk.dueDate,
+          targetModule: 'new-year-events' as const
         }))
       ]
     },

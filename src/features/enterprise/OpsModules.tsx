@@ -39,6 +39,7 @@ import {
   translateDomainEnum,
   translateStatus
 } from '../../utils/laoLabels';
+import { getMoneyParseErrorMessage, parseWholeKipLak } from '../../utils/moneyInput';
 import type {
   AssetRecord,
   ContractRecord,
@@ -220,6 +221,11 @@ export const OpsModules: React.FC<{
   // 2. Procurement Handlers
   const handleCreatePr = async (e: React.FormEvent) => {
     e.preventDefault();
+    const totalRes = parseWholeKipLak(prTotal, { requirePositive: true });
+    if (!totalRes.ok || totalRes.value === null) {
+      pushToast('error', getMoneyParseErrorMessage(totalRes.errorCode, isLo ? 'ມູນຄ່າຄາດຄະເນ (ກີບ)' : 'Estimated Total (LAK)', lang));
+      return;
+    }
     const prNumber = `PR-${new Date().getFullYear()}-${String(purchaseRequests.length + 1).padStart(4, '0')}`;
     const id = `pr-${Date.now()}`;
     await saveScopedDoc('purchase_requests', id, {
@@ -228,7 +234,7 @@ export const OpsModules: React.FC<{
       departmentId: selectedDepartment !== 'ALL' ? selectedDepartment : profile.departmentId,
       prNumber,
       purpose: prPurpose.trim(),
-      estimatedTotalLak: Number(prTotal) || 0,
+      estimatedTotalLak: totalRes.value,
       selectedSupplierName: prSupplier.trim(),
       status: 'SUBMITTED',
       createdAt: new Date().toISOString(),
@@ -335,6 +341,11 @@ export const OpsModules: React.FC<{
   // 3. Contracts Handler
   const handleCreateContract = async (e: React.FormEvent) => {
     e.preventDefault();
+    const valRes = parseWholeKipLak(ctrVal, { requirePositive: true });
+    if (!valRes.ok || valRes.value === null) {
+      pushToast('error', getMoneyParseErrorMessage(valRes.errorCode, isLo ? 'ມູນຄ່າສັນຍາ (ກີບ)' : 'Contract Value (LAK)', lang));
+      return;
+    }
     const id = `ctr-${Date.now()}`;
     const num = `CTR-${new Date().getFullYear()}-${String(contracts.length + 1).padStart(4, '0')}`;
     await saveScopedDoc('contracts', id, {
@@ -345,7 +356,7 @@ export const OpsModules: React.FC<{
       title: ctrTitle.trim(),
       contractType: ctrType,
       counterpartyName: ctrCounterparty.trim(),
-      valueLak: Number(ctrVal) || 0,
+      valueLak: valRes.value,
       currency: 'LAK',
       effectiveDate: ctrEff,
       expiryDate: ctrExp || ctrEff,
@@ -362,6 +373,11 @@ export const OpsModules: React.FC<{
   // 4. Assets Handler
   const handleCreateAsset = async (e: React.FormEvent) => {
     e.preventDefault();
+    const costRes = parseWholeKipLak(astCost, { requirePositive: true });
+    if (!costRes.ok || costRes.value === null) {
+      pushToast('error', getMoneyParseErrorMessage(costRes.errorCode, isLo ? 'ມູນຄ່າຊື້ຊັບສິນ (ກີບ)' : 'Acquisition Cost (LAK)', lang));
+      return;
+    }
     const id = `ast-${Date.now()}`;
     const assetCode = `AST-LHSE-${String(assets.length + 1).padStart(4, '0')}`;
     await saveScopedDoc('assets', id, {
@@ -372,7 +388,7 @@ export const OpsModules: React.FC<{
       name: astName.trim(),
       category: astCat,
       acquisitionDate: new Date().toISOString().slice(0, 10),
-      acquisitionCostLak: Number(astCost) || 0,
+      acquisitionCostLak: costRes.value,
       usefulLifeYears: Number(astLife) || 5,
       status: 'AVAILABLE',
       createdAt: new Date().toISOString(),
