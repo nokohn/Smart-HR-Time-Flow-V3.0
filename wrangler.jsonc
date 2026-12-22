@@ -15,6 +15,7 @@
   },
   "alias": {
     "@aws-sdk/client-s3": "./server/security/workerModuleStub.ts",
+    "iconv-lite": "./server/security/workerIconvLite.ts",
     "vite": "./server/security/workerModuleStub.ts",
     "dotenv/config": "./server/security/workerModuleStub.ts"
   },

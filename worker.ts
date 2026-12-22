@@ -44,13 +44,11 @@ let apiHandler: ReturnType<typeof httpServerHandler<WorkerEnv>> | null = null;
 
 function syncWorkerEnv(env: WorkerEnv, authoritativeOrigin: string): void {
   for (const key of WORKER_ENV_KEYS) {
+    if (key === 'NODE_ENV') continue;
     const val = env[key];
     if (typeof val === 'string' && val.length > 0) {
       process.env[key] = val;
     }
-  }
-  if (!process.env.NODE_ENV) {
-    process.env.NODE_ENV = 'production';
   }
   if (!process.env.TRUST_PROXY_HOPS) {
     process.env.TRUST_PROXY_HOPS = '1';
