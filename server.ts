@@ -32,9 +32,13 @@ export function resolveTrustProxyHops(): number {
   return Math.max(0, Math.min(5, raw));
 }
 
+function resolvePrimaryAppOrigin(): string | null {
+  return normalizeOrigin(process.env.APP_URL) || normalizeOrigin(process.env.RENDER_EXTERNAL_URL);
+}
+
 export function buildAllowedCorsOrigins(isProduction: boolean): Set<string> {
   const allowed = new Set<string>();
-  const appOrigin = normalizeOrigin(process.env.APP_URL);
+  const appOrigin = resolvePrimaryAppOrigin();
   if (appOrigin && (!isProduction || appOrigin.startsWith('https://'))) {
     allowed.add(appOrigin);
   }
@@ -84,7 +88,7 @@ export function isCorsOriginAllowed(
 }
 
 export function buildCspDirectives(isProduction: boolean): Record<string, string[]> {
-  const appOrigin = normalizeOrigin(process.env.APP_URL);
+  const appOrigin = resolvePrimaryAppOrigin();
   const extraOrigins = (process.env.ALLOWED_CORS_ORIGINS || '')
     .split(',')
     .map((s) => normalizeOrigin(s))
@@ -274,7 +278,7 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
 async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production';
   if (isProduction) {
-    const appOrigin = normalizeOrigin(process.env.APP_URL);
+    const appOrigin = resolvePrimaryAppOrigin();
     if (!appOrigin || !appOrigin.startsWith('https://')) {
       throw new Error('PRODUCTION_CONFIG_ERROR: APP_URL must be configured as an exact HTTPS origin in production');
     }

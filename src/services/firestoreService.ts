@@ -186,6 +186,13 @@ export function exportRowsToCsv(filename: string, headers: string[], rows: Array
   URL.revokeObjectURL(url);
 }
 
+export function resolveApiUrl(endpoint: string): string {
+  if (!endpoint.startsWith('/')) return endpoint;
+  const rawBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  if (!rawBase) return endpoint;
+  return `${rawBase.replace(/\/+$/, '')}${endpoint}`;
+}
+
 export async function apiFetch<T = unknown>(
   endpoint: string,
   _profile: UserProfile | null,
@@ -199,7 +206,7 @@ export async function apiFetch<T = unknown>(
   if (!headers.has('Content-Type') && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
-  const resp = await fetch(endpoint, { ...init, headers });
+  const resp = await fetch(resolveApiUrl(endpoint), { ...init, headers });
   if (!resp.ok) {
     const body = await resp.json().catch(() => ({ error: resp.statusText }));
     throw new Error(body.error || `Request failed (${resp.status})`);

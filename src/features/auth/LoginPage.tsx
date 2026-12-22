@@ -32,6 +32,7 @@ import {
   type ConfirmationResult
 } from 'firebase/auth';
 import { auth, googleProvider } from '../../firebase';
+import { resolveApiUrl } from '../../services/firestoreService';
 import { Button, Input } from '../../components/ui';
 import { LhseLogo } from '../../components/brand/LhseLogo';
 import {
@@ -245,7 +246,7 @@ export const LoginPage: React.FC<{
 
   const runServerPreCheck = async (identifier?: string): Promise<boolean> => {
     try {
-      const resp = await fetch('/api/v1/auth/pre-check', {
+      const resp = await fetch(resolveApiUrl('/api/v1/auth/pre-check'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -307,7 +308,7 @@ export const LoginPage: React.FC<{
       return;
     }
     try {
-      const resp = await fetch('/api/v1/auth/record-attempt', {
+      const resp = await fetch(resolveApiUrl('/api/v1/auth/record-attempt'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
