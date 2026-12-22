@@ -4,16 +4,18 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm install --include=dev && npm run build
+    buildCommand: npm install --include=dev --legacy-peer-deps && npm run build
     startCommand: npm start
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_VERSION
-        value: 22.14.0
+        value: "22"
       - key: NODE_ENV
         value: production
       - key: TRUST_PROXY_HOPS
         value: "1"
+      - key: LHSE_ENABLE_ADMIN_REVOCATION_CHECK
+        value: "false"
       - key: LHSE_STRUCTURED_SECURITY_LOGS
         value: "true"
       - key: QR_SESSION_SECRET

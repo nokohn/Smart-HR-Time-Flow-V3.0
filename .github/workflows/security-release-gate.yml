@@ -47,7 +47,7 @@ jobs:
         run: npm test
 
       - name: Strict Firestore & Storage Rules Emulator Suite (MUST NOT SKIP)
-        run: firebase emulators:exec --project demo-lhse-rules --only firestore,storage "npm run test:emulator:strict"
+        run: firebase emulators:exec --config firebase.emulator.json --project demo-lhse-rules --only firestore,storage "npm run test:emulator:strict"
 
       - name: Production Build & Public Asset Hygiene Check
         run: |
