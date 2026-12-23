@@ -5,6 +5,8 @@ import * as esbuild from 'esbuild';
 
 const rootDir = process.cwd();
 const outFile = path.resolve(rootDir, 'dist-worker/worker.mjs');
+const bodyParserShimPath = path.resolve(rootDir, 'server/security/workerBodyParserStub.ts');
+const rawBodyShimPath = path.resolve(rootDir, 'server/security/workerRawBody.ts');
 const iconvShimPath = path.resolve(rootDir, 'server/security/workerIconvLite.ts');
 const emptyStubPath = path.resolve(rootDir, 'server/security/workerModuleStub.ts');
 
@@ -15,13 +17,23 @@ const nodeBuiltinSet = new Set(
 const cloudflareWorkerPlugin = {
   name: 'lhse-cloudflare-worker-shims',
   setup(build) {
-    // Intercept iconv-lite everywhere (including transitive CJS require inside raw-body & body-parser)
+    // Replace Express's internal body-parser, raw-body, and iconv-lite with our
+    // Workers-safe node:stream + WHATWG TextDecoder/TextEncoder polyfills so
+    // legacy require_streams chains never enter the Cloudflare Worker bundle.
+    build.onResolve({ filter: /^body-parser(\/.*)?$/ }, () => ({
+      path: bodyParserShimPath
+    }));
+
+    build.onResolve({ filter: /^raw-body(\/.*)?$/ }, () => ({
+      path: rawBodyShimPath
+    }));
+
     build.onResolve({ filter: /^iconv-lite(\/.*)?$/ }, () => ({
       path: iconvShimPath
     }));
 
-    // Stub unused optional Node-only modules (unzipper optional S3 reader, dev vite, dotenv, firebase-admin)
-    build.onResolve({ filter: /^(@aws-sdk\/client-s3|vite|dotenv(\/.*)?|firebase-admin(\/.*)?)$/ }, () => ({
+    // Stub unused optional Node-only modules (unzipper optional S3 reader, dev vite, dotenv, firebase-admin, debug optional supports-color)
+    build.onResolve({ filter: /^(@aws-sdk\/client-s3|vite|dotenv(\/.*)?|firebase-admin(\/.*)?|supports-color(\/.*)?)$/ }, () => ({
       path: emptyStubPath
     }));
 
@@ -31,7 +43,7 @@ const cloudflareWorkerPlugin = {
       external: true
     }));
 
-    // Bridge CJS require('fs'|'http'|'events'|...) to static ESM imports of node:* so zero dynamic require() exists in workerd
+    // Bridge CJS require('stream'|'buffer'|'fs'|'http'|'events'|...) to static ESM imports of node:* so zero dynamic require() exists in workerd
     build.onResolve({ filter: /.*/ }, (args) => {
       if (args.namespace === 'node-builtin-cjs-bridge') {
         return { path: args.path, external: true };
@@ -47,7 +59,11 @@ const cloudflareWorkerPlugin = {
     });
 
     build.onLoad({ filter: /.*/, namespace: 'node-builtin-cjs-bridge' }, (args) => ({
-      contents: `import * as __mod from ${JSON.stringify(args.path)}; module.exports = __mod.default !== undefined ? __mod.default : __mod;`,
+      contents: [
+        `import * as __mod from ${JSON.stringify(args.path)};`,
+        `const __def = __mod.default;`,
+        `module.exports = typeof __def === 'function' ? __def : (__def && typeof __def === 'object' ? Object.assign({}, __mod, __def) : __mod);`
+      ].join(' '),
       loader: 'js'
     }));
   }
@@ -55,9 +71,10 @@ const cloudflareWorkerPlugin = {
 
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
 
-await esbuild.build({
+const buildResult = await esbuild.build({
   entryPoints: [path.resolve(rootDir, 'worker.ts')],
   bundle: true,
+  metafile: true,
   format: 'esm',
   platform: 'node',
   target: 'es2022',
@@ -70,10 +87,41 @@ await esbuild.build({
   outfile: outFile
 });
 
-const builtCode = fs.readFileSync(outFile, 'utf8');
-if (builtCode.includes('require_streams') || builtCode.includes('iconv-lite/lib/index')) {
-  throw new Error('WORKER_BUILD_ERROR: Unexpected iconv-lite reference leaked into dist-worker/worker.mjs');
+const metaInputs = Object.keys(buildResult.metafile.inputs);
+const forbiddenInputPattern = /node_modules\/(iconv-lite|raw-body|body-parser)\//;
+const leakedInputs = metaInputs.filter((inputPath) => forbiddenInputPattern.test(inputPath));
+if (leakedInputs.length > 0) {
+  throw new Error(
+    `WORKER_BUILD_ERROR: Forbidden legacy parser/iconv inputs leaked into bundle: ${leakedInputs.join(', ')}`
+  );
 }
 
+const metaOutputs = Object.values(buildResult.metafile.outputs);
+const externalImports = metaOutputs.flatMap((o) => o.imports.filter((imp) => imp.external));
+const invalidExternals = externalImports.filter(
+  (imp) => !imp.path.startsWith('node:') && !imp.path.startsWith('cloudflare:')
+);
+if (invalidExternals.length > 0) {
+  throw new Error(
+    `WORKER_BUILD_ERROR: Unbundled external imports found in Worker bundle: ${invalidExternals.map((i) => i.path).join(', ')}`
+  );
+}
+
+const builtCode = fs.readFileSync(outFile, 'utf8');
+const forbiddenMarkers = [
+  'require_streams',
+  'iconv-lite/lib/index',
+  'node_modules/raw-body',
+  'node_modules/body-parser'
+];
+for (const marker of forbiddenMarkers) {
+  if (builtCode.includes(marker)) {
+    throw new Error(`WORKER_BUILD_ERROR: Forbidden legacy stream dependency "${marker}" leaked into dist-worker/worker.mjs`);
+  }
+}
+
+const uniqueExternals = [...new Set(externalImports.map((i) => i.path))].sort();
 const kb = (Buffer.byteLength(builtCode, 'utf8') / 1024).toFixed(1);
-console.log(`Built Cloudflare Worker bundle: dist-worker/worker.mjs (${kb} KiB)`);
+console.log(
+  `Built Cloudflare Worker bundle: dist-worker/worker.mjs (${kb} KiB, ${uniqueExternals.length} verified node:/cloudflare: externals)`
+);

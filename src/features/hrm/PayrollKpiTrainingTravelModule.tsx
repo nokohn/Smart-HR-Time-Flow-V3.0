@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Award, Banknote, Briefcase, CalendarCheck, CheckCircle2, Clock, Download, Edit3, FileCheck, Flag, GraduationCap, HeartHandshake, Plus, Printer, Receipt, ShieldAlert, Sliders, Target, TrendingUp } from 'lucide-react';
+import { Award, Banknote, Briefcase, CalendarCheck, CheckCircle2, Clock, Download, Edit3, FileCheck, Flag, GraduationCap, HeartHandshake, LayoutGrid, List, Plus, Printer, Receipt, ShieldAlert, Sliders, Target, TrendingUp } from 'lucide-react';
 import {
   Button,
   DataTable,
@@ -23,6 +23,8 @@ import { KpiWeightConfigModal } from './KpiWeightConfigModal';
 import { EmployeeKpiTargetModal } from './EmployeeKpiTargetModal';
 import { KpiCheckinReviewModal } from '../portal/KpiCheckinReviewModal';
 import { KpiEvaluationSummaryWidget } from '../../components/hrm/KpiEvaluationSummaryWidget';
+import { EmployeeKpiEvaluationCard } from '../../components/hrm/EmployeeKpiEvaluationCard';
+import { KpiMilestoneProgressBar } from '../../components/hrm/KpiMilestoneProgressBar';
 import { useToast } from '../../hooks/useToast';
 import {
   apiFetch,
@@ -47,6 +49,10 @@ import {
 } from '../../utils/kpiWeightConfig';
 import { buildKpiEvaluationsCsvExport } from '../../utils/kpiExport';
 import { computeSingleTargetAttainment } from '../../utils/employeeKpiTargets';
+import {
+  buildKpiEvaluationProgressModel,
+  findLinkedTargetPlanForEvaluation
+} from '../../utils/kpiEvaluationProgress';
 import { formatLakDisplay, getMoneyParseErrorMessage, parseWholeKipLak } from '../../utils/moneyInput';
 import { getPercentParseErrorMessage, parsePercentRate } from '../../utils/percentInput';
 import { LHSE_PENDING_CONFIRMATIONS } from '../../config/lhseConfig';
@@ -134,6 +140,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   const [kMetricScores, setKMetricScores] = React.useState<Record<string, string>>({});
   const [kpiCycleFilter, setKpiCycleFilter] = React.useState<string>('ALL');
   const [kpiStatusFilter, setKpiStatusFilter] = React.useState<string>('ALL');
+  const [kpiViewMode, setKpiViewMode] = React.useState<'CARDS' | 'TABLE'>('CARDS');
 
   // Quarterly Employee Quantitative KPI Targets & Milestone modal/filter state
   const [targetModalOpen, setTargetModalOpen] = React.useState(false);
@@ -1376,22 +1383,24 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                   key: 'milestones',
                   header: isLo ? 'ນ້ຳໜັກ Milestone (100%)' : 'Milestones (100%)',
                   render: (r) => {
-                    const achievedCount = r.milestones.filter((m) => m.status === 'ACHIEVED').length;
+                    const progressModel = buildKpiEvaluationProgressModel({
+                      evaluation: { weightedScore: r.milestoneProgressPercent },
+                      linkedPlan: r,
+                      lang
+                    });
                     return (
-                      <div className="space-y-1 max-w-[220px]">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 font-mono-tabular">
+                      <div className="space-y-1 min-w-[200px] max-w-[260px]">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 font-mono-tabular tabular-nums">
                           <Flag className="w-3 h-3 text-[#15966B]" />
-                          {achievedCount}/{r.milestones.length} · {r.milestoneProgressPercent.toFixed(1)}%
+                          {progressModel.achievedCount}/{progressModel.totalMilestones} · {r.milestoneProgressPercent.toFixed(1)}%
                         </div>
-                        <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                          <div
-                            className="h-full bg-[#15966B] dark:bg-emerald-500 rounded-full"
-                            style={{ width: `${Math.min(100, Math.max(0, r.milestoneProgressPercent))}%` }}
-                          />
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {r.milestones.map((m) => `M${m.quarterMonth}:${m.weightPercent}%`).join(' · ')}
-                        </div>
+                        <KpiMilestoneProgressBar
+                          lang={lang}
+                          valuePercent={r.milestoneProgressPercent}
+                          barColor="#15966B"
+                          markers={progressModel.markers}
+                          compact
+                        />
                       </div>
                     );
                   }
@@ -1523,68 +1532,177 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
               </span>
             </div>
 
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={filteredKpiEvaluations.length === 0}
-              onClick={handleExportKpiCsv}
-              className="whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              {isLo
-                ? `ສົ່ງອອກລາຍງານ CSV (${filteredKpiEvaluations.length})`
-                : `Export Archive CSV (${filteredKpiEvaluations.length})`}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label={isLo ? 'ຮູບແບບການສະແດງຜົນ KPI' : 'KPI Evaluation View Mode'}
+                className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800"
+              >
+                <button
+                  type="button"
+                  onClick={() => setKpiViewMode('CARDS')}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    kpiViewMode === 'CARDS'
+                      ? 'bg-white dark:bg-slate-900 text-[#0B2447] dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  {isLo ? 'ກາດຜົນງານ' : 'Cards'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKpiViewMode('TABLE')}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    kpiViewMode === 'TABLE'
+                      ? 'bg-white dark:bg-slate-900 text-[#0B2447] dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  {isLo ? 'ຕາຕະລາງ' : 'Table'}
+                </button>
+              </div>
+
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={filteredKpiEvaluations.length === 0}
+                onClick={handleExportKpiCsv}
+                className="whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {isLo
+                  ? `ສົ່ງອອກລາຍງານ CSV (${filteredKpiEvaluations.length})`
+                  : `Export Archive CSV (${filteredKpiEvaluations.length})`}
+              </Button>
+            </div>
           </div>
 
-          <DataTable
-            data={filteredKpiEvaluations}
-            keyExtractor={(r) => r.id}
-            columns={[
-              { key: 'cycle', header: isLo ? 'ຮອບການປະເມີນ' : 'Cycle', render: (r) => <span className="font-mono-tabular font-medium">{r.cycleLabel}</span> },
-              { key: 'emp', header: isLo ? 'ພະນັກງານ' : 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
-              {
-                key: 'metrics',
-                header: isLo ? 'ໂຄງສ້າງຕົວຊີ້ວັດ' : 'Weighted Metrics',
-                render: (r) => (
-                  <div className="text-xs text-slate-700 dark:text-slate-300">
-                    <span className="font-mono-tabular font-semibold">{r.indicators?.length || 0}</span>{' '}
-                    {isLo ? 'ຕົວຊີ້ວັດ' : 'metrics'}
-                    {r.indicators && r.indicators.length > 0 && (
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[240px]">
-                        {r.indicators.map((ind) => `${ind.name} (${ind.weightPercent}%)`).join(' · ')}
-                      </div>
-                    )}
-                  </div>
-                )
-              },
-              { key: 'score', header: isLo ? 'ຄະແນນຖ່ວງນ້ຳໜັກ' : 'Weighted Score', align: 'right', render: (r) => <span className="font-mono-tabular font-bold">{r.weightedScore}</span> },
-              { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
-              {
-                key: 'act',
-                header: t('common.actions'),
-                render: (r) =>
-                  canManageHr && r.status !== 'FINAL_APPROVED' ? (
-                    <Button
-                      size="sm"
-                      onClick={() =>
+          {kpiViewMode === 'CARDS' ? (
+            filteredKpiEvaluations.length === 0 ? (
+              <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-3">
+                <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+                  {isLo
+                    ? 'ຍັງບໍ່ມີກາດການປະເມີນຜົນງານ KPI ທີ່ຕົງກັບຕົວກັ່ນຕອງນີ້. ສ້າງການປະເມີນໃໝ່ເພື່ອຕິດຕາມແຖບຄວາມຄືບໜ້າ ແລະ ຈຸດ Milestone ຂອງພະນັກງານ.'
+                    : 'No employee KPI evaluation cards match the current filter. Create an evaluation to track weighted score progress bars and milestone markers.'}
+                </p>
+                {canManageHr && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setKEmpId(employees[0]?.id || '');
+                      setKpiOpen(true);
+                    }}
+                    className="whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4" />
+                    {isLo ? 'ສ້າງການປະເມີນໃໝ່' : 'New KPI Evaluation'}
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {filteredKpiEvaluations.map((rec) => {
+                  const emp = employees.find((e) => e.id === rec.employeeId) || null;
+                  const linkedPlan = findLinkedTargetPlanForEvaluation(rec, employeeKpiTargets);
+                  return (
+                    <EmployeeKpiEvaluationCard
+                      key={rec.id}
+                      evaluation={rec}
+                      employee={emp}
+                      linkedPlan={linkedPlan}
+                      lang={lang}
+                      canManageHr={canManageHr}
+                      onFinalApprove={(targetEval) =>
                         void commitHrmWorkflowApproval({
                           module: 'KPI',
                           collection: 'kpi_evaluations',
-                          recordId: r.id,
-                          expectedVersion: r.version || 1,
-                          successMessage: isLo ? 'ອະນຸມັດການປະເມີນ KPI ຂັ້ນສຸດທ້າຍສຳເລັດ' : 'KPI evaluation final approved'
+                          recordId: targetEval.id,
+                          expectedVersion: targetEval.version || 1,
+                          successMessage: isLo
+                            ? 'ອະນຸມັດການປະເມີນ KPI ຂັ້ນສຸດທ້າຍສຳເລັດ'
+                            : 'KPI evaluation final approved'
                         })
                       }
-                    >
-                      {isLo ? 'ອະນຸມັດຂັ້ນສຸດທ້າຍ' : 'Final Approve'}
-                    </Button>
-                  ) : (
-                    '—'
+                    />
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <DataTable
+              data={filteredKpiEvaluations}
+              keyExtractor={(r) => r.id}
+              columns={[
+                { key: 'cycle', header: isLo ? 'ຮອບການປະເມີນ' : 'Cycle', render: (r) => <span className="font-mono-tabular font-medium">{r.cycleLabel}</span> },
+                { key: 'emp', header: isLo ? 'ພະນັກງານ' : 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },
+                {
+                  key: 'metrics',
+                  header: isLo ? 'ໂຄງສ້າງຕົວຊີ້ວັດ' : 'Weighted Metrics',
+                  render: (r) => (
+                    <div className="text-xs text-slate-700 dark:text-slate-300">
+                      <span className="font-mono-tabular font-semibold">{r.indicators?.length || 0}</span>{' '}
+                      {isLo ? 'ຕົວຊີ້ວັດ' : 'metrics'}
+                      {r.indicators && r.indicators.length > 0 && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[240px]">
+                          {r.indicators.map((ind) => `${ind.name} (${ind.weightPercent}%)`).join(' · ')}
+                        </div>
+                      )}
+                    </div>
                   )
-              }
-            ]}
-          />
+                },
+                {
+                  key: 'progress',
+                  header: isLo ? 'ຄວາມຄືບໜ້າ & Milestone' : 'Progress & Milestones',
+                  render: (r) => {
+                    const linkedPlan = findLinkedTargetPlanForEvaluation(r, employeeKpiTargets);
+                    const model = buildKpiEvaluationProgressModel({
+                      evaluation: r,
+                      linkedPlan,
+                      lang
+                    });
+                    return (
+                      <div className="min-w-[210px] max-w-[260px]">
+                        <KpiMilestoneProgressBar
+                          lang={lang}
+                          valuePercent={model.scorePercent}
+                          barColor={model.tier.barColor}
+                          markers={model.markers}
+                          compact
+                        />
+                      </div>
+                    );
+                  }
+                },
+                { key: 'score', header: isLo ? 'ຄະແນນຖ່ວງນ້ຳໜັກ' : 'Weighted Score', align: 'right', render: (r) => <span className="font-mono-tabular tabular-nums font-bold">{r.weightedScore}</span> },
+                { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.status} /> },
+                {
+                  key: 'act',
+                  header: t('common.actions'),
+                  render: (r) =>
+                    canManageHr && r.status !== 'FINAL_APPROVED' ? (
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          void commitHrmWorkflowApproval({
+                            module: 'KPI',
+                            collection: 'kpi_evaluations',
+                            recordId: r.id,
+                            expectedVersion: r.version || 1,
+                            successMessage: isLo ? 'ອະນຸມັດການປະເມີນ KPI ຂັ້ນສຸດທ້າຍສຳເລັດ' : 'KPI evaluation final approved'
+                          })
+                        }
+                      >
+                        {isLo ? 'ອະນຸມັດຂັ້ນສຸດທ້າຍ' : 'Final Approve'}
+                      </Button>
+                    ) : (
+                      '—'
+                    )
+                }
+              ]}
+            />
+          )}
         </>
       )}
 

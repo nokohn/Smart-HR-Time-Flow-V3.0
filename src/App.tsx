@@ -402,9 +402,12 @@ export default function App() {
   ]);
 
   React.useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+    let hydratedUid: string | null = null;
+
+    const hydrateAuthenticatedUser = async (fbUser: typeof auth.currentUser) => {
       const seq = ++authSeqRef.current;
       if (!fbUser) {
+        hydratedUid = null;
         baselineTokenVersionRef.current = null;
         setSessionRevokedReason(null);
         setUnverifiedUserEmail(null);
@@ -419,6 +422,7 @@ export default function App() {
         Boolean(fbUser.phoneNumber) &&
         fbUser.providerData.some((p) => p.providerId === 'phone');
       if (!fbUser.emailVerified && !isPhoneVerified) {
+        hydratedUid = null;
         baselineTokenVersionRef.current = null;
         setSessionRevokedReason(null);
         setUnverifiedUserEmail(fbUser.email || null);
@@ -438,6 +442,7 @@ export default function App() {
         const conn = await testFirestoreConnection();
         if (seq !== authSeqRef.current) return;
         if (!conn.connected) {
+          hydratedUid = null;
           const isEn = i18n.language === 'en';
           const statusMsg =
             conn.status === 'ACCESS_DENIED'
@@ -460,6 +465,7 @@ export default function App() {
         }
         const loadedProfile = await ensureUserProfileAndSeedOrg();
         if (seq !== authSeqRef.current) return;
+        hydratedUid = loadedProfile.uid;
         baselineTokenVersionRef.current = loadedProfile.tokenVersion || 1;
         setSessionRevokedReason(null);
         setLoginSessionNotice(null);
@@ -489,6 +495,7 @@ export default function App() {
           });
       } catch (err) {
         if (seq !== authSeqRef.current) return;
+        hydratedUid = null;
         setProfile(null);
         clearSmartNoticeFeed();
         setAuthError(
@@ -503,8 +510,23 @@ export default function App() {
           setAuthReady(true);
         }
       }
+    };
+
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      void hydrateAuthenticatedUser(fbUser);
     });
-    return () => unsub();
+
+    const handleWindowOnline = () => {
+      if (auth.currentUser && hydratedUid !== auth.currentUser.uid) {
+        void hydrateAuthenticatedUser(auth.currentUser);
+      }
+    };
+    window.addEventListener('online', handleWindowOnline);
+
+    return () => {
+      unsub();
+      window.removeEventListener('online', handleWindowOnline);
+    };
   }, []);
 
   // Real-time enforcement: immediately react to admin account suspension, role changes, or token rotation

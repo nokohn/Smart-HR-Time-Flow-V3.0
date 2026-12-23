@@ -22,6 +22,11 @@ import {
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
 import { EmployeeSkillsMatrix } from '../../components/hrm/EmployeeSkillsMatrix';
+import { KpiMilestoneProgressBar } from '../../components/hrm/KpiMilestoneProgressBar';
+import {
+  buildKpiEvaluationProgressModel,
+  findLinkedTargetPlanForEvaluation
+} from '../../utils/kpiEvaluationProgress';
 import { useToast } from '../../hooks/useToast';
 import {
   exportRowsToCsv,
@@ -1282,16 +1287,48 @@ export const EmployeeLifecycleModule: React.FC<{
                         </div>
                       )}
                       {empEvals.length > 0 && (
-                        <div className="space-y-1.5">
+                        <div className="space-y-2">
                           <div className="font-semibold text-[#0B2447] dark:text-slate-200">
                             {isLo ? 'ປະຫວັດການປະເມີນຜົນງານ' : 'KPI Evaluations'}
                           </div>
-                          {empEvals.map((k) => (
-                            <div key={k.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                              <span>{k.cycleLabel} · {isLo ? 'ຄະແນນ:' : 'Score:'} {k.weightedScore}</span>
-                              <StatusBadge status={k.status} />
-                            </div>
-                          ))}
+                          {empEvals.map((k) => {
+                            const linkedPlan = findLinkedTargetPlanForEvaluation(k, empTargets);
+                            const model = buildKpiEvaluationProgressModel({
+                              evaluation: k,
+                              linkedPlan,
+                              lang
+                            });
+                            return (
+                              <div
+                                key={k.id}
+                                className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                    <span className="font-mono-tabular tabular-nums font-bold text-[#0755AD] dark:text-sky-400">
+                                      {k.cycleLabel}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono-tabular tabular-nums font-semibold text-slate-900 dark:text-white">
+                                      {isLo ? 'ຄະແນນ:' : 'Score:'} {model.scorePercent.toFixed(1)} / 100
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className={`font-semibold ${model.tier.textClass}`}>
+                                      {isLo ? model.tier.labelLo : model.tier.labelEn}
+                                    </span>
+                                  </div>
+                                  <StatusBadge status={k.status} />
+                                </div>
+                                <KpiMilestoneProgressBar
+                                  lang={lang}
+                                  valuePercent={model.scorePercent}
+                                  barColor={model.tier.barColor}
+                                  markers={model.markers}
+                                  compact
+                                />
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                     </>

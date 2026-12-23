@@ -1,10 +1,47 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  initializeFirestore,
+  getFirestore,
+  enableNetwork,
+  doc,
+  getDocFromServer,
+  type Firestore
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createResilientFirestore(): Firestore {
+  const databaseId = firebaseConfig.firestoreDatabaseId;
+  const isBrowserRuntime =
+    typeof window !== 'undefined' && typeof document !== 'undefined';
+
+  if (isBrowserRuntime) {
+    try {
+      // Force WebChannel long-polling in browser runtimes so buffering proxies,
+      // firewalls, antivirus inspection, and iframe environments do not stall
+      // open HTTP/2 streams and trigger the 10-second offline backend timeout.
+      return initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: {
+            timeoutSeconds: 20
+          }
+        },
+        databaseId
+      );
+    } catch {
+      // Fallback if Firestore was already initialized in this runtime (e.g. HMR)
+      return getFirestore(app, databaseId);
+    }
+  }
+
+  return getFirestore(app, databaseId);
+}
+
+export const db = createResilientFirestore();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
@@ -105,7 +142,7 @@ export function classifyFirestoreConnectionError(error: unknown): FirestoreConne
     code === 'failed-precondition' ||
     code === 'invalid-argument' ||
     code === 'not-found' ||
-    lowerMsg.includes('database') && lowerMsg.includes('not found')
+    (lowerMsg.includes('database') && lowerMsg.includes('not found'))
   ) {
     return {
       connected: false,
@@ -127,6 +164,16 @@ export function classifyFirestoreConnectionError(error: unknown): FirestoreConne
   };
 }
 
+async function probeFirestoreServerOnce(): Promise<FirestoreConnectionResult> {
+  try {
+    await enableNetwork(db).catch(() => {});
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return { connected: true, status: 'HEALTHY' };
+  } catch (error) {
+    return classifyFirestoreConnectionError(error);
+  }
+}
+
 export async function testFirestoreConnection(): Promise<FirestoreConnectionResult> {
   const projectId = (firebaseConfig?.projectId || '').trim();
   const databaseId = (firebaseConfig?.firestoreDatabaseId || '').trim();
@@ -144,10 +191,12 @@ export async function testFirestoreConnection(): Promise<FirestoreConnectionResu
     };
   }
 
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return { connected: true, status: 'HEALTHY' };
-  } catch (error) {
-    return classifyFirestoreConnectionError(error);
+  const firstAttempt = await probeFirestoreServerOnce();
+  if (firstAttempt.connected || firstAttempt.status !== 'UNAVAILABLE') {
+    return firstAttempt;
   }
+
+  // Retry once after a short backoff to absorb transient proxy/cold-start handshakes
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  return probeFirestoreServerOnce();
 }

@@ -239,6 +239,7 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
   }
 
   // Scoped JSON payload limits: 16MB only for Excel imports, 2MB default for all other routes
+  // Note: Cloudflare Worker builds map body-parser to server/security/workerBodyParserStub.ts (zero raw-body / iconv-lite)
   app.use('/api/v1/imports/parse', express.json({ limit: '16mb' }));
   app.use(express.json({ limit: '2mb' }));
   app.use('/api/v1', apiV1Router);
