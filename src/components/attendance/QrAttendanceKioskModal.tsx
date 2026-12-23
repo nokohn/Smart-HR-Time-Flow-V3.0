@@ -24,6 +24,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { Button } from '../ui';
+import { LiveAttendanceBadge, LivePulseBeacon } from '../hrm/LiveAttendanceBadge';
 import type {
   AttendanceEventRecord,
   EmployeeRecord,
@@ -1359,9 +1360,15 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
                 <div>
-                  <h3 className="text-sm font-bold text-[#0B2447] dark:text-white">
-                    {isLo ? 'ບັນທຶກສະແກນ QR ມື້ນີ້' : "Today's QR Check-In Feed"}
-                  </h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold text-[#0B2447] dark:text-white">
+                      {isLo ? 'ບັນທຶກສະແກນ QR ມື້ນີ້' : "Today's QR Check-In Feed"}
+                    </h3>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0D7A56] dark:text-emerald-300">
+                      <LivePulseBeacon tone="emerald" pulse />
+                      <span>{isLo ? 'ສົດ' : 'Live'}</span>
+                    </span>
+                  </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular mt-0.5">
                     {todayWorkDate} · {todayQrCheckIns} {isLo ? 'ເຂົ້າ' : 'In'} / {todayQrCheckOuts}{' '}
                     {isLo ? 'ອອກ' : 'Out'}
@@ -1407,12 +1414,18 @@ export const QrAttendanceKioskModal: React.FC<QrAttendanceKioskModalProps> = ({
                             </span>
                           </p>
                         </div>
-                        <div className="text-right shrink-0">
+                        <div className="text-right shrink-0 space-y-0.5">
                           <div className="text-xs font-mono-tabular font-semibold text-slate-800 dark:text-slate-200">
                             {formatVientianeTime(ev.eventTimestamp)}
                           </div>
-                          <div className="text-[11px] text-emerald-700 dark:text-emerald-400">
-                            {isLo ? 'ຢືນຢັນແລ້ວ' : 'Verified'}
+                          <div className="flex justify-end">
+                            <LiveAttendanceBadge
+                              event={ev}
+                              allEvents={attendanceEvents}
+                              lang={lang}
+                              nowMs={nowMs}
+                              showElapsed={false}
+                            />
                           </div>
                         </div>
                       </div>

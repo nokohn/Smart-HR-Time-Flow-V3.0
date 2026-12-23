@@ -245,12 +245,80 @@ textarea::placeholder {
   animation: none;
 }
 
+/* Live Attendance Check-In real-time subtle pulse indicators (compositor-only) */
+@keyframes attLiveRing {
+  0% {
+    transform: scale(1);
+    opacity: 0.52;
+  }
+  70% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes attLiveCore {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+}
+
+.att-live-beacon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+}
+
+.att-live-beacon-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  will-change: transform, opacity;
+  animation: attLiveRing 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.att-live-beacon-core {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  will-change: transform, opacity;
+  animation: attLiveCore 2.6s ease-in-out infinite;
+}
+
+.att-live-beacon-static .att-live-beacon-ring {
+  display: none;
+}
+
+.att-live-beacon-static .att-live-beacon-core {
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .kpi-fill-bar,
   .kpi-fill-sheen,
-  .kpi-status-orb {
+  .kpi-status-orb,
+  .att-live-beacon-ring,
+  .att-live-beacon-core {
     animation: none !important;
     transition: none !important;
+  }
+  .att-live-beacon-ring {
+    opacity: 0 !important;
   }
 }
 

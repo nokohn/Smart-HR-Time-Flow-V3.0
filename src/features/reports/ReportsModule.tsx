@@ -36,16 +36,7 @@ import type {
   VehicleRecord
 } from '../../types/enterprise';
 
-const REPORT_CARD_ACCENTS = [
-  'bg-gradient-to-br from-blue-50/60 to-white dark:from-blue-950/30 dark:to-slate-900 border-blue-200 dark:border-blue-800/60',
-  'bg-gradient-to-br from-emerald-50/60 to-white dark:from-emerald-950/30 dark:to-slate-900 border-emerald-200 dark:border-emerald-800/60',
-  'bg-gradient-to-br from-amber-50/60 to-white dark:from-amber-950/30 dark:to-slate-900 border-amber-200 dark:border-amber-800/60',
-  'bg-gradient-to-br from-indigo-50/60 to-white dark:from-indigo-950/30 dark:to-slate-900 border-indigo-200 dark:border-indigo-800/60',
-  'bg-gradient-to-br from-teal-50/60 to-white dark:from-teal-950/30 dark:to-slate-900 border-teal-200 dark:border-teal-800/60',
-  'bg-gradient-to-br from-sky-50/60 to-white dark:from-sky-950/30 dark:to-slate-900 border-sky-200 dark:border-sky-800/60',
-  'bg-gradient-to-br from-rose-50/60 to-white dark:from-rose-950/30 dark:to-slate-900 border-rose-200 dark:border-rose-800/60',
-  'bg-gradient-to-br from-cyan-50/60 to-white dark:from-cyan-950/30 dark:to-slate-900 border-cyan-200 dark:border-cyan-800/60'
-];
+import { CARD_GRID_TONES, getCardGridTone } from '../../config/moduleIcons';
 
 export const ReportsModule: React.FC<{
   profile: UserProfile;
@@ -342,9 +333,9 @@ export const ReportsModule: React.FC<{
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {isCrossDept && (
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 bg-slate-50/70 dark:bg-slate-950/50 flex items-center justify-between gap-3">
+            <div className={`border rounded-xl p-3.5 flex items-center justify-between gap-3 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.blue.surface}`}>
               <div className="min-w-0">
-                <div className="text-xs font-mono-tabular font-bold text-[#0755AD] dark:text-sky-400">
+                <div className={`text-xs font-mono-tabular font-bold ${CARD_GRID_TONES.blue.accentText}`}>
                   ALL · CONSOLIDATED
                 </div>
                 <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -367,7 +358,8 @@ export const ReportsModule: React.FC<{
             </div>
           )}
 
-          {authorizedUnits.map((unit) => {
+          {authorizedUnits.map((unit, idx) => {
+            const deptTone = getCardGridTone(idx + 1);
             const deptEmpCount = employees.filter(
               (e) =>
                 formatDepartmentCode(e.departmentId) === formatDepartmentCode(unit.code) ||
@@ -381,10 +373,10 @@ export const ReportsModule: React.FC<{
             return (
               <div
                 key={unit.id}
-                className="border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 bg-white dark:bg-slate-900 flex items-center justify-between gap-3"
+                className={`border rounded-xl p-3.5 flex items-center justify-between gap-3 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${deptTone.surface}`}
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-mono-tabular font-bold text-[#0755AD] dark:text-sky-400">
+                  <div className={`text-xs font-mono-tabular font-bold ${deptTone.accentText}`}>
                     {formatDepartmentCode(unit.code)}
                   </div>
                   <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -443,19 +435,22 @@ export const ReportsModule: React.FC<{
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {cards.map((c, idx) => (
-          <div key={c.title} className={`border rounded-lg p-4 flex items-center justify-between gap-4 ${REPORT_CARD_ACCENTS[idx % REPORT_CARD_ACCENTS.length]}`}>
-            <div className="space-y-1">
-              <div className="text-sm font-semibold text-[#0B2447] dark:text-slate-100">{c.title}</div>
-              <div className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular">
-                {c.subtitle ? c.subtitle : isLo ? `${c.count} ລາຍການໃນຂອບເຂດ` : `${c.count} scoped records`}
+        {cards.map((c, idx) => {
+          const cardTone = getCardGridTone(idx);
+          return (
+            <div key={c.title} className={`border rounded-xl p-4 flex items-center justify-between gap-4 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${cardTone.surface}`}>
+              <div className="space-y-1">
+                <div className={`text-sm font-semibold ${cardTone.valueText}`}>{c.title}</div>
+                <div className="text-xs text-slate-700 dark:text-slate-300 font-mono-tabular">
+                  {c.subtitle ? c.subtitle : isLo ? `${c.count} ລາຍການໃນຂອບເຂດ` : `${c.count} scoped records`}
+                </div>
               </div>
+              <Button size="sm" variant="outline" disabled={c.disabled} onClick={c.action}>
+                <Download className="w-4 h-4" /> {isLo ? 'ສົ່ງອອກ CSV' : 'CSV'}
+              </Button>
             </div>
-            <Button size="sm" variant="outline" disabled={c.disabled} onClick={c.action}>
-              <Download className="w-4 h-4" /> {isLo ? 'ສົ່ງອອກ CSV' : 'CSV'}
-            </Button>
-          </div>
-        ))}
+          );
+        })}
       </div>
         </>
       )}

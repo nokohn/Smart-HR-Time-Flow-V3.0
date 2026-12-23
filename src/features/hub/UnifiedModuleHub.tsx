@@ -10,7 +10,7 @@ import {
   X
 } from 'lucide-react';
 import { Button, StatusBadge } from '../../components/ui';
-import { HRM_SUBMODULE_ICONS, MAIN_MODULE_ICONS } from '../../config/moduleIcons';
+import { HRM_SUBMODULE_ICONS, MAIN_MODULE_ICONS, getCardGridTone } from '../../config/moduleIcons';
 import {
   buildHrmSubmenuPreviewRecords,
   buildModuleHubCatalog,
@@ -374,9 +374,7 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
                     }
                   }}
                   className={`group rounded-lg p-4 border transition-all duration-150 cursor-pointer flex flex-col justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0755AD] ${
-                    isSelected
-                      ? 'bg-sky-50/70 dark:bg-sky-950/35 border-[#0755AD] dark:border-sky-500 ring-1 ring-[#0755AD]/25'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
+                    isSelected ? meta.cardSelectedSurface : meta.cardSurface
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -397,7 +395,7 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
                     </div>
 
                     <div className="text-right shrink-0">
-                      <div className="text-lg font-bold font-mono-tabular leading-tight text-slate-950 dark:text-white">
+                      <div className={`text-lg font-bold font-mono-tabular leading-tight ${meta.cardValueText}`}>
                         {mod.totalCount.toLocaleString()}
                       </div>
                       {mod.pendingCount > 0 && (
@@ -408,7 +406,7 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+                  <div className={`flex items-center justify-between gap-2 pt-2 border-t text-xs ${meta.cardDivider}`}>
                     <span className="text-slate-600 dark:text-slate-400 truncate">
                       {isLo ? mod.secondaryNoteLo : mod.secondaryNoteEn}
                     </span>
@@ -418,7 +416,7 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
                         e.stopPropagation();
                         onNavigate(mod.id, mod.id === 'hrm' ? selectedHrmSub : undefined);
                       }}
-                      className="inline-flex items-center gap-1 font-semibold text-[#0755AD] dark:text-sky-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                      className={`inline-flex items-center gap-1 font-semibold hover:underline whitespace-nowrap shrink-0 cursor-pointer ${meta.accentText}`}
                     >
                       <span>{isLo ? 'ເປີດໜ້າ' : 'Open'}</span>
                       <ArrowUpRight className="w-3.5 h-3.5" />
@@ -482,23 +480,26 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
             </div>
           </div>
 
-          {/* 4-Column Flat Metric Strip (Hairline Dividers, Tabular Figures) */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40">
-            {activeModule.stats.map((stat, idx) => (
-              <div key={idx} className="px-5 py-4 space-y-1">
-                <div className="text-xs font-medium text-slate-600 dark:text-slate-400 truncate">
-                  {stat.label}
-                </div>
-                <div className="text-lg font-bold font-mono-tabular text-slate-950 dark:text-white truncate">
-                  {typeof stat.value === 'number' ? stat.value.toLocaleString() : stat.value}
-                </div>
-                {stat.detail && (
-                  <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
-                    {stat.detail}
+          {/* 4-Column Colorized Metric Strip */}
+          <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {activeModule.stats.map((stat, idx) => {
+              const toneStyle = getCardGridTone(idx);
+              return (
+                <div key={idx} className={`rounded-lg border px-4 py-3 space-y-1 ${toneStyle.surface}`}>
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">
+                    {stat.label}
                   </div>
-                )}
-              </div>
-            ))}
+                  <div className={`text-lg font-bold font-mono-tabular truncate ${toneStyle.valueText}`}>
+                    {typeof stat.value === 'number' ? stat.value.toLocaleString() : stat.value}
+                  </div>
+                  {stat.detail && (
+                    <div className="text-xs text-slate-600 dark:text-slate-400 font-mono-tabular truncate">
+                      {stat.detail}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           {/* Sub-Menu Directory (All 20 HRM sub-menus grouped cleanly, or module sub-links) */}
@@ -549,10 +550,8 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
                                 setSelectedHrmSub(subKey);
                               }
                             }}
-                            className={`rounded-md p-3 border transition-colors cursor-pointer flex items-center justify-between gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0755AD] ${
-                              isSubSelected
-                                ? 'bg-sky-50/80 dark:bg-sky-950/40 border-[#0755AD] dark:border-sky-500'
-                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
+                            className={`rounded-md p-3 border transition-all cursor-pointer flex items-center justify-between gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0755AD] ${
+                              isSubSelected ? subMeta.cardSelectedSurface : subMeta.cardSurface
                             }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
@@ -566,7 +565,10 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
                                   {isLo ? sub.labelLo : sub.labelEn}
                                 </div>
                                 <div className="text-[11px] text-slate-600 dark:text-slate-400 font-mono-tabular truncate">
-                                  {sub.count.toLocaleString()} {isLo ? 'ລາຍການ' : 'records'}
+                                  <span className={`font-semibold ${subMeta.cardValueText}`}>
+                                    {sub.count.toLocaleString()}
+                                  </span>{' '}
+                                  {isLo ? 'ລາຍການ' : 'records'}
                                   {sub.pendingCount > 0 && (
                                     <span className="text-amber-700 dark:text-amber-400">
                                       {' '}
@@ -584,7 +586,7 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
                                 onNavigate('hrm', subKey);
                               }}
                               title={isLo ? `ເປີດເມນູ ${sub.labelLo}` : `Open ${sub.labelEn}`}
-                              className="px-2 py-1 rounded text-[11px] font-semibold text-[#0755AD] dark:text-sky-400 hover:bg-sky-100/70 dark:hover:bg-sky-900/40 whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-0.5"
+                              className={`px-2 py-1 rounded text-[11px] font-semibold hover:bg-black/5 dark:hover:bg-white/10 whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-0.5 ${subMeta.accentText}`}
                             >
                               <span>{isLo ? 'ເປີດ' : 'Open'}</span>
                               <ArrowUpRight className="w-3 h-3" />
@@ -598,29 +600,32 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {visibleSubmenus.map((sub) => (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    onClick={() => onNavigate(sub.targetModule, sub.targetHrmSub)}
-                    className="group text-left rounded-md p-3.5 border border-slate-200 dark:border-slate-800 hover:border-[#0755AD] dark:hover:border-sky-500 transition-colors flex items-center justify-between gap-3 cursor-pointer"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {isLo ? sub.labelLo : sub.labelEn}
+                {visibleSubmenus.map((sub, idx) => {
+                  const toneStyle = getCardGridTone(idx);
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => onNavigate(sub.targetModule, sub.targetHrmSub)}
+                      className={`group text-left rounded-md p-3.5 border transition-all flex items-center justify-between gap-3 cursor-pointer ${toneStyle.surface}`}
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {isLo ? sub.labelLo : sub.labelEn}
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-400 truncate">
+                          {isLo ? sub.descriptionLo : sub.descriptionEn}
+                        </div>
                       </div>
-                      <div className="text-xs text-slate-600 dark:text-slate-400 truncate">
-                        {isLo ? sub.descriptionLo : sub.descriptionEn}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className={`text-xs font-bold font-mono-tabular ${toneStyle.valueText}`}>
+                          {sub.count.toLocaleString()}
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#0755AD] dark:group-hover:text-sky-400" />
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs font-semibold font-mono-tabular text-slate-700 dark:text-slate-300">
-                        {sub.count.toLocaleString()}
-                      </span>
-                      <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#0755AD] dark:group-hover:text-sky-400" />
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

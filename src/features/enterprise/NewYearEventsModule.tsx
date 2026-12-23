@@ -18,12 +18,18 @@ import {
   KpiCard,
   Modal,
   ModuleBanner,
+  MultiSelectStatusFilter,
   Select,
   StatusBadge,
   Tabs,
   Textarea,
   type ColumnDef
 } from '../../components/ui';
+import { buildDynamicStatusOptions } from '../../utils/multiSelectStatusFilter';
+import {
+  executeBulkStatusUpdate,
+  formatBulkStatusResultMessage
+} from '../../utils/bulkStatusUpdate';
 import { useToast } from '../../hooks/useToast';
 import {
   exportRowsToCsv,
@@ -138,11 +144,11 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
 
   // Search & status filters
   const [evSearch, setEvSearch] = React.useState('');
-  const [evStatusFilter, setEvStatusFilter] = React.useState<'ALL' | NewYearEventStatus>('ALL');
+  const [evStatusFilter, setEvStatusFilter] = React.useState<NewYearEventStatus[]>([]);
   const [tkSearch, setTkSearch] = React.useState('');
-  const [tkStatusFilter, setTkStatusFilter] = React.useState<'ALL' | NewYearTaskStatus>('ALL');
+  const [tkStatusFilter, setTkStatusFilter] = React.useState<NewYearTaskStatus[]>([]);
   const [gsSearch, setGsSearch] = React.useState('');
-  const [gsRsvpFilter, setGsRsvpFilter] = React.useState<'ALL' | NewYearRsvpStatus>('ALL');
+  const [gsRsvpFilter, setGsRsvpFilter] = React.useState<NewYearRsvpStatus[]>([]);
 
   // Modals
   const [eventModalOpen, setEventModalOpen] = React.useState(false);
@@ -228,12 +234,54 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
     (g) => g.rsvpStatus === 'CONFIRMED' || g.rsvpStatus === 'ATTENDED'
   ).length;
 
+  const eventStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedEvents, {
+        getStatus: (e) => e.status,
+        knownStatuses: (Object.keys(EVENT_STATUS_LABELS) as NewYearEventStatus[]).map((k) => ({
+          value: k,
+          label: isLo ? EVENT_STATUS_LABELS[k].lo : EVENT_STATUS_LABELS[k].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: evStatusFilter
+      }),
+    [scopedEvents, isLo, evStatusFilter]
+  );
+
+  const taskStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedTasks, {
+        getStatus: (t) => t.status,
+        knownStatuses: (Object.keys(TASK_STATUS_LABELS) as NewYearTaskStatus[]).map((k) => ({
+          value: k,
+          label: isLo ? TASK_STATUS_LABELS[k].lo : TASK_STATUS_LABELS[k].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: tkStatusFilter
+      }),
+    [scopedTasks, isLo, tkStatusFilter]
+  );
+
+  const guestRsvpOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedGuests, {
+        getStatus: (g) => g.rsvpStatus,
+        knownStatuses: (Object.keys(RSVP_STATUS_LABELS) as NewYearRsvpStatus[]).map((k) => ({
+          value: k,
+          label: isLo ? RSVP_STATUS_LABELS[k].lo : RSVP_STATUS_LABELS[k].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: gsRsvpFilter
+      }),
+    [scopedGuests, isLo, gsRsvpFilter]
+  );
+
   // Filtered lists
   const filteredEvents = React.useMemo(() => {
     const q = evSearch.trim().toLowerCase();
     return scopedEvents
       .filter((e) => {
-        if (evStatusFilter !== 'ALL' && e.status !== evStatusFilter) return false;
+        if (evStatusFilter.length > 0 && !evStatusFilter.includes(e.status)) return false;
         if (!q) return true;
         return (
           e.eventCode.toLowerCase().includes(q) ||
@@ -249,7 +297,7 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
     const q = tkSearch.trim().toLowerCase();
     return scopedTasks
       .filter((t) => {
-        if (tkStatusFilter !== 'ALL' && t.status !== tkStatusFilter) return false;
+        if (tkStatusFilter.length > 0 && !tkStatusFilter.includes(t.status)) return false;
         if (!q) return true;
         return (
           t.taskCode.toLowerCase().includes(q) ||
@@ -265,7 +313,7 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
     const q = gsSearch.trim().toLowerCase();
     return scopedGuests
       .filter((g) => {
-        if (gsRsvpFilter !== 'ALL' && g.rsvpStatus !== gsRsvpFilter) return false;
+        if (gsRsvpFilter.length > 0 && !gsRsvpFilter.includes(g.rsvpStatus)) return false;
         if (!q) return true;
         return (
           g.guestCode.toLowerCase().includes(q) ||
@@ -528,6 +576,99 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleBulkEventStatus = async (selected: NewYearEventRecord[], nextStatusRaw: string) => {
+    const nextStatus = nextStatusRaw as NewYearEventStatus;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.status,
+      updateRecord: async (ev) => {
+        await updateScopedDoc('new_year_events', ev.id, {
+          status: nextStatus,
+          updatedAt: nowIso,
+          version: (ev.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `NEW_YEAR_EVENT_BULK_${nextStatus}`,
+        'NEW_YEAR_EVENT',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} New Year events to ${nextStatus}`
+      );
+    }
+    const label = isLo ? EVENT_STATUS_LABELS[nextStatus]?.lo : EVENT_STATUS_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
+  };
+
+  const handleBulkTaskStatus = async (selected: NewYearTaskRecord[], nextStatusRaw: string) => {
+    const nextStatus = nextStatusRaw as NewYearTaskStatus;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.status,
+      updateRecord: async (task) => {
+        await updateScopedDoc('new_year_tasks', task.id, {
+          status: nextStatus,
+          updatedAt: nowIso,
+          version: (task.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `NEW_YEAR_TASK_BULK_${nextStatus}`,
+        'NEW_YEAR_TASK',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} New Year tasks to ${nextStatus}`
+      );
+    }
+    const label = isLo ? TASK_STATUS_LABELS[nextStatus]?.lo : TASK_STATUS_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
+  };
+
+  const handleBulkGuestRsvp = async (selected: NewYearGuestRecord[], nextRsvpRaw: string) => {
+    const nextRsvp = nextRsvpRaw as NewYearRsvpStatus;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextRsvp,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.rsvpStatus,
+      updateRecord: async (guest) => {
+        await updateScopedDoc('new_year_guests', guest.id, {
+          rsvpStatus: nextRsvp,
+          updatedAt: nowIso,
+          version: (guest.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `NEW_YEAR_GUEST_BULK_${nextRsvp}`,
+        'NEW_YEAR_GUEST',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} New Year guests RSVP to ${nextRsvp}`
+      );
+    }
+    const label = isLo ? RSVP_STATUS_LABELS[nextRsvp]?.lo : RSVP_STATUS_LABELS[nextRsvp]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextRsvp, lang);
+    pushToast(feedback.tone, feedback.message);
   };
 
   const eventColumns: Array<ColumnDef<NewYearEventRecord>> = [
@@ -963,16 +1104,12 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
                   className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
                 />
               </div>
-              <Select
-                value={evStatusFilter}
-                onChange={(e) => setEvStatusFilter(e.target.value as 'ALL' | NewYearEventStatus)}
-                options={[
-                  { value: 'ALL', label: isLo ? 'ທຸກສະຖານະ' : 'All Statuses' },
-                  ...(Object.keys(EVENT_STATUS_LABELS) as NewYearEventStatus[]).map((k) => ({
-                    value: k,
-                    label: isLo ? EVENT_STATUS_LABELS[k].lo : EVENT_STATUS_LABELS[k].en
-                  }))
-                ]}
+              <MultiSelectStatusFilter
+                align="right"
+                options={eventStatusOptions}
+                selectedValues={evStatusFilter}
+                onChange={(vals) => setEvStatusFilter(vals as NewYearEventStatus[])}
+                allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
               />
             </div>
 
@@ -980,6 +1117,16 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
               columns={eventColumns}
               data={filteredEvents}
               keyExtractor={(r) => r.id}
+              hideAutoStatusFilter
+              bulkStatusAction={{
+                enabled: canManageCommittee,
+                options: (Object.keys(EVENT_STATUS_LABELS) as NewYearEventStatus[]).map((k) => ({
+                  value: k,
+                  label: isLo ? EVENT_STATUS_LABELS[k].lo : EVENT_STATUS_LABELS[k].en
+                })),
+                getRowStatus: (r) => r.status,
+                onApplyStatus: handleBulkEventStatus
+              }}
               emptyTitle={
                 isLo
                   ? 'ຍັງບໍ່ມີແຜນຈັດງານປີໃໝ່ — ກົດ "ສ້າງແຜນງານປີໃໝ່" ເພື່ອເລີ່ມວາງແຜນປີໃໝ່ລາວ ຫຼື ປີໃໝ່ສາກົນ'
@@ -1002,16 +1149,12 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
                   className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
                 />
               </div>
-              <Select
-                value={tkStatusFilter}
-                onChange={(e) => setTkStatusFilter(e.target.value as 'ALL' | NewYearTaskStatus)}
-                options={[
-                  { value: 'ALL', label: isLo ? 'ທຸກສະຖານະ' : 'All Statuses' },
-                  ...(Object.keys(TASK_STATUS_LABELS) as NewYearTaskStatus[]).map((k) => ({
-                    value: k,
-                    label: isLo ? TASK_STATUS_LABELS[k].lo : TASK_STATUS_LABELS[k].en
-                  }))
-                ]}
+              <MultiSelectStatusFilter
+                align="right"
+                options={taskStatusOptions}
+                selectedValues={tkStatusFilter}
+                onChange={(vals) => setTkStatusFilter(vals as NewYearTaskStatus[])}
+                allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
               />
             </div>
 
@@ -1019,6 +1162,17 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
               columns={taskColumns}
               data={filteredTasks}
               keyExtractor={(r) => r.id}
+              hideAutoStatusFilter
+              bulkStatusAction={{
+                enabled: canContribute,
+                isRowSelectable: (r) => canManageCommittee || r.createdBy === profile.uid,
+                options: (Object.keys(TASK_STATUS_LABELS) as NewYearTaskStatus[]).map((k) => ({
+                  value: k,
+                  label: isLo ? TASK_STATUS_LABELS[k].lo : TASK_STATUS_LABELS[k].en
+                })),
+                getRowStatus: (r) => r.status,
+                onApplyStatus: handleBulkTaskStatus
+              }}
               emptyTitle={
                 isLo
                   ? 'ຍັງບໍ່ມີລາຍການກະກຽມ — ກົດ "ເພີ່ມໜ້າວຽກກະກຽມ" (ພາຂວັນບາສີ, ອາຫານ, ຂອງຂວັນ, ເວທີ)'
@@ -1041,16 +1195,12 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
                   className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
                 />
               </div>
-              <Select
-                value={gsRsvpFilter}
-                onChange={(e) => setGsRsvpFilter(e.target.value as 'ALL' | NewYearRsvpStatus)}
-                options={[
-                  { value: 'ALL', label: isLo ? 'ທຸກສະຖານະ RSVP' : 'All RSVP Statuses' },
-                  ...(Object.keys(RSVP_STATUS_LABELS) as NewYearRsvpStatus[]).map((k) => ({
-                    value: k,
-                    label: isLo ? RSVP_STATUS_LABELS[k].lo : RSVP_STATUS_LABELS[k].en
-                  }))
-                ]}
+              <MultiSelectStatusFilter
+                align="right"
+                options={guestRsvpOptions}
+                selectedValues={gsRsvpFilter}
+                onChange={(vals) => setGsRsvpFilter(vals as NewYearRsvpStatus[])}
+                allLabel={isLo ? 'ທຸກສະຖານະ RSVP' : 'All RSVP Statuses'}
               />
             </div>
 
@@ -1058,6 +1208,17 @@ export const NewYearEventsModule: React.FC<NewYearEventsModuleProps> = ({
               columns={guestColumns}
               data={filteredGuests}
               keyExtractor={(r) => r.id}
+              hideAutoStatusFilter
+              bulkStatusAction={{
+                enabled: canContribute,
+                isRowSelectable: (r) => canManageCommittee || r.createdBy === profile.uid,
+                options: (Object.keys(RSVP_STATUS_LABELS) as NewYearRsvpStatus[]).map((k) => ({
+                  value: k,
+                  label: isLo ? RSVP_STATUS_LABELS[k].lo : RSVP_STATUS_LABELS[k].en
+                })),
+                getRowStatus: (r) => r.rsvpStatus,
+                onApplyStatus: handleBulkGuestRsvp
+              }}
               emptyTitle={
                 isLo
                   ? 'ຍັງບໍ່ມີລາຍຊື່ແຂກຖືກເຊີນ — ກົດ "ເພີ່ມລາຍຊື່ແຂກ" ເພື່ອບັນທຶກແຂກ VIP ແລະ ພະນັກງານ'

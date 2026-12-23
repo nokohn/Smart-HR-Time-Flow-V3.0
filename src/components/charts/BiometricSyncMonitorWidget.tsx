@@ -17,6 +17,8 @@ import {
   Zap
 } from 'lucide-react';
 import { Button, StatusBadge } from '../ui';
+import { LivePulseBeacon } from '../hrm/LiveAttendanceBadge';
+import { CARD_GRID_TONES } from '../../config/moduleIcons';
 import { useToast } from '../../hooks/useToast';
 import {
   apiFetch,
@@ -484,7 +486,7 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
                 : 'Real-Time Biometric Attendance Sync Monitor'}
             </h3>
             <span className="inline-flex items-center gap-1.5 text-xs font-mono-tabular font-medium text-[#15966B] dark:text-emerald-400">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+              <LivePulseBeacon tone="emerald" pulse />
               <span>{isLo ? 'ສົດ' : 'Live'}</span>
             </span>
           </div>
@@ -672,12 +674,12 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
 
       {/* 4-Column Daily Telemetry Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
-          <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+        <div className={`p-3.5 rounded-lg border ${CARD_GRID_TONES.blue.surface}`}>
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             {isLo ? 'ອຸປະກອນອອນລາຍ' : 'Terminals Online'}
           </div>
           <div className="mt-1 flex items-baseline gap-1.5 font-mono-tabular">
-            <span className="text-xl font-bold text-[#0B2447] dark:text-white">
+            <span className={`text-xl font-bold ${CARD_GRID_TONES.blue.valueText}`}>
               {snapshot.summary.onlineDevices}
             </span>
             <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -691,12 +693,12 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
           </div>
         </div>
 
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
-          <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+        <div className={`p-3.5 rounded-lg border ${CARD_GRID_TONES.emerald.surface}`}>
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             {isLo ? 'ການດຶງຂໍ້ມູນມື້ນີ້' : "Today's Daily Pulls"}
           </div>
           <div className="mt-1 flex items-baseline gap-2 font-mono-tabular">
-            <span className="text-xl font-bold text-[#15966B] dark:text-emerald-400">
+            <span className={`text-xl font-bold ${CARD_GRID_TONES.emerald.valueText}`}>
               {snapshot.summary.todaySuccessPulls}
             </span>
             <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -715,11 +717,11 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
         <div
           className={`p-3.5 rounded-lg border ${
             snapshot.summary.todayErrorPulls > 0 || snapshot.summary.unresolvedErrorCount > 0
-              ? 'border-rose-200 dark:border-rose-900/70 bg-rose-50/40 dark:bg-rose-950/20'
-              : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40'
+              ? CARD_GRID_TONES.rose.surface
+              : CARD_GRID_TONES.amber.surface
           }`}
         >
-          <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             {isLo ? 'ຂໍ້ຜິດພາດການຊິງຄ໌ມື້ນີ້' : 'Sync Errors Today'}
           </div>
           <div className="mt-1 flex items-baseline gap-2 font-mono-tabular">
@@ -727,7 +729,7 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
               className={`text-xl font-bold ${
                 snapshot.summary.todayErrorPulls > 0
                   ? 'text-[#D64545] dark:text-rose-400'
-                  : 'text-[#0B2447] dark:text-white'
+                  : CARD_GRID_TONES.amber.valueText
               }`}
             >
               {snapshot.summary.todayErrorPulls}
@@ -749,12 +751,12 @@ export const BiometricSyncMonitorWidget: React.FC<BiometricSyncMonitorWidgetProp
           </div>
         </div>
 
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
-          <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+        <div className={`p-3.5 rounded-lg border ${CARD_GRID_TONES.sky.surface}`}>
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             {isLo ? 'ບັນທຶກເວລາທີ່ດຶງມື້ນີ້' : 'Punches Pulled Today'}
           </div>
           <div className="mt-1 flex items-baseline gap-2 font-mono-tabular">
-            <span className="text-xl font-bold text-[#0755AD] dark:text-sky-400">
+            <span className={`text-xl font-bold ${CARD_GRID_TONES.sky.valueText}`}>
               {snapshot.summary.todayPunchesCommitted}
             </span>
             <span className="text-xs text-slate-500 dark:text-slate-400">

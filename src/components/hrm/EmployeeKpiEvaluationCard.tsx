@@ -11,6 +11,7 @@ import {
 } from '../../utils/kpiMilestoneAlerts';
 import { translateStatus } from '../../utils/laoLabels';
 import { KpiMilestoneProgressBar } from './KpiMilestoneProgressBar';
+import { CARD_GRID_TONES } from '../../config/moduleIcons';
 import type {
   EmployeeKpiTargetRecord,
   EmployeeRecord,
@@ -66,8 +67,17 @@ export const EmployeeKpiEvaluationCard: React.FC<EmployeeKpiEvaluationCardProps>
   const linkedPlanIsMonthly = Boolean(linkedPlan && isMonthlyCycleLabel(linkedPlan.cycleLabel));
   const visibleMonthlyPlans = showAllMonthly ? monthlyPlans : monthlyPlans.slice(0, 3);
 
+  const cardTone =
+    progress.scorePercent >= 90
+      ? CARD_GRID_TONES.emerald
+      : progress.scorePercent >= 75
+      ? CARD_GRID_TONES.blue
+      : progress.scorePercent >= 60
+      ? CARD_GRID_TONES.amber
+      : CARD_GRID_TONES.rose;
+
   return (
-    <article className="p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+    <article className={`p-4 sm:p-5 rounded-xl border space-y-4 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${cardTone.surface}`}>
       {/* Header Row: Employee Identity + Unboxed Metadata | Weighted Score */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">

@@ -8,6 +8,7 @@ import {
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
 import { EmployeeCredentialsPanel } from './EmployeeCredentialsPanel';
+import { CARD_GRID_TONES } from '../../config/moduleIcons';
 import { useToast } from '../../hooks/useToast';
 import { ROLE_ACTION_MATRIX, ROLE_MODULE_MATRIX } from '../../types/rbac';
 import { formatDepartmentCode, formatVientianeDateTime, saveScopedDoc, updateScopedDoc, writeAuditLog } from '../../services/firestoreService';
@@ -471,10 +472,11 @@ export const SystemAdminModule: React.FC<{
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {PRODUCTION_ACCEPTANCE_ITEMS.map((item) => {
               const checked = checklistState[item.key];
+              const itemTone = checked ? CARD_GRID_TONES.emerald : CARD_GRID_TONES.amber;
               return (
                 <label
                   key={item.key}
-                  className="flex items-center gap-3 p-3 rounded-md border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer text-xs"
+                  className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer text-xs shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${itemTone.surface}`}
                 >
                   <input
                     type="checkbox"
@@ -483,7 +485,7 @@ export const SystemAdminModule: React.FC<{
                     onChange={() => handleToggleChecklist(item.key)}
                     className="w-4 h-4 accent-[#0755AD]"
                   />
-                  <span className="flex-1">{isLo ? item.labelLo : item.labelEn}</span>
+                  <span className="flex-1 text-slate-800 dark:text-slate-200">{isLo ? item.labelLo : item.labelEn}</span>
                   <StatusBadge
                     status={checked ? 'PASS' : 'NEEDS_TESTING'}
                     label={checked ? (isLo ? 'ຜ່ານ' : 'PASS') : isLo ? 'ລໍຖ້າ' : 'PENDING'}

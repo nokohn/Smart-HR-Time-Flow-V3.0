@@ -19,12 +19,18 @@ import {
   KpiCard,
   Modal,
   ModuleBanner,
+  MultiSelectStatusFilter,
   Select,
   StatusBadge,
   Tabs,
   Textarea,
   type ColumnDef
 } from '../../components/ui';
+import { buildDynamicStatusOptions } from '../../utils/multiSelectStatusFilter';
+import {
+  executeBulkStatusUpdate,
+  formatBulkStatusResultMessage
+} from '../../utils/bulkStatusUpdate';
 import { useToast } from '../../hooks/useToast';
 import {
   exportRowsToCsv,
@@ -152,15 +158,15 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
 
   // Filters
   const [ticketSearch, setTicketSearch] = React.useState('');
-  const [ticketStatusFilter, setTicketStatusFilter] = React.useState<'ALL' | ItTicketStatus>('ALL');
+  const [ticketStatusFilter, setTicketStatusFilter] = React.useState<ItTicketStatus[]>([]);
   const [ticketPriorityFilter, setTicketPriorityFilter] = React.useState<'ALL' | ItTicketPriority>('ALL');
 
   const [eqSearch, setEqSearch] = React.useState('');
   const [eqTypeFilter, setEqTypeFilter] = React.useState<'ALL' | ItEquipmentType>('ALL');
-  const [eqStatusFilter, setEqStatusFilter] = React.useState<'ALL' | ItEquipmentStatus>('ALL');
+  const [eqStatusFilter, setEqStatusFilter] = React.useState<ItEquipmentStatus[]>([]);
 
   const [maintSearch, setMaintSearch] = React.useState('');
-  const [maintStatusFilter, setMaintStatusFilter] = React.useState<'ALL' | ItMaintenanceStatus>('ALL');
+  const [maintStatusFilter, setMaintStatusFilter] = React.useState<ItMaintenanceStatus[]>([]);
 
   // Modals
   const [ticketModalOpen, setTicketModalOpen] = React.useState(false);
@@ -244,12 +250,54 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
   ).length;
   const completedMaintCount = scopedMaintenance.filter((m) => m.status === 'COMPLETED').length;
 
+  const ticketStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedTickets, {
+        getStatus: (t) => t.status,
+        knownStatuses: (Object.keys(TICKET_STATUS_LABELS) as ItTicketStatus[]).map((st) => ({
+          value: st,
+          label: isLo ? TICKET_STATUS_LABELS[st].lo : TICKET_STATUS_LABELS[st].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: ticketStatusFilter
+      }),
+    [scopedTickets, isLo, ticketStatusFilter]
+  );
+
+  const equipmentStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedEquipment, {
+        getStatus: (e) => e.status,
+        knownStatuses: (Object.keys(EQUIPMENT_STATUS_LABELS) as ItEquipmentStatus[]).map((st) => ({
+          value: st,
+          label: isLo ? EQUIPMENT_STATUS_LABELS[st].lo : EQUIPMENT_STATUS_LABELS[st].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: eqStatusFilter
+      }),
+    [scopedEquipment, isLo, eqStatusFilter]
+  );
+
+  const maintenanceStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedMaintenance, {
+        getStatus: (m) => m.status,
+        knownStatuses: (Object.keys(MAINTENANCE_STATUS_LABELS) as ItMaintenanceStatus[]).map((st) => ({
+          value: st,
+          label: isLo ? MAINTENANCE_STATUS_LABELS[st].lo : MAINTENANCE_STATUS_LABELS[st].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: maintStatusFilter
+      }),
+    [scopedMaintenance, isLo, maintStatusFilter]
+  );
+
   // Filtered lists
   const filteredTickets = React.useMemo(() => {
     const q = ticketSearch.trim().toLowerCase();
     return scopedTickets
       .filter((t) => {
-        if (ticketStatusFilter !== 'ALL' && t.status !== ticketStatusFilter) return false;
+        if (ticketStatusFilter.length > 0 && !ticketStatusFilter.includes(t.status)) return false;
         if (ticketPriorityFilter !== 'ALL' && t.priority !== ticketPriorityFilter) return false;
         if (!q) return true;
         return (
@@ -268,7 +316,7 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
     return scopedEquipment
       .filter((e) => {
         if (eqTypeFilter !== 'ALL' && e.deviceType !== eqTypeFilter) return false;
-        if (eqStatusFilter !== 'ALL' && e.status !== eqStatusFilter) return false;
+        if (eqStatusFilter.length > 0 && !eqStatusFilter.includes(e.status)) return false;
         if (!q) return true;
         return (
           e.assetTag.toLowerCase().includes(q) ||
@@ -286,7 +334,7 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
     const q = maintSearch.trim().toLowerCase();
     return scopedMaintenance
       .filter((m) => {
-        if (maintStatusFilter !== 'ALL' && m.status !== maintStatusFilter) return false;
+        if (maintStatusFilter.length > 0 && !maintStatusFilter.includes(m.status)) return false;
         if (!q) return true;
         return (
           m.taskCode.toLowerCase().includes(q) ||
@@ -574,6 +622,108 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleBulkTicketStatus = async (selected: ItTicketRecord[], nextStatusRaw: string) => {
+    const nextStatus = nextStatusRaw as ItTicketStatus;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.status,
+      updateRecord: async (ticket) => {
+        const patch: Record<string, unknown> = {
+          status: nextStatus,
+          updatedAt: nowIso,
+          version: (ticket.version || 1) + 1
+        };
+        if (nextStatus === 'IN_PROGRESS' && !ticket.assignedToUid) {
+          patch.assignedToUid = profile.uid;
+          patch.assignedToName = (profile.displayName || profile.email).slice(0, 120);
+        }
+        if (nextStatus === 'RESOLVED' || nextStatus === 'CLOSED') {
+          patch.resolvedAt = ticket.resolvedAt || nowIso;
+        }
+        await updateScopedDoc('it_tickets', ticket.id, patch);
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `IT_TICKET_BULK_${nextStatus}`,
+        'IT_TICKET',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} IT tickets to ${nextStatus}`
+      );
+    }
+    const label = isLo ? TICKET_STATUS_LABELS[nextStatus]?.lo : TICKET_STATUS_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
+  };
+
+  const handleBulkEquipmentStatus = async (selected: ItEquipmentRecord[], nextStatusRaw: string) => {
+    const nextStatus = nextStatusRaw as ItEquipmentStatus;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.status,
+      updateRecord: async (eq) => {
+        await updateScopedDoc('it_equipment', eq.id, {
+          status: nextStatus,
+          updatedAt: nowIso,
+          version: (eq.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `IT_EQUIPMENT_BULK_${nextStatus}`,
+        'IT_EQUIPMENT',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} IT equipment items to ${nextStatus}`
+      );
+    }
+    const label = isLo ? EQUIPMENT_STATUS_LABELS[nextStatus]?.lo : EQUIPMENT_STATUS_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
+  };
+
+  const handleBulkMaintenanceStatus = async (selected: ItMaintenanceLogRecord[], nextStatusRaw: string) => {
+    const nextStatus = nextStatusRaw as ItMaintenanceStatus;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.status,
+      updateRecord: async (log) => {
+        await updateScopedDoc('it_maintenance_logs', log.id, {
+          status: nextStatus,
+          ...(nextStatus === 'COMPLETED' ? { completedDate: log.completedDate || nowIso.slice(0, 10) } : {}),
+          updatedAt: nowIso,
+          version: (log.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `IT_MAINTENANCE_BULK_${nextStatus}`,
+        'IT_MAINTENANCE',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} IT maintenance logs to ${nextStatus}`
+      );
+    }
+    const label = isLo ? MAINTENANCE_STATUS_LABELS[nextStatus]?.lo : MAINTENANCE_STATUS_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
   };
 
   const ticketColumns: Array<ColumnDef<ItTicketRecord>> = [
@@ -1050,7 +1200,7 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
 
       {/* TAB 1: IT HELPDESK TICKETS */}
       {activeTab === 'tickets' && (
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex-1 min-w-[220px] max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1063,18 +1213,14 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
               />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={ticketStatusFilter}
-                onChange={(e) => setTicketStatusFilter(e.target.value as 'ALL' | ItTicketStatus)}
-                className="h-9 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              >
-                <option value="ALL">{isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}</option>
-                {(Object.keys(TICKET_STATUS_LABELS) as ItTicketStatus[]).map((st) => (
-                  <option key={st} value={st}>
-                    {isLo ? TICKET_STATUS_LABELS[st].lo : TICKET_STATUS_LABELS[st].en}
-                  </option>
-                ))}
-              </select>
+              <MultiSelectStatusFilter
+                size="sm"
+                align="right"
+                options={ticketStatusOptions}
+                selectedValues={ticketStatusFilter}
+                onChange={(vals) => setTicketStatusFilter(vals as ItTicketStatus[])}
+                allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
+              />
               <select
                 value={ticketPriorityFilter}
                 onChange={(e) => setTicketPriorityFilter(e.target.value as 'ALL' | ItTicketPriority)}
@@ -1094,6 +1240,16 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
             data={filteredTickets}
             columns={ticketColumns}
             keyExtractor={(r) => r.id}
+            hideAutoStatusFilter
+            bulkStatusAction={{
+              enabled: canManageIt,
+              options: (Object.keys(TICKET_STATUS_LABELS) as ItTicketStatus[]).map((k) => ({
+                value: k,
+                label: isLo ? TICKET_STATUS_LABELS[k].lo : TICKET_STATUS_LABELS[k].en
+              })),
+              getRowStatus: (r) => r.status,
+              onApplyStatus: handleBulkTicketStatus
+            }}
             emptyTitle={isLo ? 'ຍັງບໍ່ມີລາຍການແຈ້ງບັນຫາໄອທີ' : 'No IT support tickets yet'}
             emptyDescription={
               isLo
@@ -1106,7 +1262,7 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
 
       {/* TAB 2: IT EQUIPMENT & SOFTWARE INVENTORY */}
       {activeTab === 'equipment' && (
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex-1 min-w-[220px] max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1131,18 +1287,14 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
                   </option>
                 ))}
               </select>
-              <select
-                value={eqStatusFilter}
-                onChange={(e) => setEqStatusFilter(e.target.value as 'ALL' | ItEquipmentStatus)}
-                className="h-9 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              >
-                <option value="ALL">{isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}</option>
-                {(Object.keys(EQUIPMENT_STATUS_LABELS) as ItEquipmentStatus[]).map((st) => (
-                  <option key={st} value={st}>
-                    {isLo ? EQUIPMENT_STATUS_LABELS[st].lo : EQUIPMENT_STATUS_LABELS[st].en}
-                  </option>
-                ))}
-              </select>
+              <MultiSelectStatusFilter
+                size="sm"
+                align="right"
+                options={equipmentStatusOptions}
+                selectedValues={eqStatusFilter}
+                onChange={(vals) => setEqStatusFilter(vals as ItEquipmentStatus[])}
+                allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
+              />
             </div>
           </div>
 
@@ -1150,6 +1302,16 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
             data={filteredEquipment}
             columns={equipmentColumns}
             keyExtractor={(r) => r.id}
+            hideAutoStatusFilter
+            bulkStatusAction={{
+              enabled: canManageIt,
+              options: (Object.keys(EQUIPMENT_STATUS_LABELS) as ItEquipmentStatus[]).map((k) => ({
+                value: k,
+                label: isLo ? EQUIPMENT_STATUS_LABELS[k].lo : EQUIPMENT_STATUS_LABELS[k].en
+              })),
+              getRowStatus: (r) => r.status,
+              onApplyStatus: handleBulkEquipmentStatus
+            }}
             emptyTitle={isLo ? 'ຍັງບໍ່ມີທະບຽນອຸປະກອນໄອທີ' : 'No IT equipment registered yet'}
             emptyDescription={
               isLo
@@ -1162,7 +1324,7 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
 
       {/* TAB 3: NETWORK, SERVER & PREVENTIVE MAINTENANCE LOGS */}
       {activeTab === 'maintenance' && (
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex-1 min-w-[220px] max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1174,24 +1336,30 @@ export const ItOfficeModule: React.FC<ItOfficeModuleProps> = ({
                 className="w-full h-9 pl-9 pr-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0755AD]/30"
               />
             </div>
-            <select
-              value={maintStatusFilter}
-              onChange={(e) => setMaintStatusFilter(e.target.value as 'ALL' | ItMaintenanceStatus)}
-              className="h-9 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ALL">{isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}</option>
-              {(Object.keys(MAINTENANCE_STATUS_LABELS) as ItMaintenanceStatus[]).map((st) => (
-                <option key={st} value={st}>
-                  {isLo ? MAINTENANCE_STATUS_LABELS[st].lo : MAINTENANCE_STATUS_LABELS[st].en}
-                </option>
-              ))}
-            </select>
+            <MultiSelectStatusFilter
+              size="sm"
+              align="right"
+              options={maintenanceStatusOptions}
+              selectedValues={maintStatusFilter}
+              onChange={(vals) => setMaintStatusFilter(vals as ItMaintenanceStatus[])}
+              allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
+            />
           </div>
 
           <DataTable
             data={filteredMaintenance}
             columns={maintenanceColumns}
             keyExtractor={(r) => r.id}
+            hideAutoStatusFilter
+            bulkStatusAction={{
+              enabled: canManageIt,
+              options: (Object.keys(MAINTENANCE_STATUS_LABELS) as ItMaintenanceStatus[]).map((k) => ({
+                value: k,
+                label: isLo ? MAINTENANCE_STATUS_LABELS[k].lo : MAINTENANCE_STATUS_LABELS[k].en
+              })),
+              getRowStatus: (r) => r.status,
+              onApplyStatus: handleBulkMaintenanceStatus
+            }}
             emptyTitle={isLo ? 'ຍັງບໍ່ມີບັນທຶກບຳລຸງຮັກສາລະບົບໄອທີ' : 'No IT maintenance logs yet'}
             emptyDescription={
               isLo

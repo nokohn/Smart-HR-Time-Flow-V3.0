@@ -21,6 +21,7 @@ import {
   aggregateCounts,
   aggregateSums
 } from '../../components/charts/ModuleAnalyticsSection';
+import { CARD_GRID_TONES } from '../../config/moduleIcons';
 import { LeaveCalendarView } from '../../components/charts/LeaveCalendarView';
 import { LeaveUtilizationChart } from '../../components/charts/LeaveUtilizationChart';
 import { DeviceSyncLogViewer } from '../../components/charts/DeviceSyncLogViewer';
@@ -29,6 +30,14 @@ import { OfficeGeofenceLiveMap } from '../../components/charts/OfficeGeofenceLiv
 import { QrAttendanceKioskModal } from '../../components/attendance/QrAttendanceKioskModal';
 import { LeavePolicyMatrix } from './LeavePolicyMatrix';
 import { LeaveApprovalProgressStepper } from '../../components/hrm/LeaveApprovalProgressStepper';
+import {
+  LiveAttendanceBadge,
+  LiveAttendanceStatusStrip
+} from '../../components/hrm/LiveAttendanceBadge';
+import {
+  buildLiveAttendanceRosterSummary,
+  resolveEmployeeLiveAttendanceStatus
+} from '../../utils/liveAttendanceStatus';
 import { evaluateLeaveApprovalGuard } from '../../utils/leaveApprovalWorkflow';
 import { AttendancePunctualityChart } from '../../components/charts/AttendancePunctualityChart';
 import { AttendanceOvertimeChart } from '../../components/charts/AttendanceOvertimeChart';
@@ -74,6 +83,10 @@ import {
   translateDomainEnum,
   translateStatus
 } from '../../utils/laoLabels';
+import {
+  executeBulkStatusUpdate,
+  formatBulkStatusResultMessage
+} from '../../utils/bulkStatusUpdate';
 import type {
   AttendanceCorrectionRecord,
   AttendanceDeviceRecord,
@@ -159,6 +172,15 @@ export const AttendanceTimeModule: React.FC<{
   const [attFromDate, setAttFromDate] = React.useState<string>('');
   const [attToDate, setAttToDate] = React.useState<string>('');
   const [attPunctualityFilter, setAttPunctualityFilter] = React.useState<PunctualityFilter>('ALL');
+  const [liveNowMs, setLiveNowMs] = React.useState<number>(() => Date.now());
+
+  // Tick real-time attendance clock every 1s while viewing the live Attendance tab
+  React.useEffect(() => {
+    if (subTab !== 'attendance') return;
+    setLiveNowMs(Date.now());
+    const timer = window.setInterval(() => setLiveNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [subTab]);
 
   // Attendance Correction modal
   const [corrOpen, setCorrOpen] = React.useState(false);
@@ -255,6 +277,16 @@ export const AttendanceTimeModule: React.FC<{
       (Boolean(profile.email) && Boolean(e.email) && e.email!.toLowerCase() === profile.email.toLowerCase())
   );
   const recordedAttendanceIdsRef = React.useRef<Set<string>>(new Set());
+
+  const liveAttendanceRoster = React.useMemo(
+    () => buildLiveAttendanceRosterSummary(employees, attendanceEvents, liveNowMs, lang),
+    [employees, attendanceEvents, liveNowMs, lang]
+  );
+
+  const selfLivePresence = React.useMemo(
+    () => resolveEmployeeLiveAttendanceStatus(selfEmp?.id || profile.uid, attendanceEvents, liveNowMs),
+    [selfEmp?.id, profile.uid, attendanceEvents, liveNowMs]
+  );
 
   const resolveSafeDepartmentId = (deptId?: string) => {
     const candidate = (deptId || selfEmp?.departmentId || profile.departmentId || 'ADM-FIN').trim();
@@ -1108,7 +1140,18 @@ export const AttendanceTimeModule: React.FC<{
     { key: 'type', header: isLo ? 'ປະເພດ' : 'Event', render: (r) => translateDomainEnum(r.eventType, lang) },
     { key: 'src', header: isLo ? 'ຊ່ອງທາງ' : 'Method', render: (r) => translateDomainEnum(r.sourceMethod, lang) },
     { key: 'time', header: isLo ? 'ເວລາບັນທຶກ' : 'Timestamp', render: (r) => <span className="font-mono-tabular">{formatVientianeDateTime(r.eventTimestamp)}</span> },
-    { key: 'status', header: t('common.status'), render: (r) => <StatusBadge status={r.attendanceStatus} /> }
+    {
+      key: 'status',
+      header: t('common.status'),
+      render: (r) => (
+        <LiveAttendanceBadge
+          event={r}
+          allEvents={attendanceEvents}
+          lang={lang}
+          nowMs={liveNowMs}
+        />
+      )
+    }
   ];
 
   return (
@@ -1195,6 +1238,17 @@ export const AttendanceTimeModule: React.FC<{
             <KpiCard title={isLo ? 'ຄຳຮ້ອງແກ້ໄຂເວລາ' : 'Pending Corrections'} value={corrections.filter((c) => c.status === 'SUBMITTED').length} tone="warning" icon={<FileCheck className="w-4 h-4" />} />
             <KpiCard title={isLo ? 'ອຸປະກອນສະແກນທີ່ລົງທະບຽນ' : 'Registered Devices'} value={devices.length} tone="teal" icon={<Cpu className="w-4 h-4" />} />
           </div>
+
+          <LiveAttendanceStatusStrip
+            lang={lang}
+            summary={liveAttendanceRoster}
+            selfPresence={selfLivePresence}
+            nowMs={liveNowMs}
+            allEvents={attendanceEvents}
+            onQuickCheckIn={() => handleWebClock('CHECK_IN')}
+            disableQuickCheckIn={isReadOnlyUnassigned}
+            onViewAllRecords={() => setAttViewTab('records')}
+          />
 
           <Tabs
             activeId={attViewTab}
@@ -1415,6 +1469,50 @@ export const AttendanceTimeModule: React.FC<{
                   <DataTable
                     data={corrections}
                     keyExtractor={(r) => r.id}
+                    bulkStatusAction={{
+                      enabled: canApproveHr,
+                      isRowSelectable: (r) => r.status === 'SUBMITTED' && r.createdBy !== profile.uid,
+                      disabledReason: isLo
+                        ? 'ເລືອກໄດ້ສະເພາະຄຳຮ້ອງທີ່ລໍຖ້າອະນຸມັດຈາກພະນັກງານຄົນອື່ນ'
+                        : 'Only pending corrections submitted by another employee can be bulk updated',
+                      options: [
+                        { value: 'APPROVED', label: translateStatus('APPROVED', lang) },
+                        { value: 'REJECTED', label: translateStatus('REJECTED', lang) }
+                      ],
+                      getRowStatus: (r) => r.status,
+                      onApplyStatus: async (selectedRows, nextStatus) => {
+                        const nowIso = new Date().toISOString();
+                        const result = await executeBulkStatusUpdate({
+                          records: selectedRows,
+                          targetStatus: nextStatus,
+                          getId: (r) => r.id,
+                          getCurrentStatus: (r) => r.status,
+                          updateRecord: async (corr) => {
+                            await updateScopedDoc('attendance_corrections', corr.id, {
+                              status: nextStatus,
+                              approvedBy: profile.uid,
+                              updatedAt: nowIso
+                            });
+                          }
+                        });
+                        if (result.updatedIds.length > 0) {
+                          await writeAuditLog(
+                            profile,
+                            `ATTENDANCE_CORRECTION_BULK_${nextStatus}`,
+                            'ATTENDANCE_CORRECTION',
+                            result.updatedIds.slice(0, 8).join(','),
+                            'SUCCESS',
+                            `Bulk ${nextStatus.toLowerCase()} ${result.updatedIds.length} attendance corrections`
+                          );
+                        }
+                        const feedback = formatBulkStatusResultMessage(
+                          result,
+                          translateStatus(nextStatus, lang),
+                          lang
+                        );
+                        pushToast(feedback.tone, feedback.message);
+                      }
+                    }}
                     columns={[
                       { key: 'date', header: isLo ? 'ວັນທີ' : 'Date', render: (r) => r.workDate },
                       { key: 'type', header: isLo ? 'ປະເພດ' : 'Type', render: (r) => `${translateDomainEnum(r.requestedEventType, lang)} (${r.requestedTime})` },
@@ -1545,11 +1643,11 @@ export const AttendanceTimeModule: React.FC<{
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {/* Biometric & Face Gateway Adapter Card */}
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5 flex flex-col justify-between">
+                <div className={`border rounded-xl p-4 space-y-2.5 flex flex-col justify-between shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.blue.surface}`}>
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-sm font-semibold">
-                        <Cpu className="w-4 h-4 text-[#0755AD]" />
+                      <div className={`flex items-center gap-2 text-sm font-semibold ${CARD_GRID_TONES.blue.valueText}`}>
+                        <Cpu className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
                         <span>{isLo ? 'ເກດເວເຄື່ອງສະແກນຊີວະມິຕິ' : 'Biometric & Face Gateway'}</span>
                       </div>
                       <StatusBadge status={devices[0]?.connectionStatus || 'NOT_CONFIGURED'} />
@@ -1568,10 +1666,10 @@ export const AttendanceTimeModule: React.FC<{
                 </div>
 
                 {/* Signed Dynamic QR Attendance */}
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5">
+                <div className={`border rounded-xl p-4 space-y-2.5 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.emerald.surface}`}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold flex items-center gap-1.5">
-                      <QrCode className="w-4 h-4 text-[#0755AD]" /> {isLo ? 'ລົງເວລາດ້ວຍລະຫັດ QR' : 'Dynamic QR Attendance'}
+                    <span className={`text-sm font-semibold flex items-center gap-1.5 ${CARD_GRID_TONES.emerald.valueText}`}>
+                      <QrCode className="w-4 h-4 text-[#15966B] dark:text-emerald-400" /> {isLo ? 'ລົງເວລາດ້ວຍລະຫັດ QR' : 'Dynamic QR Attendance'}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <Button size="sm" variant="secondary" onClick={() => setQrKioskOpen(true)}>
@@ -1584,7 +1682,7 @@ export const AttendanceTimeModule: React.FC<{
                     </div>
                   </div>
                   {activeQr && (
-                    <div className="text-xs font-mono-tabular break-all bg-slate-50 dark:bg-slate-800 p-2 rounded">
+                    <div className="text-xs font-mono-tabular break-all bg-white/80 dark:bg-slate-800/80 border border-emerald-200/60 dark:border-emerald-800/40 p-2 rounded">
                       {isLo ? `ຊຸດ ${activeQr.id} · ໝົດອາຍຸ ${formatVientianeDateTime(activeQr.expiresAt)}` : `Session ${activeQr.id} · Expires ${formatVientianeDateTime(activeQr.expiresAt)}`}
                     </div>
                   )}
@@ -1595,14 +1693,14 @@ export const AttendanceTimeModule: React.FC<{
                 </div>
 
                 {/* ZKTeco USB Fallback Upload */}
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
-                    <Upload className="w-4 h-4 text-[#0755AD]" />
+                <div className={`border rounded-xl p-4 space-y-2 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.indigo.surface}`}>
+                  <div className={`flex items-center gap-2 text-sm font-semibold ${CARD_GRID_TONES.indigo.valueText}`}>
+                    <Upload className="w-4 h-4 text-[#4338CA] dark:text-indigo-400" />
                     <span>{isLo ? 'ນຳເຂົ້າໄຟລ໌ USB ສຳຮອງ' : 'ZKTeco USB Log Fallback'}</span>
                   </div>
                   <FileUploader accept=".dat,.txt,.csv" label={isLo ? 'ເລືອກໄຟລ໌ USB (.dat/.txt)' : 'Parse USB .dat/.txt'} onFileSelected={handleUsbFile} />
                   {usbSummary && (
-                    <p className="text-xs font-mono-tabular text-[#15966B]">
+                    <p className="text-xs font-mono-tabular text-[#15966B] dark:text-emerald-400">
                       {isLo
                         ? `ອ່ານແລ້ວ ${usbSummary.totalParsed} ແຖວ (ບັນທຶກໃໝ່ ${usbSummary.sampleCount}).`
                         : `Parsed ${usbSummary.totalParsed} rows (${usbSummary.sampleCount} new saved).`}

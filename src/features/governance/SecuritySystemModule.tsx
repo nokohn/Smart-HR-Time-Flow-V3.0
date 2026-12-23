@@ -29,6 +29,7 @@ import {
   type ColumnDef
 } from '../../components/ui';
 import { useToast } from '../../hooks/useToast';
+import { CARD_GRID_TONES, getCardGridTone } from '../../config/moduleIcons';
 import {
   apiFetch,
   exportRowsToCsv,
@@ -876,27 +877,30 @@ export const SecuritySystemModule: React.FC<{
 
       {tab === 'posture' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {V31_SECURITY_CONTROLS.map((ctrl) => (
-            <div
-              key={ctrl.id}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-[#0B2447] dark:text-white">
-                    {isLo ? ctrl.titleLo : ctrl.titleEn}
+          {V31_SECURITY_CONTROLS.map((ctrl, idx) => {
+            const ctrlTone = getCardGridTone(idx);
+            return (
+              <div
+                key={ctrl.id}
+                className={`border rounded-xl p-4 space-y-2 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${ctrlTone.surface}`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className={`text-sm font-bold ${ctrlTone.valueText}`}>
+                      {isLo ? ctrl.titleLo : ctrl.titleEn}
+                    </div>
+                    <div className={`text-[11px] font-mono-tabular font-medium mt-0.5 ${ctrlTone.accentText}`}>
+                      {ctrl.scope}
+                    </div>
                   </div>
-                  <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 mt-0.5">
-                    {ctrl.scope}
-                  </div>
+                  <StatusBadge status="ENFORCED" />
                 </div>
-                <StatusBadge status="ENFORCED" />
+                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                  {isLo ? ctrl.detailLo : ctrl.detailEn}
+                </p>
               </div>
-              <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                {isLo ? ctrl.detailLo : ctrl.detailEn}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -1056,28 +1060,28 @@ export const SecuritySystemModule: React.FC<{
                   />
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50 dark:bg-slate-800/60 p-3 rounded-lg border border-slate-200 dark:border-slate-700 font-mono-tabular">
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">CANONICAL_V322</div>
-                    <div className="text-base font-bold text-[#0B2447] dark:text-white">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono-tabular">
+                  <div className={`p-3 rounded-xl border shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.blue.surface}`}>
+                    <div className={`font-semibold ${CARD_GRID_TONES.blue.accentText}`}>CANONICAL_V322</div>
+                    <div className={`text-base font-bold mt-0.5 ${CARD_GRID_TONES.blue.valueText}`}>
                       {reconcileReport.formatBreakdown.CANONICAL_V322}
                     </div>
                   </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">LEGACY_QR_GPS_WEB</div>
-                    <div className="text-base font-bold text-[#0B2447] dark:text-white">
+                  <div className={`p-3 rounded-xl border shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.indigo.surface}`}>
+                    <div className={`font-semibold ${CARD_GRID_TONES.indigo.accentText}`}>LEGACY_QR_GPS_WEB</div>
+                    <div className={`text-base font-bold mt-0.5 ${CARD_GRID_TONES.indigo.valueText}`}>
                       {reconcileReport.formatBreakdown.LEGACY_QR_GPS_WEB}
                     </div>
                   </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">PROVISIONAL_GPS</div>
-                    <div className="text-base font-bold text-[#0B2447] dark:text-white">
+                  <div className={`p-3 rounded-xl border shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.amber.surface}`}>
+                    <div className={`font-semibold ${CARD_GRID_TONES.amber.accentText}`}>PROVISIONAL_GPS</div>
+                    <div className={`text-base font-bold mt-0.5 ${CARD_GRID_TONES.amber.valueText}`}>
                       {reconcileReport.formatBreakdown.PROVISIONAL_GPS}
                     </div>
                   </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">USB / K50 / CORR</div>
-                    <div className="text-base font-bold text-[#0B2447] dark:text-white">
+                  <div className={`p-3 rounded-xl border shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.teal.surface}`}>
+                    <div className={`font-semibold ${CARD_GRID_TONES.teal.accentText}`}>USB / K50 / CORR</div>
+                    <div className={`text-base font-bold mt-0.5 ${CARD_GRID_TONES.teal.valueText}`}>
                       {reconcileReport.formatBreakdown.DEVICE_IMPORT_OR_CORRECTION}
                     </div>
                   </div>

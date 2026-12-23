@@ -9,10 +9,12 @@ import {
   KpiCard,
   Modal,
   ModuleBanner,
+  MultiSelectStatusFilter,
   Select,
   StatusBadge,
   type ColumnDef
 } from '../../components/ui';
+import { buildDynamicStatusOptions } from '../../utils/multiSelectStatusFilter';
 import {
   ModuleBarChartCard,
   ModulePieChartCard,
@@ -20,6 +22,7 @@ import {
   aggregateSums
 } from '../../components/charts/ModuleAnalyticsSection';
 import { KpiWeightConfigModal } from './KpiWeightConfigModal';
+import { getCardGridTone } from '../../config/moduleIcons';
 import { EmployeeKpiTargetModal } from './EmployeeKpiTargetModal';
 import { KpiCheckinReviewModal } from '../portal/KpiCheckinReviewModal';
 import { KpiEvaluationSummaryWidget } from '../../components/hrm/KpiEvaluationSummaryWidget';
@@ -74,6 +77,10 @@ import {
 } from '../../utils/kpiMilestoneAlerts';
 import { formatLakDisplay, getMoneyParseErrorMessage, parseWholeKipLak } from '../../utils/moneyInput';
 import { getPercentParseErrorMessage, parsePercentRate } from '../../utils/percentInput';
+import {
+  executeBulkStatusUpdate,
+  formatBulkStatusResultMessage
+} from '../../utils/bulkStatusUpdate';
 import { LHSE_PENDING_CONFIRMATIONS } from '../../config/lhseConfig';
 import type {
   BenefitRequestRecord,
@@ -161,7 +168,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   const [kCycle, setKCycle] = React.useState('2026-Q2');
   const [kMetricScores, setKMetricScores] = React.useState<Record<string, string>>({});
   const [kpiCycleFilter, setKpiCycleFilter] = React.useState<string>('ALL');
-  const [kpiStatusFilter, setKpiStatusFilter] = React.useState<string>('ALL');
+  const [kpiStatusFilter, setKpiStatusFilter] = React.useState<string[]>([]);
   const [kpiViewMode, setKpiViewMode] = React.useState<'CARDS' | 'TABLE'>('CARDS');
 
   // Quarterly & Monthly Employee Quantitative KPI Targets & Milestone modal/filter state
@@ -173,7 +180,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   const [targetModalMonth, setTargetModalMonth] = React.useState<number | undefined>(undefined);
   const [targetPeriodFilter, setTargetPeriodFilter] = React.useState<'ALL' | 'MONTHLY' | 'QUARTERLY'>('ALL');
   const [targetCycleFilter, setTargetCycleFilter] = React.useState<string>('ALL');
-  const [targetStatusFilter, setTargetStatusFilter] = React.useState<string>('ALL');
+  const [targetStatusFilter, setTargetStatusFilter] = React.useState<string[]>([]);
   const [reviewingCheckin, setReviewingCheckin] = React.useState<KpiProgressCheckinRecord | null>(null);
   const orgMilestoneAlertConfig = React.useMemo(
     () => resolveKpiMilestoneAlertConfig(systemSettings),
@@ -281,10 +288,26 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
     return Array.from(unique).sort((a, b) => b.localeCompare(a));
   }, [kpiEvaluations]);
 
+  const kpiEvalStatusOptions = React.useMemo(() => {
+    const cycleScoped =
+      kpiCycleFilter === 'ALL'
+        ? kpiEvaluations
+        : kpiEvaluations.filter((rec) => rec.cycleLabel === kpiCycleFilter);
+    return buildDynamicStatusOptions(cycleScoped, {
+      getStatus: (rec) => rec.status,
+      lang,
+      knownStatuses: (
+        ['FINAL_APPROVED', 'SUPERVISOR_REVIEW', 'HR_REVIEW', 'SELF_ASSESSED', 'DRAFT', 'APPEALED'] as const
+      ).map((st) => ({ value: st, label: translateStatus(st, lang) })),
+      includeZeroCountKnown: true,
+      selectedValues: kpiStatusFilter
+    });
+  }, [kpiEvaluations, kpiCycleFilter, lang, kpiStatusFilter]);
+
   const filteredKpiEvaluations = React.useMemo(() => {
     return kpiEvaluations.filter((rec) => {
       if (kpiCycleFilter !== 'ALL' && rec.cycleLabel !== kpiCycleFilter) return false;
-      if (kpiStatusFilter !== 'ALL' && rec.status !== kpiStatusFilter) return false;
+      if (kpiStatusFilter.length > 0 && !kpiStatusFilter.includes(rec.status)) return false;
       return true;
     });
   }, [kpiEvaluations, kpiCycleFilter, kpiStatusFilter]);
@@ -317,7 +340,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
         'KPI_EVALUATION',
         exported.filename,
         'SUCCESS',
-        `Exported ${exported.exportedCount} KPI records (cycle=${kpiCycleFilter}, status=${kpiStatusFilter})`,
+        `Exported ${exported.exportedCount} KPI records (cycle=${kpiCycleFilter}, status=${kpiStatusFilter.length > 0 ? kpiStatusFilter.join(',') : 'ALL'})`,
         selectedDepartment !== 'ALL' ? selectedDepartment : profile.departmentId
       );
     } catch {
@@ -367,6 +390,29 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
     []
   );
 
+  const targetStatusOptions = React.useMemo(() => {
+    const baseTargets = employeeKpiTargets
+      .filter((plan) => plan.status !== 'ARCHIVED')
+      .filter((plan) => {
+        if (selectedDepartment !== 'ALL' && plan.departmentId !== selectedDepartment) return false;
+        const planIsMonthly = isMonthlyCycleLabel(plan.cycleLabel);
+        if (targetPeriodFilter === 'MONTHLY' && !planIsMonthly) return false;
+        if (targetPeriodFilter === 'QUARTERLY' && planIsMonthly) return false;
+        if (targetCycleFilter !== 'ALL' && plan.cycleLabel !== targetCycleFilter) return false;
+        return true;
+      });
+    return buildDynamicStatusOptions(baseTargets, {
+      getStatus: (plan) => plan.status,
+      lang,
+      knownStatuses: (['DRAFT', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED'] as const).map((st) => ({
+        value: st,
+        label: translateStatus(st, lang)
+      })),
+      includeZeroCountKnown: true,
+      selectedValues: targetStatusFilter
+    });
+  }, [employeeKpiTargets, selectedDepartment, targetPeriodFilter, targetCycleFilter, lang, targetStatusFilter]);
+
   const filteredEmployeeKpiTargets = React.useMemo(() => {
     return employeeKpiTargets
       .filter((plan) => plan.status !== 'ARCHIVED')
@@ -376,7 +422,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
         if (targetPeriodFilter === 'MONTHLY' && !planIsMonthly) return false;
         if (targetPeriodFilter === 'QUARTERLY' && planIsMonthly) return false;
         if (targetCycleFilter !== 'ALL' && plan.cycleLabel !== targetCycleFilter) return false;
-        if (targetStatusFilter !== 'ALL' && plan.status !== targetStatusFilter) return false;
+        if (targetStatusFilter.length > 0 && !targetStatusFilter.includes(plan.status)) return false;
         return true;
       })
       .sort((a, b) => b.cycleLabel.localeCompare(a.cycleLabel));
@@ -1353,12 +1399,13 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
 
             {/* Metric Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {activeMatrixTemplate.metrics.map((m) => {
+              {activeMatrixTemplate.metrics.map((m, idx) => {
                 const meta = getCategoryMeta(m.category);
+                const metricTone = getCardGridTone(idx);
                 return (
                   <div
                     key={m.id}
-                    className="p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex items-start justify-between gap-2"
+                    className={`p-2.5 rounded-xl border flex items-start justify-between gap-2 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${metricTone.surface}`}
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
@@ -1370,11 +1417,11 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                           {getMetricDisplayName(m, lang)}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
                         {isLo ? 'ເປົ້າໝາຍ:' : 'Target:'} {m.targetValue || '100%'}
                       </div>
                     </div>
-                    <span className="font-mono-tabular text-sm font-bold text-[#0755AD] dark:text-sky-400 shrink-0">
+                    <span className={`font-mono-tabular text-sm font-bold shrink-0 ${metricTone.valueText}`}>
                       {m.weightPercent}%
                     </span>
                   </div>
@@ -1500,19 +1547,13 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                     </option>
                   ))}
                 </select>
-                <select
-                  value={targetStatusFilter}
-                  onChange={(e) => setTargetStatusFilter(e.target.value)}
-                  aria-label={isLo ? 'ກອງຕາມສະຖານະແຜນ' : 'Filter by target status'}
-                  className="h-8 px-2.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0755AD]/30"
-                >
-                  <option value="ALL">{isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}</option>
-                  {(['DRAFT', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED'] as const).map((st) => (
-                    <option key={st} value={st}>
-                      {translateStatus(st, lang)}
-                    </option>
-                  ))}
-                </select>
+                <MultiSelectStatusFilter
+                  size="sm"
+                  options={targetStatusOptions}
+                  selectedValues={targetStatusFilter}
+                  onChange={setTargetStatusFilter}
+                  allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
+                />
                 <Button
                   size="sm"
                   variant="outline"
@@ -1557,6 +1598,55 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
             <DataTable
               data={filteredEmployeeKpiTargets}
               keyExtractor={(r) => r.id}
+              hideAutoStatusFilter
+              bulkStatusAction={{
+                enabled: canManageHr,
+                isRowSelectable: (r) => r.status !== 'ARCHIVED',
+                disabledReason: isLo
+                  ? 'ແຜນເປົ້າໝາຍທີ່ເກັບຮັກສາແລ້ວ (Archived) ບໍ່ສາມາດແກ້ໄຂໄດ້'
+                  : 'Archived target plans cannot be modified',
+                options: [
+                  { value: 'DRAFT', label: translateStatus('DRAFT', lang) },
+                  { value: 'ACTIVE', label: translateStatus('ACTIVE', lang) },
+                  { value: 'COMPLETED', label: translateStatus('COMPLETED', lang) },
+                  { value: 'ARCHIVED', label: translateStatus('ARCHIVED', lang) }
+                ],
+                getRowStatus: (r) => r.status,
+                onApplyStatus: async (selectedRows, nextStatusRaw) => {
+                  const nextStatus = nextStatusRaw as EmployeeKpiTargetRecord['status'];
+                  const nowIso = new Date().toISOString();
+                  const result = await executeBulkStatusUpdate({
+                    records: selectedRows,
+                    targetStatus: nextStatus,
+                    getId: (r) => r.id,
+                    getCurrentStatus: (r) => r.status,
+                    updateRecord: async (target) => {
+                      await updateScopedDoc('employee_kpi_targets', target.id, {
+                        status: nextStatus,
+                        updatedAt: nowIso,
+                        updatedBy: profile.uid,
+                        version: (target.version || 1) + 1
+                      });
+                    }
+                  });
+                  if (result.updatedIds.length > 0) {
+                    await writeAuditLog(
+                      profile,
+                      `KPI_TARGET_BULK_${nextStatus}`,
+                      'EMPLOYEE_KPI_TARGET',
+                      result.updatedIds.slice(0, 8).join(','),
+                      'SUCCESS',
+                      `Bulk updated ${result.updatedIds.length} KPI target plans to ${nextStatus}`
+                    );
+                  }
+                  const feedback = formatBulkStatusResultMessage(
+                    result,
+                    translateStatus(nextStatus, lang),
+                    lang
+                  );
+                  pushToast(feedback.tone, feedback.message);
+                }
+              }}
               columns={[
                 {
                   key: 'cycle',
@@ -1746,27 +1836,16 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
               </div>
 
               <div className="flex items-center gap-1.5">
-                <label
-                  htmlFor="kpi-status-filter"
-                  className="text-xs font-semibold text-slate-600 dark:text-slate-400 whitespace-nowrap"
-                >
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 whitespace-nowrap">
                   {isLo ? 'ສະຖານະ:' : 'Status:'}
-                </label>
-                <select
-                  id="kpi-status-filter"
-                  value={kpiStatusFilter}
-                  onChange={(e) => setKpiStatusFilter(e.target.value)}
-                  className="h-8 px-2.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0755AD]/30"
-                >
-                  <option value="ALL">{isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}</option>
-                  {(['FINAL_APPROVED', 'SUPERVISOR_REVIEW', 'HR_REVIEW', 'SELF_ASSESSED', 'DRAFT', 'APPEALED'] as const).map(
-                    (st) => (
-                      <option key={st} value={st}>
-                        {translateStatus(st, lang)}
-                      </option>
-                    )
-                  )}
-                </select>
+                </span>
+                <MultiSelectStatusFilter
+                  size="sm"
+                  options={kpiEvalStatusOptions}
+                  selectedValues={kpiStatusFilter}
+                  onChange={setKpiStatusFilter}
+                  allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
+                />
               </div>
 
               <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
@@ -1910,6 +1989,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
             <DataTable
               data={filteredKpiEvaluations}
               keyExtractor={(r) => r.id}
+              hideAutoStatusFilter
               columns={[
                 { key: 'cycle', header: isLo ? 'ຮອບການປະເມີນ' : 'Cycle', render: (r) => <span className="font-mono-tabular font-medium">{r.cycleLabel}</span> },
                 { key: 'emp', header: isLo ? 'ພະນັກງານ' : 'Employee', render: (r) => employees.find((e) => e.id === r.employeeId)?.fullNameLo || r.employeeId },

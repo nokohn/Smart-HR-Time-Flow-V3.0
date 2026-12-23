@@ -17,12 +17,18 @@ import {
   KpiCard,
   Modal,
   ModuleBanner,
+  MultiSelectStatusFilter,
   Select,
   StatusBadge,
   Tabs,
   Textarea,
   type ColumnDef
 } from '../../components/ui';
+import { buildDynamicStatusOptions } from '../../utils/multiSelectStatusFilter';
+import {
+  executeBulkStatusUpdate,
+  formatBulkStatusResultMessage
+} from '../../utils/bulkStatusUpdate';
 import { useToast } from '../../hooks/useToast';
 import {
   exportRowsToCsv,
@@ -117,14 +123,14 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
 
   // Filters
   const [mtSearch, setMtSearch] = React.useState('');
-  const [mtStatusFilter, setMtStatusFilter] = React.useState<'ALL' | MeetingStatus>('ALL');
+  const [mtStatusFilter, setMtStatusFilter] = React.useState<MeetingStatus[]>([]);
   const [mtTypeFilter, setMtTypeFilter] = React.useState<'ALL' | MeetingType>('ALL');
 
   const [rmSearch, setRmSearch] = React.useState('');
-  const [rmStatusFilter, setRmStatusFilter] = React.useState<'ALL' | MeetingRoomStatus>('ALL');
+  const [rmStatusFilter, setRmStatusFilter] = React.useState<MeetingRoomStatus[]>([]);
 
   const [actSearch, setActSearch] = React.useState('');
-  const [actStatusFilter, setActStatusFilter] = React.useState<'ALL' | MeetingActionStatus>('ALL');
+  const [actStatusFilter, setActStatusFilter] = React.useState<MeetingActionStatus[]>([]);
 
   // Modals
   const [meetingModalOpen, setMeetingModalOpen] = React.useState(false);
@@ -197,12 +203,54 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
   const actionCompletionPct =
     scopedActions.length > 0 ? Math.round((completedActionsCount / scopedActions.length) * 100) : 0;
 
+  const meetingStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedMeetings, {
+        getStatus: (m) => m.status,
+        knownStatuses: (Object.keys(MEETING_STATUS_LABELS) as MeetingStatus[]).map((k) => ({
+          value: k,
+          label: isLo ? MEETING_STATUS_LABELS[k].lo : MEETING_STATUS_LABELS[k].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: mtStatusFilter
+      }),
+    [scopedMeetings, isLo, mtStatusFilter]
+  );
+
+  const roomStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedRooms, {
+        getStatus: (r) => r.status,
+        knownStatuses: (Object.keys(ROOM_STATUS_LABELS) as MeetingRoomStatus[]).map((k) => ({
+          value: k,
+          label: isLo ? ROOM_STATUS_LABELS[k].lo : ROOM_STATUS_LABELS[k].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: rmStatusFilter
+      }),
+    [scopedRooms, isLo, rmStatusFilter]
+  );
+
+  const actionStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedActions, {
+        getStatus: (a) => a.status,
+        knownStatuses: (Object.keys(ACTION_STATUS_LABELS) as MeetingActionStatus[]).map((k) => ({
+          value: k,
+          label: isLo ? ACTION_STATUS_LABELS[k].lo : ACTION_STATUS_LABELS[k].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: actStatusFilter
+      }),
+    [scopedActions, isLo, actStatusFilter]
+  );
+
   // Filtered lists
   const filteredMeetings = React.useMemo(() => {
     const q = mtSearch.trim().toLowerCase();
     return scopedMeetings
       .filter((m) => {
-        if (mtStatusFilter !== 'ALL' && m.status !== mtStatusFilter) return false;
+        if (mtStatusFilter.length > 0 && !mtStatusFilter.includes(m.status)) return false;
         if (mtTypeFilter !== 'ALL' && m.meetingType !== mtTypeFilter) return false;
         if (!q) return true;
         return (
@@ -220,7 +268,7 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
     const q = rmSearch.trim().toLowerCase();
     return scopedRooms
       .filter((r) => {
-        if (rmStatusFilter !== 'ALL' && r.status !== rmStatusFilter) return false;
+        if (rmStatusFilter.length > 0 && !rmStatusFilter.includes(r.status)) return false;
         if (!q) return true;
         return (
           r.roomCode.toLowerCase().includes(q) ||
@@ -236,7 +284,7 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
     const q = actSearch.trim().toLowerCase();
     return scopedActions
       .filter((a) => {
-        if (actStatusFilter !== 'ALL' && a.status !== actStatusFilter) return false;
+        if (actStatusFilter.length > 0 && !actStatusFilter.includes(a.status)) return false;
         if (!q) return true;
         return (
           a.actionCode.toLowerCase().includes(q) ||
@@ -500,6 +548,100 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleBulkMeetingStatus = async (selected: MeetingRecord[], nextStatusRaw: string) => {
+    const nextStatus = nextStatusRaw as MeetingStatus;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.status,
+      updateRecord: async (meeting) => {
+        await updateScopedDoc('meetings', meeting.id, {
+          status: nextStatus,
+          updatedAt: nowIso,
+          version: (meeting.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `MEETING_BULK_${nextStatus}`,
+        'MEETING',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} meetings to ${nextStatus}`
+      );
+    }
+    const label = isLo ? MEETING_STATUS_LABELS[nextStatus]?.lo : MEETING_STATUS_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
+  };
+
+  const handleBulkRoomStatus = async (selected: MeetingRoomRecord[], nextStatusRaw: string) => {
+    const nextStatus = nextStatusRaw as MeetingRoomStatus;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.status,
+      updateRecord: async (room) => {
+        await updateScopedDoc('meeting_rooms', room.id, {
+          status: nextStatus,
+          updatedAt: nowIso,
+          version: (room.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `MEETING_ROOM_BULK_${nextStatus}`,
+        'MEETING_ROOM',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} meeting rooms to ${nextStatus}`
+      );
+    }
+    const label = isLo ? ROOM_STATUS_LABELS[nextStatus]?.lo : ROOM_STATUS_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
+  };
+
+  const handleBulkActionStatus = async (selected: MeetingActionItemRecord[], nextStatusRaw: string) => {
+    const nextStatus = nextStatusRaw as MeetingActionStatus;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.status,
+      updateRecord: async (item) => {
+        await updateScopedDoc('meeting_action_items', item.id, {
+          status: nextStatus,
+          ...(nextStatus === 'COMPLETED' ? { completedDate: item.completedDate || nowIso.slice(0, 10) } : {}),
+          updatedAt: nowIso,
+          version: (item.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `MEETING_ACTION_BULK_${nextStatus}`,
+        'MEETING_ACTION',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} meeting action items to ${nextStatus}`
+      );
+    }
+    const label = isLo ? ACTION_STATUS_LABELS[nextStatus]?.lo : ACTION_STATUS_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
   };
 
   const meetingColumns: Array<ColumnDef<MeetingRecord>> = [
@@ -931,16 +1073,12 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
                   }))
                 ]}
               />
-              <Select
-                value={mtStatusFilter}
-                onChange={(e) => setMtStatusFilter(e.target.value as 'ALL' | MeetingStatus)}
-                options={[
-                  { value: 'ALL', label: isLo ? 'ທຸກສະຖານະ' : 'All Statuses' },
-                  ...(Object.keys(MEETING_STATUS_LABELS) as MeetingStatus[]).map((k) => ({
-                    value: k,
-                    label: isLo ? MEETING_STATUS_LABELS[k].lo : MEETING_STATUS_LABELS[k].en
-                  }))
-                ]}
+              <MultiSelectStatusFilter
+                align="right"
+                options={meetingStatusOptions}
+                selectedValues={mtStatusFilter}
+                onChange={(vals) => setMtStatusFilter(vals as MeetingStatus[])}
+                allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
               />
             </div>
 
@@ -948,6 +1086,17 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
               columns={meetingColumns}
               data={filteredMeetings}
               keyExtractor={(r) => r.id}
+              hideAutoStatusFilter
+              bulkStatusAction={{
+                enabled: canCreateMeeting,
+                isRowSelectable: (r) => canManageRooms || r.createdBy === profile.uid,
+                options: (Object.keys(MEETING_STATUS_LABELS) as MeetingStatus[]).map((k) => ({
+                  value: k,
+                  label: isLo ? MEETING_STATUS_LABELS[k].lo : MEETING_STATUS_LABELS[k].en
+                })),
+                getRowStatus: (r) => r.status,
+                onApplyStatus: handleBulkMeetingStatus
+              }}
               emptyTitle={
                 isLo
                   ? 'ຍັງບໍ່ມີຕາຕະລາງກອງປະຊຸມ — ກົດ "ສ້າງກອງປະຊຸມໃໝ່" ເພື່ອເລີ່ມຈັດຕາຕະລາງ'
@@ -970,16 +1119,12 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
                   className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
                 />
               </div>
-              <Select
-                value={rmStatusFilter}
-                onChange={(e) => setRmStatusFilter(e.target.value as 'ALL' | MeetingRoomStatus)}
-                options={[
-                  { value: 'ALL', label: isLo ? 'ທຸກສະຖານະຫ້ອງ' : 'All Room Statuses' },
-                  ...(Object.keys(ROOM_STATUS_LABELS) as MeetingRoomStatus[]).map((k) => ({
-                    value: k,
-                    label: isLo ? ROOM_STATUS_LABELS[k].lo : ROOM_STATUS_LABELS[k].en
-                  }))
-                ]}
+              <MultiSelectStatusFilter
+                align="right"
+                options={roomStatusOptions}
+                selectedValues={rmStatusFilter}
+                onChange={(vals) => setRmStatusFilter(vals as MeetingRoomStatus[])}
+                allLabel={isLo ? 'ທຸກສະຖານະຫ້ອງ' : 'All Room Statuses'}
               />
             </div>
 
@@ -987,6 +1132,16 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
               columns={roomColumns}
               data={filteredRooms}
               keyExtractor={(r) => r.id}
+              hideAutoStatusFilter
+              bulkStatusAction={{
+                enabled: canManageRooms,
+                options: (Object.keys(ROOM_STATUS_LABELS) as MeetingRoomStatus[]).map((k) => ({
+                  value: k,
+                  label: isLo ? ROOM_STATUS_LABELS[k].lo : ROOM_STATUS_LABELS[k].en
+                })),
+                getRowStatus: (r) => r.status,
+                onApplyStatus: handleBulkRoomStatus
+              }}
               emptyTitle={
                 isLo
                   ? 'ຍັງບໍ່ມີຂໍ້ມູນຫ້ອງປະຊຸມ — ຜູ້ດູແລສາມາດກົດ "ເພີ່ມຫ້ອງປະຊຸມ" ເພື່ອລົງທະບຽນຫ້ອງ'
@@ -1009,16 +1164,12 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
                   className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
                 />
               </div>
-              <Select
-                value={actStatusFilter}
-                onChange={(e) => setActStatusFilter(e.target.value as 'ALL' | MeetingActionStatus)}
-                options={[
-                  { value: 'ALL', label: isLo ? 'ທຸກສະຖານະ' : 'All Statuses' },
-                  ...(Object.keys(ACTION_STATUS_LABELS) as MeetingActionStatus[]).map((k) => ({
-                    value: k,
-                    label: isLo ? ACTION_STATUS_LABELS[k].lo : ACTION_STATUS_LABELS[k].en
-                  }))
-                ]}
+              <MultiSelectStatusFilter
+                align="right"
+                options={actionStatusOptions}
+                selectedValues={actStatusFilter}
+                onChange={(vals) => setActStatusFilter(vals as MeetingActionStatus[])}
+                allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
               />
             </div>
 
@@ -1026,6 +1177,17 @@ export const MeetingsModule: React.FC<MeetingsModuleProps> = ({
               columns={actionColumns}
               data={filteredActions}
               keyExtractor={(r) => r.id}
+              hideAutoStatusFilter
+              bulkStatusAction={{
+                enabled: canCreateMeeting,
+                isRowSelectable: (r) => canManageRooms || r.createdBy === profile.uid,
+                options: (Object.keys(ACTION_STATUS_LABELS) as MeetingActionStatus[]).map((k) => ({
+                  value: k,
+                  label: isLo ? ACTION_STATUS_LABELS[k].lo : ACTION_STATUS_LABELS[k].en
+                })),
+                getRowStatus: (r) => r.status,
+                onApplyStatus: handleBulkActionStatus
+              }}
               emptyTitle={
                 isLo
                   ? 'ຍັງບໍ່ມີລາຍການມະຕິຕິດຕາມ — ກົດ "ເພີ່ມມະຕິຕິດຕາມ" ເພື່ອມອບໝາຍວຽກຫຼັງກອງປະຊຸມ'

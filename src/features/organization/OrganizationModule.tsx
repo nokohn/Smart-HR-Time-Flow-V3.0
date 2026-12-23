@@ -18,6 +18,7 @@ import {
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
 import { OrgHierarchyTree, getOrgNodeTheme } from '../../components/charts/OrgHierarchyTree';
+import { CARD_GRID_TONES } from '../../config/moduleIcons';
 import {
   apiFetch,
   formatDepartmentCode,
@@ -316,14 +317,14 @@ export const OrganizationModule: React.FC<{
         <div className="space-y-6">
           {/* Executive Management separate classification card */}
           {executiveUnit && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className={`border rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.blue.surface}`}>
               <div className="space-y-1">
-                <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-                  <Building2 className="w-4 h-4 text-[#0755AD]" />
+                <div className={`flex items-center gap-2 text-xs font-medium ${CARD_GRID_TONES.blue.accentText}`}>
+                  <Building2 className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
                   <span>{lang === 'lo' ? 'ໜ່ວຍງານບໍລິຫານລະດັບສູງ (ແຍກອອກຈາກ 5 ພະແນກ)' : 'Executive Management Unit (Separate Classification)'}</span>
                 </div>
-                <div className="text-lg font-bold text-[#0B2447] dark:text-slate-100">
-                  {executiveUnit.nameLo} <span className="font-mono-tabular text-sm text-[#0755AD]">({executiveUnit.code})</span>
+                <div className={`text-lg font-bold ${CARD_GRID_TONES.blue.valueText}`}>
+                  {executiveUnit.nameLo} <span className="font-mono-tabular text-sm text-[#0755AD] dark:text-sky-400">({executiveUnit.code})</span>
                 </div>
                 <div className="text-xs text-slate-700 dark:text-slate-300">
                   {executiveUnit.nameEn} · {employees.filter((e) => e.departmentId === executiveUnit.departmentId).length}{' '}

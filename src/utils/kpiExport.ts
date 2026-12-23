@@ -13,7 +13,7 @@ export interface KpiCsvExportInput {
   units?: OrganizationalUnit[];
   lang: LanguageCode;
   cycleFilter?: string;
-  statusFilter?: string;
+  statusFilter?: string | ReadonlyArray<string>;
   selectedDepartment?: string;
   exportedAtIso?: string;
 }
@@ -85,7 +85,11 @@ export function buildKpiEvaluationsCsvExport(input: KpiCsvExportInput): KpiCsvEx
 
   const filtered = evaluations.filter((rec) => {
     if (cycleFilter && cycleFilter !== 'ALL' && rec.cycleLabel !== cycleFilter) return false;
-    if (statusFilter && statusFilter !== 'ALL' && rec.status !== statusFilter) return false;
+    if (Array.isArray(statusFilter)) {
+      if (statusFilter.length > 0 && !statusFilter.includes(rec.status)) return false;
+    } else if (statusFilter && statusFilter !== 'ALL' && rec.status !== statusFilter) {
+      return false;
+    }
     return true;
   });
 

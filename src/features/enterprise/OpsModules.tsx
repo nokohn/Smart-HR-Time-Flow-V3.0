@@ -40,6 +40,10 @@ import {
   translateStatus
 } from '../../utils/laoLabels';
 import { getMoneyParseErrorMessage, parseWholeKipLak } from '../../utils/moneyInput';
+import {
+  executeBulkStatusUpdate,
+  formatBulkStatusResultMessage
+} from '../../utils/bulkStatusUpdate';
 import type {
   AssetRecord,
   ContractRecord,
@@ -674,6 +678,59 @@ export const OpsModules: React.FC<{
             <DataTable
               data={scopeFilter(purchaseRequests)}
               keyExtractor={(r) => r.id}
+              bulkStatusAction={{
+                enabled: canProc,
+                isRowSelectable: (r) => r.status === 'SUBMITTED' || r.status === 'PO_ISSUED',
+                disabledReason: isLo
+                  ? 'ເລືອກໄດ້ສະເພາະຄຳຮ້ອງທີ່ສົ່ງແລ້ວ ຫຼື ອອກໃບສັ່ງຊື້ແລ້ວ'
+                  : 'Only submitted or PO-issued purchase requests can be bulk updated',
+                options: [
+                  { value: 'PO_ISSUED', label: translateStatus('PO_ISSUED', lang) },
+                  { value: 'FULLY_RECEIVED', label: translateStatus('FULLY_RECEIVED', lang) }
+                ],
+                getRowStatus: (r) => r.status,
+                onApplyStatus: async (selectedRows, nextStatus) => {
+                  const nowIso = new Date().toISOString();
+                  const result = await executeBulkStatusUpdate({
+                    records: selectedRows,
+                    targetStatus: nextStatus,
+                    getId: (r) => r.id,
+                    getCurrentStatus: (r) => r.status,
+                    updateRecord: async (pr) => {
+                      if (nextStatus === 'PO_ISSUED') {
+                        await updateScopedDoc('purchase_requests', pr.id, {
+                          status: 'PO_ISSUED',
+                          poNumber: pr.poNumber || `PO-${pr.prNumber.slice(3)}`,
+                          updatedAt: nowIso,
+                          version: (pr.version || 1) + 1
+                        });
+                      } else {
+                        await updateScopedDoc('purchase_requests', pr.id, {
+                          status: 'FULLY_RECEIVED',
+                          updatedAt: nowIso,
+                          version: (pr.version || 1) + 1
+                        });
+                      }
+                    }
+                  });
+                  if (result.updatedIds.length > 0) {
+                    await writeAuditLog(
+                      profile,
+                      `PR_BULK_${nextStatus}`,
+                      'PURCHASE_REQUEST',
+                      result.updatedIds.slice(0, 8).join(','),
+                      'SUCCESS',
+                      `Bulk updated ${result.updatedIds.length} purchase requests to ${nextStatus}`
+                    );
+                  }
+                  const feedback = formatBulkStatusResultMessage(
+                    result,
+                    translateStatus(nextStatus, lang),
+                    lang
+                  );
+                  pushToast(feedback.tone, feedback.message);
+                }
+              }}
               columns={[
                 { key: 'pr', header: isLo ? 'ເລກທີຄຳຮ້ອງ' : 'PR Number', render: (r) => <span className="font-mono-tabular font-semibold">{r.prNumber}</span> },
                 { key: 'purpose', header: isLo ? 'ຈຸດປະສົງ / ລາຍການ' : 'Purpose', render: (r) => r.purpose },
@@ -950,6 +1007,49 @@ export const OpsModules: React.FC<{
             <DataTable
               data={vehicleBookings}
               keyExtractor={(r) => r.id}
+              bulkStatusAction={{
+                enabled: canFleet,
+                isRowSelectable: (r) => r.status === 'APPROVED',
+                disabledReason: isLo
+                  ? 'ເລືອກໄດ້ສະເພາະລາຍການຈອງທີ່ໄດ້ຮັບອະນຸມັດແລ້ວເພື່ອປ່ອຍລົດ'
+                  : 'Only approved bookings can be bulk dispatched',
+                options: [
+                  { value: 'DISPATCHED', label: translateStatus('DISPATCHED', lang) }
+                ],
+                getRowStatus: (r) => r.status,
+                onApplyStatus: async (selectedRows, nextStatus) => {
+                  const nowIso = new Date().toISOString();
+                  const result = await executeBulkStatusUpdate({
+                    records: selectedRows,
+                    targetStatus: nextStatus,
+                    getId: (r) => r.id,
+                    getCurrentStatus: (r) => r.status,
+                    updateRecord: async (booking) => {
+                      await updateScopedDoc('vehicle_bookings', booking.id, {
+                        status: 'DISPATCHED',
+                        updatedAt: nowIso,
+                        version: (booking.version || 1) + 1
+                      });
+                    }
+                  });
+                  if (result.updatedIds.length > 0) {
+                    await writeAuditLog(
+                      profile,
+                      `VEHICLE_BOOKING_BULK_${nextStatus}`,
+                      'VEHICLE_BOOKING',
+                      result.updatedIds.slice(0, 8).join(','),
+                      'SUCCESS',
+                      `Bulk dispatched ${result.updatedIds.length} vehicle bookings`
+                    );
+                  }
+                  const feedback = formatBulkStatusResultMessage(
+                    result,
+                    translateStatus(nextStatus, lang),
+                    lang
+                  );
+                  pushToast(feedback.tone, feedback.message);
+                }
+              }}
               columns={[
                 { key: 'veh', header: isLo ? 'ພາຫະນະ' : 'Vehicle', render: (r) => vehicles.find((v) => v.id === r.vehicleId)?.registrationPlate || r.vehicleId },
                 { key: 'dates', header: isLo ? 'ກຳນົດເວລາ' : 'Schedule', render: (r) => `${formatVientianeDate(r.startDate)} — ${formatVientianeDate(r.endDate)}` },

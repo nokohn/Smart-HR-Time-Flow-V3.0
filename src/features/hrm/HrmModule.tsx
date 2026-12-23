@@ -8,6 +8,8 @@ import {
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
 import { BiometricSyncMonitorWidget } from '../../components/charts/BiometricSyncMonitorWidget';
+import { LivePulseBeacon } from '../../components/hrm/LiveAttendanceBadge';
+import { buildLiveAttendanceRosterSummary } from '../../utils/liveAttendanceStatus';
 
 const OrganizationModule = React.lazy(() =>
   import('../organization/OrganizationModule').then((m) => ({ default: m.OrganizationModule }))
@@ -468,6 +470,8 @@ export const HrmModule: React.FC<{
     { sub: 'business-travel', count: props.businessTrips.length }
   ];
 
+  const liveRoster = buildLiveAttendanceRosterSummary(scopedEmployees, attendanceEvents, Date.now(), lang);
+
   return (
     <div className="space-y-6">
       <ModuleBanner
@@ -480,15 +484,32 @@ export const HrmModule: React.FC<{
             : 'LHSE Human Resource & Time Management Hub'
         }
         rightContent={
-          <div className="px-3 py-1.5 rounded-md bg-white/95 dark:bg-slate-900/95 border border-white/40 dark:border-slate-700 shadow-xs">
-            <StatusBadge
-              status="ACTIVE"
-              label={
-                lang === 'lo'
-                  ? `ພະນັກງານໃນຂອບເຂດ ${employees.length} ຄົນ`
-                  : `${employees.length} Scoped Employees`
-              }
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigateHrm('attendance')}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-white/95 dark:bg-slate-900/95 border border-white/40 dark:border-slate-700 shadow-xs text-xs font-semibold text-[#0D7A56] dark:text-emerald-300 hover:bg-white dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <LivePulseBeacon
+                tone={liveRoster.activeOnDutyCount > 0 ? 'emerald' : 'slate'}
+                pulse={liveRoster.activeOnDutyCount > 0}
+              />
+              <span className="font-mono-tabular">
+                {lang === 'lo'
+                  ? `ກຳລັງເຮັດວຽກ ${liveRoster.activeOnDutyCount} ຄົນ (ສົດ)`
+                  : `${liveRoster.activeOnDutyCount} On Shift · Live`}
+              </span>
+            </button>
+            <div className="px-3 py-1.5 rounded-md bg-white/95 dark:bg-slate-900/95 border border-white/40 dark:border-slate-700 shadow-xs">
+              <StatusBadge
+                status="ACTIVE"
+                label={
+                  lang === 'lo'
+                    ? `ພະນັກງານໃນຂອບເຂດ ${employees.length} ຄົນ`
+                    : `${employees.length} Scoped Employees`
+                }
+              />
+            </div>
           </div>
         }
       />
@@ -524,7 +545,7 @@ export const HrmModule: React.FC<{
               key={tile.sub}
               type="button"
               onClick={() => onNavigateHrm(tile.sub)}
-              className="group text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 hover:border-[#0755AD] dark:hover:border-sky-500 transition-colors flex items-center justify-between gap-3"
+              className={`group text-left border rounded-lg p-4 transition-all flex items-center justify-between gap-3 cursor-pointer ${meta.cardSurface}`}
             >
               <div className="flex items-center gap-3 min-w-0">
                 <span className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${meta.surfaceBadge}`}>
@@ -535,11 +556,12 @@ export const HrmModule: React.FC<{
                     {t(`hrmSub.${tile.sub}`)}
                   </div>
                   <div className="text-xs font-mono-tabular text-slate-600 dark:text-slate-400">
-                    {tile.count} {lang === 'lo' ? 'ລາຍການ' : 'records'}
+                    <span className={`font-bold ${meta.cardValueText}`}>{tile.count}</span>{' '}
+                    {lang === 'lo' ? 'ລາຍການ' : 'records'}
                   </div>
                 </div>
               </div>
-              <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#0755AD] shrink-0" />
+              <ChevronRight className={`w-4 h-4 opacity-60 group-hover:opacity-100 shrink-0 ${meta.accentText}`} />
             </button>
           );
         })}

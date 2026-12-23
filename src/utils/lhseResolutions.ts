@@ -276,7 +276,7 @@ export function filterAndSortResolutions(
   options: {
     search?: string;
     sessionId?: string;
-    status?: 'ALL' | LhseResolutionStatus;
+    status?: 'ALL' | LhseResolutionStatus | ReadonlyArray<LhseResolutionStatus>;
     priority?: 'ALL' | LhseResolutionPriority;
     deadlineFilter?: ResolutionDeadlineFilter;
     ownerFilter?: string;
@@ -306,7 +306,11 @@ export function filterAndSortResolutions(
 
   const filtered = resolutions.filter((r) => {
     if (sessionId !== 'ALL' && r.meetingId !== sessionId) return false;
-    if (status !== 'ALL' && r.status !== status) return false;
+    if (Array.isArray(status)) {
+      if (status.length > 0 && !status.includes(r.status)) return false;
+    } else if (status !== 'ALL' && r.status !== status) {
+      return false;
+    }
     if (priority !== 'ALL' && r.priority !== priority) return false;
     if (ownerFilter !== 'ALL') {
       const key = r.responsibleEmployeeId || r.responsiblePersonName;

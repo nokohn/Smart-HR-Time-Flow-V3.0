@@ -17,12 +17,15 @@ import {
   DataTable,
   Input,
   Modal,
+  MultiSelectStatusFilter,
   Select,
   StatusBadge,
   Textarea,
   type ColumnDef
 } from '../../components/ui';
+import { buildDynamicStatusOptions } from '../../utils/multiSelectStatusFilter';
 import { formatDepartmentCode, formatVientianeDate } from '../../services/firestoreService';
+import { CARD_GRID_TONES } from '../../config/moduleIcons';
 import {
   addCalendarDaysIso,
   classifyResolutionDeadline,
@@ -83,6 +86,10 @@ export interface LhseResolutionTrackerViewProps {
   saving: boolean;
   onOpenCreateResolution: (presetSessionId?: string) => void;
   onQuickTransition: (res: LhseMeetingResolutionRecord, nextStatus: LhseResolutionStatus) => Promise<void>;
+  onBulkTransition?: (
+    resolutions: LhseMeetingResolutionRecord[],
+    nextStatus: LhseResolutionStatus
+  ) => Promise<void>;
   onSaveResolutionUpdate: (
     res: LhseMeetingResolutionRecord,
     input: ResolutionUpdateInput,
@@ -105,6 +112,7 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
   saving,
   onOpenCreateResolution,
   onQuickTransition,
+  onBulkTransition,
   onSaveResolutionUpdate,
   onFilteredChange
 }) => {
@@ -121,7 +129,7 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
   // Sub-view UI controls
   const [viewMode, setViewMode] = React.useState<'table' | 'owners'>('table');
   const [search, setSearch] = React.useState('');
-  const [statusFilter, setStatusFilter] = React.useState<'ALL' | LhseResolutionStatus>('ALL');
+  const [statusFilter, setStatusFilter] = React.useState<LhseResolutionStatus[]>([]);
   const [priorityFilter, setPriorityFilter] = React.useState<'ALL' | LhseResolutionPriority>('ALL');
   const [deadlineFilter, setDeadlineFilter] = React.useState<ResolutionDeadlineFilter>('ALL');
   const [ownerFilter, setOwnerFilter] = React.useState<string>('ALL');
@@ -158,6 +166,20 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
   const summary = React.useMemo(
     () => computeResolutionSummary(sessionScopedResolutions, todayIso),
     [sessionScopedResolutions, todayIso]
+  );
+
+  const resolutionStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(sessionScopedResolutions, {
+        getStatus: (r) => r.status,
+        knownStatuses: (Object.keys(STATUS_LABELS) as LhseResolutionStatus[]).map((k) => ({
+          value: k,
+          label: isLo ? STATUS_LABELS[k].lo : STATUS_LABELS[k].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: statusFilter
+      }),
+    [sessionScopedResolutions, isLo, statusFilter]
   );
 
   const filteredResolutions = React.useMemo(
@@ -465,7 +487,7 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
   const hasActiveFilters =
     search.trim() !== '' ||
     selectedSessionId !== 'ALL' ||
-    statusFilter !== 'ALL' ||
+    statusFilter.length > 0 ||
     priorityFilter !== 'ALL' ||
     deadlineFilter !== 'ALL' ||
     ownerFilter !== 'ALL';
@@ -473,7 +495,7 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
   const resetAllFilters = () => {
     setSearch('');
     onSelectSessionId('ALL');
-    setStatusFilter('ALL');
+    setStatusFilter([]);
     setPriorityFilter('ALL');
     setDeadlineFilter('ALL');
     setOwnerFilter('ALL');
@@ -581,28 +603,28 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
         </div>
       )}
 
-      {/* Deadline Health Summary Strip (Single flat bordered grid, clickable quick-filters) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 bg-slate-50/50 dark:bg-slate-950/40 overflow-hidden">
+      {/* Deadline Health Summary Strip (Colorized clickable quick-filter cards) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           type="button"
           onClick={() => setDeadlineFilter(deadlineFilter === 'OVERDUE' ? 'ALL' : 'OVERDUE')}
-          className={`text-left p-4 transition-colors hover:bg-slate-100/70 dark:hover:bg-slate-800/50 ${
-            deadlineFilter === 'OVERDUE' ? 'bg-rose-50/70 dark:bg-rose-950/30' : ''
+          className={`text-left p-4 rounded-xl border transition-all shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${
+            deadlineFilter === 'OVERDUE' ? CARD_GRID_TONES.rose.selected : CARD_GRID_TONES.rose.surface
           }`}
         >
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
             {isLo ? 'ກາຍກຳນົດສຳເລັດ' : 'Overdue Deadlines'}
           </div>
           <div
             className={`mt-1 text-2xl font-bold font-mono tabular-nums ${
               summary.overdue > 0
                 ? 'text-[#DC2626] dark:text-rose-400'
-                : 'text-slate-900 dark:text-white'
+                : CARD_GRID_TONES.rose.valueText
             }`}
           >
             {summary.overdue}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
             {summary.overdue > 0
               ? isLo
                 ? 'ຕ້ອງຕິດຕາມເລັ່ງດ່ວນ'
@@ -616,23 +638,23 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
         <button
           type="button"
           onClick={() => setDeadlineFilter(deadlineFilter === 'DUE_SOON' ? 'ALL' : 'DUE_SOON')}
-          className={`text-left p-4 transition-colors hover:bg-slate-100/70 dark:hover:bg-slate-800/50 ${
-            deadlineFilter === 'DUE_SOON' ? 'bg-amber-50/70 dark:bg-amber-950/30' : ''
+          className={`text-left p-4 rounded-xl border transition-all shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${
+            deadlineFilter === 'DUE_SOON' ? CARD_GRID_TONES.amber.selected : CARD_GRID_TONES.amber.surface
           }`}
         >
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
             {isLo ? 'ໃກ້ຄົບກຳນົດ (≤ 7 ມື້)' : 'Due Within 7 Days'}
           </div>
           <div
             className={`mt-1 text-2xl font-bold font-mono tabular-nums ${
               summary.dueSoon > 0
                 ? 'text-[#D97706] dark:text-amber-400'
-                : 'text-slate-900 dark:text-white'
+                : CARD_GRID_TONES.amber.valueText
             }`}
           >
             {summary.dueSoon}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
             {isLo ? `ດ່ວນພິເສດຄ້າງ ${summary.urgentOpen} ລາຍການ` : `${summary.urgentOpen} urgent open`}
           </div>
         </button>
@@ -640,17 +662,17 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
         <button
           type="button"
           onClick={() => setDeadlineFilter(deadlineFilter === 'ACTIVE' ? 'ALL' : 'ACTIVE')}
-          className={`text-left p-4 transition-colors hover:bg-slate-100/70 dark:hover:bg-slate-800/50 ${
-            deadlineFilter === 'ACTIVE' ? 'bg-sky-50/70 dark:bg-sky-950/30' : ''
+          className={`text-left p-4 rounded-xl border transition-all shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${
+            deadlineFilter === 'ACTIVE' ? CARD_GRID_TONES.blue.selected : CARD_GRID_TONES.blue.surface
           }`}
         >
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
             {isLo ? 'ມະຕິທີ່ກຳລັງດຳເນີນການ' : 'Active Actionable Items'}
           </div>
-          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className={`mt-1 text-2xl font-bold font-mono tabular-nums ${CARD_GRID_TONES.blue.valueText}`}>
             {summary.active}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+          <div className="mt-1 text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
             {isLo
               ? `ລໍຖ້າ ${summary.open} · ກຳລັງເຮັດ ${summary.inProgress}`
               : `${summary.open} open · ${summary.inProgress} in progress`}
@@ -660,17 +682,17 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
         <button
           type="button"
           onClick={() => setDeadlineFilter(deadlineFilter === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
-          className={`text-left p-4 transition-colors hover:bg-slate-100/70 dark:hover:bg-slate-800/50 ${
-            deadlineFilter === 'COMPLETED' ? 'bg-emerald-50/70 dark:bg-emerald-950/30' : ''
+          className={`text-left p-4 rounded-xl border transition-all shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${
+            deadlineFilter === 'COMPLETED' ? CARD_GRID_TONES.emerald.selected : CARD_GRID_TONES.emerald.surface
           }`}
         >
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
             {isLo ? 'ສຳເລັດຕາມກຳນົດເວລາ' : 'On-Time Completion'}
           </div>
-          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-[#16A34A] dark:text-emerald-400">
+          <div className={`mt-1 text-2xl font-bold font-mono tabular-nums ${CARD_GRID_TONES.emerald.valueText}`}>
             {summary.implemented > 0 ? `${summary.onTimeRatePct}%` : '—'}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+          <div className="mt-1 text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
             {isLo
               ? `ຕາມກຳນົດ ${summary.completedOnTime}/${summary.implemented} · ລວມ ${summary.implementationRatePct}%`
               : `${summary.completedOnTime}/${summary.implemented} on time · ${summary.implementationRatePct}% done`}
@@ -775,16 +797,11 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
 
       {/* Secondary Status & Priority Row (compact, only when needed) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'ALL' | LhseResolutionStatus)}
-          options={[
-            { value: 'ALL', label: isLo ? 'ທຸກສະຖານະມະຕິ' : 'All Statuses' },
-            ...(Object.keys(STATUS_LABELS) as LhseResolutionStatus[]).map((k) => ({
-              value: k,
-              label: isLo ? STATUS_LABELS[k].lo : STATUS_LABELS[k].en
-            }))
-          ]}
+        <MultiSelectStatusFilter
+          options={resolutionStatusOptions}
+          selectedValues={statusFilter}
+          onChange={(vals) => setStatusFilter(vals as LhseResolutionStatus[])}
+          allLabel={isLo ? 'ທຸກສະຖານະມະຕິ' : 'All Statuses'}
         />
         <Select
           value={priorityFilter}
@@ -805,6 +822,25 @@ export const LhseResolutionTrackerView: React.FC<LhseResolutionTrackerViewProps>
           columns={columns}
           data={filteredResolutions}
           keyExtractor={(r) => r.id}
+          hideAutoStatusFilter
+          bulkStatusAction={
+            onBulkTransition
+              ? {
+                  enabled: canContribute,
+                  isRowSelectable: (r) =>
+                    canGovern ||
+                    r.createdBy === profile.uid ||
+                    Boolean(myEmployee && r.responsibleEmployeeId === myEmployee.id),
+                  options: (Object.keys(STATUS_LABELS) as LhseResolutionStatus[]).map((k) => ({
+                    value: k,
+                    label: isLo ? STATUS_LABELS[k].lo : STATUS_LABELS[k].en
+                  })),
+                  getRowStatus: (r) => r.status,
+                  onApplyStatus: (rows, nextStatus) =>
+                    onBulkTransition(rows, nextStatus as LhseResolutionStatus)
+                }
+              : undefined
+          }
           emptyTitle={
             hasActiveFilters
               ? isLo

@@ -42,6 +42,7 @@ import {
   StatusBadge,
   Tabs
 } from '../../components/ui';
+import { CARD_GRID_TONES, type CardGridTone } from '../../config/moduleIcons';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useToast } from '../../hooks/useToast';
@@ -3446,6 +3447,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <MetricTile
+              tone="teal"
               label={isLo ? `ວັນລາຄົງເຫຼືອ (${currentYear})` : `Remaining Leave (${currentYear})`}
               value={formatDays(Number(totalRemainingLeave.toFixed(1)), lang)}
               sub={
@@ -3455,6 +3457,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
               }
             />
             <MetricTile
+              tone="blue"
               label={isLo ? 'ຄຳຮ້ອງລາພັກທັງໝົດ' : 'Leave Requests'}
               value={String(scopedLeaveRequests.length)}
               sub={
@@ -3464,6 +3467,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
               }
             />
             <MetricTile
+              tone="indigo"
               label={isLo ? 'ຄະແນນ KPI ລ່າສຸດ' : 'Latest KPI Score'}
               value={
                 latestKpiScore !== undefined && latestKpiScore !== null
@@ -3476,6 +3480,7 @@ export const EmployeePersonalProfileModule: React.FC<EmployeePersonalProfileModu
               }
             />
             <MetricTile
+              tone="emerald"
               label={isLo ? 'ການລົງເວລາເຮັດວຽກ' : 'Attendance Events'}
               value={String(scopedAttendance.length)}
               sub={
@@ -4569,18 +4574,22 @@ const DetailRow: React.FC<{
   </div>
 );
 
-const MetricTile: React.FC<{ label: string; value: string; sub: string }> = ({
+const MetricTile: React.FC<{ label: string; value: string; sub: string; tone?: CardGridTone }> = ({
   label,
   value,
-  sub
-}) => (
-  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4">
-    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</div>
-    <div className="mt-1.5 text-2xl font-bold font-mono-tabular text-slate-950 dark:text-white tracking-tight">
-      {value}
+  sub,
+  tone = 'blue'
+}) => {
+  const palette = CARD_GRID_TONES[tone];
+  return (
+    <div className={`border rounded-xl p-4 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${palette.surface}`}>
+      <div className="text-xs font-medium text-slate-600 dark:text-slate-300">{label}</div>
+      <div className={`mt-1.5 text-2xl font-bold font-mono-tabular tracking-tight ${palette.valueText}`}>
+        {value}
+      </div>
+      <div className="mt-1 text-xs text-slate-600 dark:text-slate-400 truncate">{sub}</div>
     </div>
-    <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">{sub}</div>
-  </div>
-);
+  );
+};
 
 export default EmployeePersonalProfileModule;

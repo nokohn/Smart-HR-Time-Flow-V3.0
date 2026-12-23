@@ -25,6 +25,7 @@ import {
   ModulePieChartCard,
   aggregateCounts
 } from '../../components/charts/ModuleAnalyticsSection';
+import { CARD_GRID_TONES, getCardGridTone } from '../../config/moduleIcons';
 import { KpiCheckinModal } from './KpiCheckinModal';
 import { KpiCheckinReviewModal } from './KpiCheckinReviewModal';
 import { QuickLeaveRequestModal } from './QuickLeaveRequestModal';
@@ -802,7 +803,7 @@ export const UnifiedPortalAndInbox: React.FC<{
       {/* Quarterly KPI Targets & Check-In History + Leave Balances & Requests */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         {/* Quarterly KPI Targets & Check-Ins Panel */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="bg-white dark:bg-slate-900 border border-indigo-200/80 dark:border-indigo-800/50 border-t-2 border-t-[#4338CA] dark:border-t-indigo-400 rounded-xl p-5 space-y-4 shadow-[0_1px_2px_rgba(11,36,71,0.04)]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Target className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
@@ -1008,7 +1009,7 @@ export const UnifiedPortalAndInbox: React.FC<{
         </div>
 
         {/* Leave Balances & Recent Requests Panel */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="bg-white dark:bg-slate-900 border border-teal-200/80 dark:border-teal-800/50 border-t-2 border-t-[#0F766E] dark:border-t-teal-400 rounded-xl p-5 space-y-4 shadow-[0_1px_2px_rgba(11,36,71,0.04)]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CalendarCheck className="w-4 h-4 text-[#0F766E] dark:text-emerald-400" />
@@ -1032,22 +1033,25 @@ export const UnifiedPortalAndInbox: React.FC<{
 
           {myLeaveBalanceSummary.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {myLeaveBalanceSummary.map((item) => (
-                <div
-                  key={item.leaveType.id}
-                  className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-0.5"
-                >
-                  <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
-                    {isLo ? item.leaveType.nameLo : item.leaveType.nameEn || item.leaveType.nameLo}
+              {myLeaveBalanceSummary.map((item, idx) => {
+                const tileTone = getCardGridTone(idx);
+                return (
+                  <div
+                    key={item.leaveType.id}
+                    className={`p-2.5 rounded-xl border space-y-0.5 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${tileTone.surface}`}
+                  >
+                    <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
+                      {isLo ? item.leaveType.nameLo : item.leaveType.nameEn || item.leaveType.nameLo}
+                    </div>
+                    <div className={`text-base font-bold font-mono-tabular ${tileTone.valueText}`}>
+                      {formatDays(item.remaining, lang)}
+                    </div>
+                    <div className="text-[10px] font-mono-tabular text-slate-600 dark:text-slate-400">
+                      {isLo ? 'ໃຊ້ແລ້ວ' : 'Used'} {item.used} / {item.entitlement}d
+                    </div>
                   </div>
-                  <div className="text-base font-bold font-mono-tabular text-[#0F766E] dark:text-emerald-400">
-                    {formatDays(item.remaining, lang)}
-                  </div>
-                  <div className="text-[10px] font-mono-tabular text-slate-500 dark:text-slate-400">
-                    {isLo ? 'ໃຊ້ແລ້ວ' : 'Used'} {item.used} / {item.entitlement}d
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -1199,15 +1203,15 @@ export const UnifiedPortalAndInbox: React.FC<{
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-3">
-          <h3 className="text-sm font-semibold">{isLo ? 'ໃບເງິນເດືອນຫຼ້າສຸດຂອງຂ້ອຍ' : 'My Recent Payslips'}</h3>
+        <div className={`border rounded-xl p-5 space-y-3 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.emerald.surface}`}>
+          <h3 className={`text-sm font-semibold ${CARD_GRID_TONES.emerald.valueText}`}>{isLo ? 'ໃບເງິນເດືອນຫຼ້າສຸດຂອງຂ້ອຍ' : 'My Recent Payslips'}</h3>
           {myPayslips.length === 0 ? (
             <p className="text-xs text-slate-700 dark:text-slate-300">
               {isLo ? 'ຍັງບໍ່ມີໃບເງິນເດືອນທີ່ອອກໃຫ້ບັນຊີຂອງທ່ານເທື່ອ.' : 'No payslips released to your account yet.'}
             </p>
           ) : (
             myPayslips.slice(0, 5).map((p) => (
-              <div key={p.id} className="flex justify-between text-xs border-b border-slate-100 dark:border-slate-800 pb-2">
+              <div key={p.id} className="flex justify-between text-xs border-b border-emerald-200/50 dark:border-emerald-800/40 pb-2">
                 <span className="font-mono-tabular">{p.periodCode}</span>
                 <span className="font-mono-tabular font-semibold">{formatCurrencyLak(p.netSalaryLak, lang)}</span>
                 <StatusBadge status={p.status} />
@@ -1216,8 +1220,8 @@ export const UnifiedPortalAndInbox: React.FC<{
           )}
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-3">
-          <h3 className="text-sm font-semibold">{isLo ? 'ສະຫຼຸບ KPI, ຊັບສິນ ແລະ ການເດີນທາງໄປວຽກ' : 'My KPI, Assets & Travel Summary'}</h3>
+        <div className={`border rounded-xl p-5 space-y-3 shadow-[0_1px_2px_rgba(11,36,71,0.04)] ${CARD_GRID_TONES.blue.surface}`}>
+          <h3 className={`text-sm font-semibold ${CARD_GRID_TONES.blue.valueText}`}>{isLo ? 'ສະຫຼຸບ KPI, ຊັບສິນ ແລະ ການເດີນທາງໄປວຽກ' : 'My KPI, Assets & Travel Summary'}</h3>
           <p className="text-xs text-slate-700 dark:text-slate-300">
             {isLo
               ? `ການປະເມີນ KPI: ${kpiEvaluations.filter((k) => k.createdBy === profile.uid || (selfEmp && k.employeeId === selfEmp.id)).length} · ການເດີນທາງໄປວຽກ: ${businessTrips.filter((tItem) => tItem.createdBy === profile.uid).length} · ຊັບສິນມອບໝາຍ: ${myAssets.length}`

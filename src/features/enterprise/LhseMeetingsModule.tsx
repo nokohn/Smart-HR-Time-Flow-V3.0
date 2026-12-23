@@ -18,12 +18,18 @@ import {
   KpiCard,
   Modal,
   ModuleBanner,
+  MultiSelectStatusFilter,
   Select,
   StatusBadge,
   Tabs,
   Textarea,
   type ColumnDef
 } from '../../components/ui';
+import { buildDynamicStatusOptions } from '../../utils/multiSelectStatusFilter';
+import {
+  executeBulkStatusUpdate,
+  formatBulkStatusResultMessage
+} from '../../utils/bulkStatusUpdate';
 import { useToast } from '../../hooks/useToast';
 import {
   exportRowsToCsv,
@@ -145,13 +151,13 @@ export const LhseMeetingsModule: React.FC<LhseMeetingsModuleProps> = ({
   // Filters
   const [sessionSearch, setSessionSearch] = React.useState('');
   const [sessionCatFilter, setSessionCatFilter] = React.useState<'ALL' | LhseMeetingCategory>('ALL');
-  const [sessionStatusFilter, setSessionStatusFilter] = React.useState<'ALL' | LhseMeetingStatus>('ALL');
+  const [sessionStatusFilter, setSessionStatusFilter] = React.useState<LhseMeetingStatus[]>([]);
 
   const [selectedResolutionSessionId, setSelectedResolutionSessionId] = React.useState<string>('ALL');
   const filteredResolutionsRef = React.useRef<LhseMeetingResolutionRecord[]>([]);
 
   const [delSearch, setDelSearch] = React.useState('');
-  const [delAttendanceFilter, setDelAttendanceFilter] = React.useState<'ALL' | LhseDelegateAttendance>('ALL');
+  const [delAttendanceFilter, setDelAttendanceFilter] = React.useState<LhseDelegateAttendance[]>([]);
 
   // Session Modal State
   const [sessionModalOpen, setSessionModalOpen] = React.useState(false);
@@ -253,13 +259,41 @@ export const LhseMeetingsModule: React.FC<LhseMeetingsModuleProps> = ({
     return counts;
   }, [scopedResolutions]);
 
+  const sessionStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedSessions, {
+        getStatus: (s) => s.status,
+        knownStatuses: (Object.keys(MEETING_STATUS_LABELS) as LhseMeetingStatus[]).map((k) => ({
+          value: k,
+          label: isLo ? MEETING_STATUS_LABELS[k].lo : MEETING_STATUS_LABELS[k].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: sessionStatusFilter
+      }),
+    [scopedSessions, isLo, sessionStatusFilter]
+  );
+
+  const delegateStatusOptions = React.useMemo(
+    () =>
+      buildDynamicStatusOptions(scopedDelegates, {
+        getStatus: (d) => d.attendanceStatus,
+        knownStatuses: (Object.keys(ATTENDANCE_LABELS) as LhseDelegateAttendance[]).map((k) => ({
+          value: k,
+          label: isLo ? ATTENDANCE_LABELS[k].lo : ATTENDANCE_LABELS[k].en
+        })),
+        includeZeroCountKnown: true,
+        selectedValues: delAttendanceFilter
+      }),
+    [scopedDelegates, isLo, delAttendanceFilter]
+  );
+
   // Filtered lists
   const filteredSessions = React.useMemo(() => {
     const q = sessionSearch.trim().toLowerCase();
     return scopedSessions
       .filter((s) => {
         if (sessionCatFilter !== 'ALL' && s.category !== sessionCatFilter) return false;
-        if (sessionStatusFilter !== 'ALL' && s.status !== sessionStatusFilter) return false;
+        if (sessionStatusFilter.length > 0 && !sessionStatusFilter.includes(s.status)) return false;
         if (!q) return true;
         return (
           s.sessionCode.toLowerCase().includes(q) ||
@@ -281,7 +315,7 @@ export const LhseMeetingsModule: React.FC<LhseMeetingsModuleProps> = ({
     const q = delSearch.trim().toLowerCase();
     return scopedDelegates
       .filter((d) => {
-        if (delAttendanceFilter !== 'ALL' && d.attendanceStatus !== delAttendanceFilter) return false;
+        if (delAttendanceFilter.length > 0 && !delAttendanceFilter.includes(d.attendanceStatus)) return false;
         if (!q) return true;
         return (
           d.delegateCode.toLowerCase().includes(q) ||
@@ -701,6 +735,104 @@ export const LhseMeetingsModule: React.FC<LhseMeetingsModuleProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleBulkSessionStatus = async (selected: LhseMeetingRecord[], nextStatusRaw: string) => {
+    const nextStatus = nextStatusRaw as LhseMeetingStatus;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.status,
+      updateRecord: async (session) => {
+        await updateScopedDoc('lhse_meetings', session.id, {
+          status: nextStatus,
+          updatedAt: nowIso,
+          version: (session.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `LHSE_MEETING_BULK_${nextStatus}`,
+        'LHSE_MEETING',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} LHSE sessions to ${nextStatus}`
+      );
+    }
+    const label = isLo ? MEETING_STATUS_LABELS[nextStatus]?.lo : MEETING_STATUS_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
+  };
+
+  const handleBulkResolutionStatus = async (
+    selected: LhseMeetingResolutionRecord[],
+    nextStatus: LhseResolutionStatus
+  ) => {
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.status,
+      updateRecord: async (res) => {
+        await updateScopedDoc('lhse_meeting_resolutions', res.id, {
+          status: nextStatus,
+          ...(nextStatus === 'IMPLEMENTED'
+            ? { completedDate: res.completedDate || nowIso.slice(0, 10) }
+            : {}),
+          updatedAt: nowIso,
+          version: (res.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `LHSE_RESOLUTION_BULK_${nextStatus}`,
+        'LHSE_RESOLUTION',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} LHSE resolutions to ${nextStatus}`
+      );
+    }
+    const label = isLo ? RESOLUTION_STATUS_LABELS[nextStatus]?.lo : RESOLUTION_STATUS_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
+  };
+
+  const handleBulkDelegateStatus = async (selected: LhseMeetingDelegateRecord[], nextStatusRaw: string) => {
+    const nextStatus = nextStatusRaw as LhseDelegateAttendance;
+    const nowIso = new Date().toISOString();
+    const result = await executeBulkStatusUpdate({
+      records: selected,
+      targetStatus: nextStatus,
+      getId: (r) => r.id,
+      getCurrentStatus: (r) => r.attendanceStatus,
+      updateRecord: async (delegate) => {
+        await updateScopedDoc('lhse_meeting_delegates', delegate.id, {
+          attendanceStatus: nextStatus,
+          updatedAt: nowIso,
+          version: (delegate.version || 1) + 1
+        });
+      }
+    });
+    if (result.updatedIds.length > 0) {
+      await writeAuditLog(
+        profile,
+        `LHSE_DELEGATE_BULK_${nextStatus}`,
+        'LHSE_DELEGATE',
+        result.updatedIds.slice(0, 8).join(','),
+        'SUCCESS',
+        `Bulk updated ${result.updatedIds.length} LHSE delegates to ${nextStatus}`
+      );
+    }
+    const label = isLo ? ATTENDANCE_LABELS[nextStatus]?.lo : ATTENDANCE_LABELS[nextStatus]?.en;
+    const feedback = formatBulkStatusResultMessage(result, label || nextStatus, lang);
+    pushToast(feedback.tone, feedback.message);
   };
 
   // Columns
@@ -1126,16 +1258,12 @@ export const LhseMeetingsModule: React.FC<LhseMeetingsModuleProps> = ({
                   }))
                 ]}
               />
-              <Select
-                value={sessionStatusFilter}
-                onChange={(e) => setSessionStatusFilter(e.target.value as 'ALL' | LhseMeetingStatus)}
-                options={[
-                  { value: 'ALL', label: isLo ? 'ທຸກສະຖານະ' : 'All Statuses' },
-                  ...(Object.keys(MEETING_STATUS_LABELS) as LhseMeetingStatus[]).map((k) => ({
-                    value: k,
-                    label: isLo ? MEETING_STATUS_LABELS[k].lo : MEETING_STATUS_LABELS[k].en
-                  }))
-                ]}
+              <MultiSelectStatusFilter
+                align="right"
+                options={sessionStatusOptions}
+                selectedValues={sessionStatusFilter}
+                onChange={(vals) => setSessionStatusFilter(vals as LhseMeetingStatus[])}
+                allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
               />
             </div>
 
@@ -1143,6 +1271,17 @@ export const LhseMeetingsModule: React.FC<LhseMeetingsModuleProps> = ({
               columns={sessionColumns}
               data={filteredSessions}
               keyExtractor={(r) => r.id}
+              hideAutoStatusFilter
+              bulkStatusAction={{
+                enabled: canContribute,
+                isRowSelectable: (r) => canGovern || r.createdBy === profile.uid,
+                options: (Object.keys(MEETING_STATUS_LABELS) as LhseMeetingStatus[]).map((k) => ({
+                  value: k,
+                  label: isLo ? MEETING_STATUS_LABELS[k].lo : MEETING_STATUS_LABELS[k].en
+                })),
+                getRowStatus: (r) => r.status,
+                onApplyStatus: handleBulkSessionStatus
+              }}
               emptyTitle={isLo ? 'ຍັງບໍ່ມີລາຍການກອງປະຊຸມ ລຮລ' : 'No LHSE sessions scheduled yet'}
               emptyDescription={
                 isLo
@@ -1168,6 +1307,7 @@ export const LhseMeetingsModule: React.FC<LhseMeetingsModuleProps> = ({
             saving={saving}
             onOpenCreateResolution={(presetSessionId) => openNewResolutionModal(presetSessionId)}
             onQuickTransition={handleTransitionResolution}
+            onBulkTransition={handleBulkResolutionStatus}
             onSaveResolutionUpdate={handleSaveResolutionUpdate}
             onFilteredChange={handleFilteredResolutionsChange}
           />
@@ -1186,16 +1326,12 @@ export const LhseMeetingsModule: React.FC<LhseMeetingsModuleProps> = ({
                   className="w-full min-h-[40px] pl-9 pr-3 py-2 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
                 />
               </div>
-              <Select
-                value={delAttendanceFilter}
-                onChange={(e) => setDelAttendanceFilter(e.target.value as 'ALL' | LhseDelegateAttendance)}
-                options={[
-                  { value: 'ALL', label: isLo ? 'ທຸກສະຖານະການເຂົ້າຮ່ວມ' : 'All Attendance Statuses' },
-                  ...(Object.keys(ATTENDANCE_LABELS) as LhseDelegateAttendance[]).map((k) => ({
-                    value: k,
-                    label: isLo ? ATTENDANCE_LABELS[k].lo : ATTENDANCE_LABELS[k].en
-                  }))
-                ]}
+              <MultiSelectStatusFilter
+                align="right"
+                options={delegateStatusOptions}
+                selectedValues={delAttendanceFilter}
+                onChange={(vals) => setDelAttendanceFilter(vals as LhseDelegateAttendance[])}
+                allLabel={isLo ? 'ທຸກສະຖານະການເຂົ້າຮ່ວມ' : 'All Attendance Statuses'}
               />
             </div>
 
@@ -1203,6 +1339,17 @@ export const LhseMeetingsModule: React.FC<LhseMeetingsModuleProps> = ({
               columns={delegateColumns}
               data={filteredDelegates}
               keyExtractor={(r) => r.id}
+              hideAutoStatusFilter
+              bulkStatusAction={{
+                enabled: canContribute,
+                isRowSelectable: (r) => canGovern || r.createdBy === profile.uid,
+                options: (Object.keys(ATTENDANCE_LABELS) as LhseDelegateAttendance[]).map((k) => ({
+                  value: k,
+                  label: isLo ? ATTENDANCE_LABELS[k].lo : ATTENDANCE_LABELS[k].en
+                })),
+                getRowStatus: (r) => r.attendanceStatus,
+                onApplyStatus: handleBulkDelegateStatus
+              }}
               emptyTitle={isLo ? 'ຍັງບໍ່ມີລາຍຊື່ຄະນະຜູ້ແທນ' : 'No meeting delegates registered yet'}
               emptyDescription={
                 isLo

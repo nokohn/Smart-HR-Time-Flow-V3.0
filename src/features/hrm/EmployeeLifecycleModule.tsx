@@ -10,12 +10,14 @@ import {
   KpiCard,
   Modal,
   ModuleBanner,
+  MultiSelectStatusFilter,
   SearchBox,
   Select,
   StatusBadge,
   Tabs,
   type ColumnDef
 } from '../../components/ui';
+import { buildDynamicStatusOptions } from '../../utils/multiSelectStatusFilter';
 import {
   ModuleBarChartCard,
   ModulePieChartCard,
@@ -23,6 +25,11 @@ import {
 } from '../../components/charts/ModuleAnalyticsSection';
 import { EmployeeSkillsMatrix } from '../../components/hrm/EmployeeSkillsMatrix';
 import { KpiMilestoneProgressBar } from '../../components/hrm/KpiMilestoneProgressBar';
+import {
+  EmployeeLivePresenceBadge,
+  LiveAttendanceBadge
+} from '../../components/hrm/LiveAttendanceBadge';
+import { resolveEmployeeLiveAttendanceStatus } from '../../utils/liveAttendanceStatus';
 import { EmployeeKpiTargetModal } from './EmployeeKpiTargetModal';
 import {
   buildKpiEvaluationProgressModel,
@@ -57,6 +64,10 @@ import {
   translateStatus
 } from '../../utils/laoLabels';
 import { getMoneyParseErrorMessage, parseWholeKipLak } from '../../utils/moneyInput';
+import {
+  executeBulkStatusUpdate,
+  formatBulkStatusResultMessage
+} from '../../utils/bulkStatusUpdate';
 import type {
   AttendanceEventRecord,
   BenefitRequestRecord,
@@ -152,7 +163,7 @@ export const EmployeeLifecycleModule: React.FC<{
   const canApproveHr = ['SUPER_ADMIN', 'HR_ADMIN'].includes(profile.roleTemplate);
 
   const [search, setSearch] = React.useState('');
-  const [statusFilter, setStatusFilter] = React.useState('ALL');
+  const [statusFilter, setStatusFilter] = React.useState<string[]>([]);
   const [genderFilter, setGenderFilter] = React.useState('ALL');
   const [empModalOpen, setEmpModalOpen] = React.useState(false);
   const [editingEmp, setEditingEmp] = React.useState<EmployeeRecord | null>(null);
@@ -248,11 +259,25 @@ export const EmployeeLifecycleModule: React.FC<{
   const [aEffectiveDate, setAEffectiveDate] = React.useState(new Date().toISOString().slice(0, 10));
   const [aDocRef, setADocRef] = React.useState('');
 
+  const employeeStatusFilterOptions = React.useMemo(() => {
+    const deptEmployees =
+      selectedDepartment === 'ALL'
+        ? employees
+        : employees.filter((e) => e.departmentId === selectedDepartment);
+    return buildDynamicStatusOptions(deptEmployees, {
+      getStatus: (e) => e.employmentStatus,
+      lang,
+      knownStatuses: employmentStatusOptions,
+      includeZeroCountKnown: true,
+      selectedValues: statusFilter
+    });
+  }, [employees, selectedDepartment, lang, employmentStatusOptions, statusFilter]);
+
   const scopedEmployees = React.useMemo(() => {
     const q = search.trim().toLowerCase();
     return employees.filter((e) => {
       if (selectedDepartment !== 'ALL' && e.departmentId !== selectedDepartment) return false;
-      if (statusFilter !== 'ALL' && e.employmentStatus !== statusFilter) return false;
+      if (statusFilter.length > 0 && !statusFilter.includes(e.employmentStatus)) return false;
       if (genderFilter !== 'ALL' && (e.gender || 'UNSPECIFIED') !== genderFilter) return false;
       if (q) {
         return (
@@ -825,7 +850,7 @@ export const EmployeeLifecycleModule: React.FC<{
           <FilterPanel
             onReset={() => {
               setSearch('');
-              setStatusFilter('ALL');
+              setStatusFilter([]);
               setGenderFilter('ALL');
             }}
           >
@@ -835,11 +860,13 @@ export const EmployeeLifecycleModule: React.FC<{
               placeholder={isLo ? 'ຄົ້ນຫາລະຫັດ, ຊື່, ອີເມວ, ການສຶກສາ...' : 'Search code, name, email, education...'}
               className="w-64"
             />
-            <Select
+            <MultiSelectStatusFilter
               label={t('common.status')}
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              options={[{ value: 'ALL', label: isLo ? 'ທຸກສະຖານະ' : 'All Statuses' }, ...employmentStatusOptions]}
+              options={employeeStatusFilterOptions}
+              selectedValues={statusFilter}
+              onChange={setStatusFilter}
+              allLabel={isLo ? 'ທຸກສະຖານະ' : 'All Statuses'}
+              className="min-w-[210px]"
             />
             <Select
               label={isLo ? 'ເພດ' : 'Gender'}
@@ -859,6 +886,60 @@ export const EmployeeLifecycleModule: React.FC<{
             data={scopedEmployees}
             columns={empColumns}
             keyExtractor={(r) => r.id}
+            hideAutoStatusFilter
+            bulkStatusAction={{
+              enabled: canApproveHr,
+              options: employmentStatusOptions,
+              getRowStatus: (r) => r.employmentStatus,
+              onApplyStatus: async (selectedRows, nextStatusRaw) => {
+                const nextStatus = nextStatusRaw as EmploymentStatus;
+                const nowIso = new Date().toISOString();
+                const result = await executeBulkStatusUpdate({
+                  records: selectedRows,
+                  targetStatus: nextStatus,
+                  getId: (r) => r.id,
+                  getCurrentStatus: (r) => r.employmentStatus,
+                  updateRecord: async (emp) => {
+                    await updateScopedDoc('employees', emp.id, {
+                      employmentStatus: nextStatus,
+                      updatedAt: nowIso,
+                      updatedBy: profile.uid,
+                      version: (emp.version || 1) + 1
+                    });
+                    const histId = `esh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                    await saveScopedDoc('employee_status_history', histId, {
+                      id: histId,
+                      organizationId: 'LHSE',
+                      departmentId: emp.departmentId,
+                      employeeId: emp.id,
+                      eventType: 'STATUS_CHANGE',
+                      previousValue: emp.employmentStatus,
+                      newValue: nextStatus,
+                      effectiveDate: nowIso.slice(0, 10),
+                      reason: 'Bulk HR status update',
+                      createdAt: nowIso,
+                      createdBy: profile.uid
+                    });
+                  }
+                });
+                if (result.updatedIds.length > 0) {
+                  await writeAuditLog(
+                    profile,
+                    `EMPLOYEE_BULK_STATUS_${nextStatus}`,
+                    'EMPLOYEE',
+                    result.updatedIds.slice(0, 8).join(','),
+                    'SUCCESS',
+                    `Bulk updated ${result.updatedIds.length} employees to ${nextStatus}`
+                  );
+                }
+                const feedback = formatBulkStatusResultMessage(
+                  result,
+                  translateStatus(nextStatus, lang),
+                  lang
+                );
+                pushToast(feedback.tone, feedback.message);
+              }
+            }}
             onRowClick={(r) => {
               setDetailTab('overview');
               setDetailEmp(r);
@@ -1100,13 +1181,22 @@ export const EmployeeLifecycleModule: React.FC<{
       >
         {detailEmp && (
           <div className="space-y-4">
-            {onOpenPersonalProfile && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <span className="text-xs text-slate-600 dark:text-slate-300">
                   {isLo
                     ? `ຂໍ້ມູນທະບຽນພະນັກງານຫຼັກ · ${detailEmp.employeeCode}`
                     : `Employee Registry Master Record · ${detailEmp.employeeCode}`}
                 </span>
+                <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                  ·
+                </span>
+                <EmployeeLivePresenceBadge
+                  presence={resolveEmployeeLiveAttendanceStatus(detailEmp.id, attendanceEvents)}
+                  lang={lang}
+                />
+              </div>
+              {onOpenPersonalProfile && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -1119,8 +1209,8 @@ export const EmployeeLifecycleModule: React.FC<{
                   <FileText className="w-3.5 h-3.5 text-[#0755AD] dark:text-sky-400" />
                   <span>{isLo ? 'ເປີດຟອມຂໍ້ມູນສ່ວນຕົວ (A4)' : 'Open Personal Profile (A4)'}</span>
                 </Button>
-              </div>
-            )}
+              )}
+            </div>
             <Tabs
               activeId={detailTab}
               onChange={setDetailTab}
@@ -1230,9 +1320,9 @@ export const EmployeeLifecycleModule: React.FC<{
                   <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
                 ) : (
                   attendanceEvents.filter((a) => a.employeeId === detailEmp.id).slice(0, 10).map((a) => (
-                    <div key={a.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex justify-between">
-                      <span>{a.workDate} · {translateDomainEnum(a.eventType, lang)} ({translateDomainEnum(a.sourceMethod, lang)})</span>
-                      <StatusBadge status={a.attendanceStatus} />
+                    <div key={a.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono-tabular">{a.workDate} · {translateDomainEnum(a.eventType, lang)} ({translateDomainEnum(a.sourceMethod, lang)})</span>
+                      <LiveAttendanceBadge event={a} allEvents={attendanceEvents} lang={lang} />
                     </div>
                   ))
                 )}
