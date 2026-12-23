@@ -229,6 +229,8 @@ const DOMAIN_ENUM_MAP: Record<string, { lo: string; en: string }> = {
   SECURITY: { lo: 'ຄວາມປອດໄພ', en: 'Security' },
   PAYROLL: { lo: 'ເງິນເດືອນ', en: 'Payroll' },
   ATTENDANCE: { lo: 'ການລົງເວລາ', en: 'Attendance' },
+  KPI: { lo: 'ປະເມີນ KPI', en: 'KPI' },
+  KPI_MILESTONE_DEADLINE: { lo: 'ເຕືອນກຳນົດ Milestone KPI', en: 'KPI Milestone Deadline' },
 
   // Import modes
   UPSERT_BY_CODE: { lo: 'ເພີ່ມໃໝ່ ຫຼື ອັບເດດຕາມລະຫັດພະນັກງານ', en: 'Upsert by Employee Code' },

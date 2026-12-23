@@ -13,7 +13,24 @@ import type {
 export const MAX_KPI_TARGET_ITEMS = 12;
 export const MAX_KPI_MILESTONES = 12;
 
+export type KpiTargetPeriodMode = 'QUARTERLY' | 'MONTHLY';
+
 export const KPI_QUARTERS: KpiQuarter[] = ['Q1', 'Q2', 'Q3', 'Q4'];
+
+export const KPI_MONTH_OPTIONS: Array<{ value: number; labelLo: string; labelEn: string }> = [
+  { value: 1, labelLo: '01 · ມັງກອນ', labelEn: '01 · January' },
+  { value: 2, labelLo: '02 · ກຸມພາ', labelEn: '02 · February' },
+  { value: 3, labelLo: '03 · ມີນາ', labelEn: '03 · March' },
+  { value: 4, labelLo: '04 · ເມສາ', labelEn: '04 · April' },
+  { value: 5, labelLo: '05 · ພຶດສະພາ', labelEn: '05 · May' },
+  { value: 6, labelLo: '06 · ມິຖຸນາ', labelEn: '06 · June' },
+  { value: 7, labelLo: '07 · ກໍລະກົດ', labelEn: '07 · July' },
+  { value: 8, labelLo: '08 · ສິງຫາ', labelEn: '08 · August' },
+  { value: 9, labelLo: '09 · ກັນຍາ', labelEn: '09 · September' },
+  { value: 10, labelLo: '10 · ຕຸລາ', labelEn: '10 · October' },
+  { value: 11, labelLo: '11 · ພະຈິກ', labelEn: '11 · November' },
+  { value: 12, labelLo: '12 · ທັນວາ', labelEn: '12 · December' }
+];
 
 export const KPI_UNIT_PRESETS: Array<{ value: string; labelLo: string; labelEn: string }> = [
   { value: '%', labelLo: '% (ເປີເຊັນ)', labelEn: '% (Percent)' },
@@ -29,6 +46,53 @@ export const KPI_UNIT_PRESETS: Array<{ value: string; labelLo: string; labelEn: 
 export function formatCycleLabel(fiscalYear: number, quarter: KpiQuarter): string {
   const safeYear = Number.isFinite(fiscalYear) ? Math.trunc(fiscalYear) : new Date().getFullYear();
   return `${safeYear}-${quarter}`;
+}
+
+export function monthToFiscalQuarter(month: number): KpiQuarter {
+  const m = Math.max(1, Math.min(12, Math.trunc(Number(month) || 1)));
+  return m <= 3 ? 'Q1' : m <= 6 ? 'Q2' : m <= 9 ? 'Q3' : 'Q4';
+}
+
+export function formatMonthlyCycleLabel(fiscalYear: number, month: number): string {
+  const safeYear = Number.isFinite(fiscalYear) ? Math.trunc(fiscalYear) : new Date().getFullYear();
+  const safeMonth = Math.max(1, Math.min(12, Math.trunc(Number(month) || 1)));
+  return `${safeYear}-${String(safeMonth).padStart(2, '0')}`;
+}
+
+export function isMonthlyCycleLabel(cycleLabel?: string | null): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test((cycleLabel || '').trim());
+}
+
+export function parseMonthlyCycleLabel(cycleLabel?: string | null): { fiscalYear: number; month: number } | null {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec((cycleLabel || '').trim());
+  if (!match) return null;
+  return {
+    fiscalYear: Number(match[1]),
+    month: Number(match[2])
+  };
+}
+
+export function getMonthDateBounds(fiscalYear: number, month: number): {
+  startDate: string;
+  endDate: string;
+  checkpointDates: [string, string, string];
+} {
+  const y = Number.isFinite(fiscalYear) ? Math.trunc(fiscalYear) : new Date().getFullYear();
+  const m = Math.max(1, Math.min(12, Math.trunc(Number(month) || 1)));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const earlyDay = Math.min(10, lastDay);
+  const midDay = Math.min(20, lastDay);
+
+  return {
+    startDate: `${y}-${pad(m)}-01`,
+    endDate: `${y}-${pad(m)}-${pad(lastDay)}`,
+    checkpointDates: [
+      `${y}-${pad(m)}-${pad(earlyDay)}`,
+      `${y}-${pad(m)}-${pad(midDay)}`,
+      `${y}-${pad(m)}-${pad(lastDay)}`
+    ]
+  };
 }
 
 export function getQuarterDateBounds(fiscalYear: number, quarter: KpiQuarter): {
@@ -70,6 +134,22 @@ export function getCurrentFiscalQuarter(now: Date = new Date()): {
   return { fiscalYear: now.getFullYear(), quarter };
 }
 
+export function getCurrentFiscalMonth(now: Date = new Date()): {
+  fiscalYear: number;
+  month: number;
+  quarter: KpiQuarter;
+  cycleLabel: string;
+} {
+  const fiscalYear = now.getFullYear();
+  const month = now.getMonth() + 1;
+  return {
+    fiscalYear,
+    month,
+    quarter: monthToFiscalQuarter(month),
+    cycleLabel: formatMonthlyCycleLabel(fiscalYear, month)
+  };
+}
+
 export function getEmployeeKpiTargetDocId(
   employeeId: string,
   fiscalYear: number,
@@ -83,6 +163,36 @@ export function getEmployeeKpiTargetDocId(
     .slice(0, 38);
   const safeYear = Math.trunc(fiscalYear);
   return `ekpi-${safeYear}-${quarter.toLowerCase()}-${normalizedEmp || 'emp'}`;
+}
+
+export function getEmployeeMonthlyKpiTargetDocId(
+  employeeId: string,
+  fiscalYear: number,
+  month: number
+): string {
+  const normalizedEmp = (employeeId || 'emp')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 36);
+  const safeYear = Math.trunc(fiscalYear);
+  const safeMonth = String(Math.max(1, Math.min(12, Math.trunc(Number(month) || 1)))).padStart(2, '0');
+  return `ekpi-${safeYear}-m${safeMonth}-${normalizedEmp || 'emp'}`;
+}
+
+export function getEmployeeMonthlyTargetPlans(
+  employeeId: string,
+  targetPlans: ReadonlyArray<EmployeeKpiTargetRecord>
+): EmployeeKpiTargetRecord[] {
+  return targetPlans
+    .filter(
+      (p) =>
+        p.employeeId === employeeId &&
+        p.status !== 'ARCHIVED' &&
+        isMonthlyCycleLabel(p.cycleLabel)
+    )
+    .sort((a, b) => b.cycleLabel.localeCompare(a.cycleLabel));
 }
 
 export function buildDefaultTargetsFromDeptMatrix(
@@ -142,6 +252,49 @@ export function buildDefaultQuarterlyMilestones(
       quarterMonth: 3,
       dueDate: monthEndDates[2],
       deliverableTarget: '100% quarterly target completion',
+      weightPercent: 40,
+      status: 'PENDING',
+      completionPercent: 0
+    }
+  ];
+}
+
+export function buildDefaultMonthlyMilestones(
+  fiscalYear: number,
+  month: number
+): KpiMilestoneItem[] {
+  const { checkpointDates } = getMonthDateBounds(fiscalYear, month);
+  const cycle = formatMonthlyCycleLabel(fiscalYear, month);
+  return [
+    {
+      id: 'ms-w1',
+      titleLo: `ໄລຍະຕົ້ນເດືອນ (${cycle}): ເປີດແຜນ ແລະ ເລີ່ມດຳເນີນວຽກ`,
+      titleEn: `Early-Month Checkpoint (${cycle}): Kickoff & Initial Output`,
+      quarterMonth: 1,
+      dueDate: checkpointDates[0],
+      deliverableTarget: '30% monthly target pace',
+      weightPercent: 30,
+      status: 'PENDING',
+      completionPercent: 0
+    },
+    {
+      id: 'ms-w2',
+      titleLo: `ໄລຍະກາງເດືອນ (${cycle}): ທົບທວນຄວາມຄືບໜ້າ`,
+      titleEn: `Mid-Month Checkpoint (${cycle}): Progress Review`,
+      quarterMonth: 2,
+      dueDate: checkpointDates[1],
+      deliverableTarget: '65% monthly target pace',
+      weightPercent: 30,
+      status: 'PENDING',
+      completionPercent: 0
+    },
+    {
+      id: 'ms-w3',
+      titleLo: `ທ້າຍເດືອນ (${cycle}): ສະຫຼຸບຜົນສຳເລັດຄົບ 100%`,
+      titleEn: `Month-End Delivery (${cycle}): Final Monthly Completion`,
+      quarterMonth: 3,
+      dueDate: checkpointDates[2],
+      deliverableTarget: '100% monthly target completion',
       weightPercent: 40,
       status: 'PENDING',
       completionPercent: 0
@@ -410,6 +563,7 @@ export function sanitizeEmployeeKpiTargetPayload(params: {
   linkedUserId?: string;
   fiscalYear: number;
   quarter: KpiQuarter;
+  cycleLabel?: string;
   targets: QuantitativeKpiTargetItem[];
   milestones: KpiMilestoneItem[];
   status: EmployeeKpiTargetStatus;
@@ -468,6 +622,9 @@ export function sanitizeEmployeeKpiTargetPayload(params: {
     });
 
   const progress = computeEmployeeKpiProgress(cleanTargets, cleanMilestones);
+  const resolvedCycleLabel = (
+    params.cycleLabel?.trim() || formatCycleLabel(safeYear, params.quarter)
+  ).slice(0, 32);
 
   const payload: EmployeeKpiTargetRecord = {
     id: params.id.slice(0, 64),
@@ -476,7 +633,7 @@ export function sanitizeEmployeeKpiTargetPayload(params: {
     employeeId: params.employeeId.slice(0, 64),
     fiscalYear: safeYear,
     quarter: params.quarter,
-    cycleLabel: formatCycleLabel(safeYear, params.quarter),
+    cycleLabel: resolvedCycleLabel,
     targets: cleanTargets,
     totalTargetWeightPercent: computeTotalWeight(cleanTargets),
     milestones: cleanMilestones,

@@ -110,6 +110,12 @@ export const SystemSettingsModule: React.FC<{
   const [notifBannerEn, setNotifBannerEn] = React.useState(() =>
     getSetting('notif_banner_en', 'LHSE Smart-HR-Time Flow V3.1 Enterprise Platform')
   );
+  const [kpiMilestoneAlertsEnabled, setKpiMilestoneAlertsEnabled] = React.useState(
+    () => getSetting('kpi_milestone_alerts_enabled', 'true') !== 'false'
+  );
+  const [kpiMilestoneAlertDays, setKpiMilestoneAlertDays] = React.useState(() =>
+    getSetting('kpi_milestone_alert_days', '3')
+  );
 
   const [savingSection, setSavingSection] = React.useState<string | null>(null);
 
@@ -141,6 +147,8 @@ export const SystemSettingsModule: React.FC<{
     setNotifDigestMode(getSetting('notif_digest_mode', 'REALTIME'));
     setNotifBannerLo(getSetting('notif_banner_lo', 'ລະບົບບໍລິຫານບຸກຄະລາກອນ ແລະ ເວລາເຮັດວຽກ LHSE V3.1'));
     setNotifBannerEn(getSetting('notif_banner_en', 'LHSE Smart-HR-Time Flow V3.1 Enterprise Platform'));
+    setKpiMilestoneAlertsEnabled(getSetting('kpi_milestone_alerts_enabled', 'true') !== 'false');
+    setKpiMilestoneAlertDays(getSetting('kpi_milestone_alert_days', '3'));
   }, [getSetting]);
 
   const checklistState = React.useMemo(() => {
@@ -256,7 +264,9 @@ export const SystemSettingsModule: React.FC<{
   const handleSaveOrgNotifications = async (e: React.FormEvent) => {
     e.preventDefault();
     const retention = Math.max(7, Math.min(365, Number(notifRetentionDays) || 90));
+    const milestoneDays = Math.max(1, Math.min(14, Math.trunc(Number(kpiMilestoneAlertDays) || 3)));
     setNotifRetentionDays(String(retention));
+    setKpiMilestoneAlertDays(String(milestoneDays));
 
     await persistBatchSettings(
       'notifications',
@@ -265,7 +275,9 @@ export const SystemSettingsModule: React.FC<{
         { key: 'notif_retention_days', value: String(retention) },
         { key: 'notif_digest_mode', value: notifDigestMode },
         { key: 'notif_banner_lo', value: notifBannerLo },
-        { key: 'notif_banner_en', value: notifBannerEn }
+        { key: 'notif_banner_en', value: notifBannerEn },
+        { key: 'kpi_milestone_alerts_enabled', value: kpiMilestoneAlertsEnabled ? 'true' : 'false' },
+        { key: 'kpi_milestone_alert_days', value: String(milestoneDays) }
       ],
       'ບັນທຶກການຕັ້ງຄ່າການແຈ້ງເຕືອນອົງກອນສຳເລັດ',
       'Saved organization notification preferences'
@@ -619,6 +631,40 @@ export const SystemSettingsModule: React.FC<{
               value={notifBannerEn}
               onChange={(e) => setNotifBannerEn(e.target.value)}
             />
+
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="text-xs font-semibold text-[#0B2447] dark:text-slate-200">
+                {isLo
+                  ? 'ແຈ້ງເຕືອນກຳນົດ Milestone KPI ປະຈຳເດືອນອັດຕະໂນມັດ'
+                  : 'Automated Monthly KPI Milestone Deadline Alerts'}
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={kpiMilestoneAlertsEnabled}
+                  onChange={(e) => setKpiMilestoneAlertsEnabled(e.target.checked)}
+                  className="rounded border-slate-300 dark:border-slate-700 text-[#0755AD] focus:ring-[#0755AD]/30"
+                />
+                <span>
+                  {isLo
+                    ? 'ເປີດການແຈ້ງເຕືອນອັດຕະໂນມັດໃນແອັບ ເມື່ອ Milestone ປະຈຳເດືອນໃກ້ຄົບກຳນົດ'
+                    : 'Automatically send in-app alerts when monthly KPI milestones approach their deadline'}
+                </span>
+              </label>
+              <Input
+                label={
+                  isLo
+                    ? 'ແຈ້ງເຕືອນລ່ວງໜ້າກ່ອນຄົບກຳນົດ (ວັນ · 1–14)'
+                    : 'Milestone Deadline Lead Time (days · 1–14)'
+                }
+                type="number"
+                min={1}
+                max={14}
+                value={kpiMilestoneAlertDays}
+                onChange={(e) => setKpiMilestoneAlertDays(e.target.value)}
+                disabled={!kpiMilestoneAlertsEnabled}
+              />
+            </div>
 
             <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
               <Button type="submit" disabled={savingSection === 'notifications'}>

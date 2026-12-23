@@ -702,6 +702,7 @@ export const AppShell: React.FC<{
                       origin: 'SYSTEM' as const,
                       title: lang === 'lo' ? n.titleLo : n.titleEn,
                       category: translateDomainEnum(n.category, lang),
+                      targetRoute: n.targetRoute,
                       createdAt: n.createdAt,
                       isRead: n.isRead,
                       kind: 'incoming' as const
@@ -719,6 +720,7 @@ export const AppShell: React.FC<{
                             ? 'ເຄື່ອນໄຫວສົດ (Realtime)'
                             : 'Live Remote'
                           : translateDomainEnum(item.category, lang),
+                      targetRoute: undefined as string | undefined,
                       createdAt: item.createdAt,
                       isRead: item.isRead,
                       kind: item.kind
@@ -733,6 +735,67 @@ export const AppShell: React.FC<{
                   </p>
                 );
               }
+
+              const openNotificationTarget = (targetRoute?: string) => {
+                if (!targetRoute) return;
+                const [rawMod, rawSub] = targetRoute.split(':');
+                const validModules = new Set<MainModuleId>([
+                  'hub',
+                  'dashboard',
+                  'hrm',
+                  'documents',
+                  'procurement',
+                  'contracts',
+                  'assets',
+                  'fleet',
+                  'it-office',
+                  'meetings',
+                  'lhse-meetings',
+                  'new-year-events',
+                  'imports',
+                  'reports',
+                  'admin',
+                  'audit',
+                  'access-permissions',
+                  'user-access',
+                  'security-system',
+                  'system-settings',
+                  'approvals',
+                  'personal-profile',
+                  'portal'
+                ]);
+                const validHrmSubs = new Set<HrmSubmoduleId>([
+                  'hr-overview',
+                  'employees',
+                  'personal-profile',
+                  'employee-import',
+                  'departments',
+                  'org-chart',
+                  'positions',
+                  'employment-contracts',
+                  'transfers-appointments',
+                  'attendance',
+                  'work-shifts',
+                  'holidays',
+                  'leave',
+                  'payroll',
+                  'payslips',
+                  'kpi',
+                  'training',
+                  'welfare',
+                  'business-travel',
+                  'hrm-reports'
+                ]);
+                const mod = validModules.has(rawMod as MainModuleId)
+                  ? (rawMod as MainModuleId)
+                  : 'portal';
+                const sub =
+                  mod === 'hrm' && rawSub && validHrmSubs.has(rawSub as HrmSubmoduleId)
+                    ? (rawSub as HrmSubmoduleId)
+                    : undefined;
+                onNavigate(mod, sub);
+                setNotifOpen(false);
+              };
 
               return combined.map((entry) => (
                 <div
@@ -760,21 +823,37 @@ export const AppShell: React.FC<{
                     <span className="font-mono-tabular">
                       {entry.category} · {formatVientianeDateTime(entry.createdAt)}
                     </span>
-                    {!entry.isRead && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (entry.origin === 'SYSTEM') {
-                            onMarkNotificationRead(entry.rawId);
-                          } else {
-                            markSmartNoticeRead(entry.rawId);
-                          }
-                        }}
-                        className="font-semibold text-[#0755AD] dark:text-sky-300 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {t('common.markAsRead')}
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      {entry.origin === 'SYSTEM' && entry.targetRoute && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!entry.isRead) {
+                              onMarkNotificationRead(entry.rawId);
+                            }
+                            openNotificationTarget(entry.targetRoute);
+                          }}
+                          className="font-semibold text-[#0F766E] dark:text-emerald-400 hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          {lang === 'lo' ? 'ເປີດ' : 'Open'}
+                        </button>
+                      )}
+                      {!entry.isRead && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (entry.origin === 'SYSTEM') {
+                              onMarkNotificationRead(entry.rawId);
+                            } else {
+                              markSmartNoticeRead(entry.rawId);
+                            }
+                          }}
+                          className="font-semibold text-[#0755AD] dark:text-sky-300 hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          {t('common.markAsRead')}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               ));

@@ -23,21 +23,31 @@ import {
 } from '../../services/firestoreService';
 import { KPI_METRIC_CATEGORIES, computeTotalWeight, getCategoryMeta } from '../../utils/kpiWeightConfig';
 import {
+  KPI_MONTH_OPTIONS,
   KPI_QUARTERS,
   KPI_UNIT_PRESETS,
   MAX_KPI_MILESTONES,
   MAX_KPI_TARGET_ITEMS,
   autoBalanceWeightedItems,
+  buildDefaultMonthlyMilestones,
   buildDefaultQuarterlyMilestones,
   buildDefaultTargetsFromDeptMatrix,
   computeEmployeeKpiProgress,
   computeSingleTargetAttainment,
   formatCycleLabel,
+  formatMonthlyCycleLabel,
+  getCurrentFiscalMonth,
   getCurrentFiscalQuarter,
   getEmployeeKpiTargetDocId,
+  getEmployeeMonthlyKpiTargetDocId,
+  getMonthDateBounds,
   getQuarterDateBounds,
+  isMonthlyCycleLabel,
+  monthToFiscalQuarter,
+  parseMonthlyCycleLabel,
   sanitizeEmployeeKpiTargetPayload,
-  validateEmployeeKpiTargets
+  validateEmployeeKpiTargets,
+  type KpiTargetPeriodMode
 } from '../../utils/employeeKpiTargets';
 import { translateStatus } from '../../utils/laoLabels';
 import type {
@@ -65,6 +75,8 @@ interface EmployeeKpiTargetModalProps {
   initialEmployeeId?: string;
   initialFiscalYear?: number;
   initialQuarter?: KpiQuarter;
+  initialPeriodMode?: KpiTargetPeriodMode;
+  initialMonth?: number;
   editingRecord?: EmployeeKpiTargetRecord | null;
 }
 
@@ -81,6 +93,8 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
   initialEmployeeId,
   initialFiscalYear,
   initialQuarter,
+  initialPeriodMode = 'QUARTERLY',
+  initialMonth,
   editingRecord
 }) => {
   const { pushToast } = useToast();
@@ -102,10 +116,13 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
   }, [employees, isGlobalManager, profile.departmentId, profile.departmentScopes]);
 
   const currentQtr = React.useMemo(() => getCurrentFiscalQuarter(), []);
+  const currentMonthInfo = React.useMemo(() => getCurrentFiscalMonth(), []);
 
+  const [periodMode, setPeriodMode] = React.useState<KpiTargetPeriodMode>(initialPeriodMode);
   const [employeeId, setEmployeeId] = React.useState('');
   const [fiscalYear, setFiscalYear] = React.useState<number>(currentQtr.fiscalYear);
   const [quarter, setQuarter] = React.useState<KpiQuarter>(currentQtr.quarter);
+  const [month, setMonth] = React.useState<number>(currentMonthInfo.month);
   const [status, setStatus] = React.useState<EmployeeKpiTargetStatus>('ASSIGNED');
   const [notes, setNotes] = React.useState('');
   const [targets, setTargets] = React.useState<QuantitativeKpiTargetItem[]>([]);
@@ -121,9 +138,12 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
   React.useEffect(() => {
     if (!open) return;
     if (editingRecord) {
+      const parsedMonthly = parseMonthlyCycleLabel(editingRecord.cycleLabel);
+      setPeriodMode(parsedMonthly ? 'MONTHLY' : 'QUARTERLY');
       setEmployeeId(editingRecord.employeeId);
       setFiscalYear(editingRecord.fiscalYear);
       setQuarter(editingRecord.quarter);
+      setMonth(parsedMonthly ? parsedMonthly.month : currentMonthInfo.month);
       setStatus(editingRecord.status);
       setNotes(editingRecord.notes || '');
       setTargets(editingRecord.targets.map((t) => ({ ...t })));
@@ -136,27 +156,67 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
         ? initialEmployeeId
         : manageableEmployees[0]?.id || '';
     const nextYear = initialFiscalYear || currentQtr.fiscalYear;
-    const nextQtr = initialQuarter || currentQtr.quarter;
+    const nextMonth = initialMonth && initialMonth >= 1 && initialMonth <= 12 ? initialMonth : currentMonthInfo.month;
+    const nextQtr =
+      initialPeriodMode === 'MONTHLY'
+        ? monthToFiscalQuarter(nextMonth)
+        : initialQuarter || currentQtr.quarter;
 
+    setPeriodMode(initialPeriodMode);
     setEmployeeId(nextEmpId);
     setFiscalYear(nextYear);
+    setMonth(nextMonth);
     setQuarter(nextQtr);
-  }, [open, editingRecord, initialEmployeeId, initialFiscalYear, initialQuarter, manageableEmployees, currentQtr]);
+  }, [
+    open,
+    editingRecord,
+    initialEmployeeId,
+    initialFiscalYear,
+    initialQuarter,
+    initialPeriodMode,
+    initialMonth,
+    manageableEmployees,
+    currentQtr,
+    currentMonthInfo
+  ]);
+
+  const effectiveQuarter: KpiQuarter =
+    periodMode === 'MONTHLY' ? monthToFiscalQuarter(month) : quarter;
+  const effectiveCycleLabel =
+    periodMode === 'MONTHLY'
+      ? formatMonthlyCycleLabel(fiscalYear, month)
+      : formatCycleLabel(fiscalYear, effectiveQuarter);
 
   const matchedExistingPlan = React.useMemo(() => {
     if (editingRecord) return editingRecord;
     if (!employeeId) return undefined;
-    const targetDocId = getEmployeeKpiTargetDocId(employeeId, fiscalYear, quarter);
+    const targetDocId =
+      periodMode === 'MONTHLY'
+        ? getEmployeeMonthlyKpiTargetDocId(employeeId, fiscalYear, month)
+        : getEmployeeKpiTargetDocId(employeeId, fiscalYear, effectiveQuarter);
     return existingTargets.find(
       (r) =>
-        r.id === targetDocId ||
-        (r.employeeId === employeeId && r.fiscalYear === fiscalYear && r.quarter === quarter && r.status !== 'ARCHIVED')
+        r.status !== 'ARCHIVED' &&
+        (r.id === targetDocId ||
+          (r.employeeId === employeeId &&
+            r.cycleLabel.trim().toUpperCase() === effectiveCycleLabel.toUpperCase()))
     );
-  }, [editingRecord, existingTargets, employeeId, fiscalYear, quarter]);
+  }, [editingRecord, existingTargets, employeeId, periodMode, fiscalYear, month, effectiveQuarter, effectiveCycleLabel]);
 
-  // Populate fields from existing plan or fresh departmental baseline whenever employee/year/quarter changes (not overriding explicit editingRecord load)
+  const loadedFormKeyRef = React.useRef<string>('');
+  React.useEffect(() => {
+    if (!open) {
+      loadedFormKeyRef.current = '';
+    }
+  }, [open]);
+
+  // Populate fields once per selected (employee, period) so incoming live Firestore snapshots never wipe out unsaved user edits
   React.useEffect(() => {
     if (!open || editingRecord) return;
+    const formKey = `${employeeId}|${periodMode}|${fiscalYear}|${month}|${effectiveQuarter}|${matchedExistingPlan?.id || 'fresh'}`;
+    if (loadedFormKeyRef.current === formKey) return;
+    loadedFormKeyRef.current = formKey;
+
     if (matchedExistingPlan) {
       setStatus(matchedExistingPlan.status);
       setNotes(matchedExistingPlan.notes || '');
@@ -167,21 +227,37 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
       setStatus('ASSIGNED');
       setNotes('');
       setTargets(buildDefaultTargetsFromDeptMatrix(kpiWeightConfigs, deptId));
-      setMilestones(buildDefaultQuarterlyMilestones(fiscalYear, quarter));
+      setMilestones(
+        periodMode === 'MONTHLY'
+          ? buildDefaultMonthlyMilestones(fiscalYear, month)
+          : buildDefaultQuarterlyMilestones(fiscalYear, effectiveQuarter)
+      );
     }
-  }, [open, editingRecord, matchedExistingPlan, selectedEmployee?.departmentId, profile.departmentId, kpiWeightConfigs, fiscalYear, quarter]);
+  }, [
+    open,
+    editingRecord,
+    employeeId,
+    matchedExistingPlan,
+    selectedEmployee?.departmentId,
+    profile.departmentId,
+    kpiWeightConfigs,
+    periodMode,
+    fiscalYear,
+    month,
+    effectiveQuarter
+  ]);
 
   const validation = React.useMemo(
     () =>
       validateEmployeeKpiTargets({
         employeeId,
         fiscalYear,
-        quarter,
+        quarter: effectiveQuarter,
         targets,
         milestones,
         lang
       }),
-    [employeeId, fiscalYear, quarter, targets, milestones, lang]
+    [employeeId, fiscalYear, effectiveQuarter, targets, milestones, lang]
   );
 
   const liveProgress = React.useMemo(
@@ -189,10 +265,22 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
     [targets, milestones]
   );
 
-  const quarterBounds = React.useMemo(
-    () => getQuarterDateBounds(fiscalYear, quarter),
-    [fiscalYear, quarter]
-  );
+  const periodBounds = React.useMemo(() => {
+    if (periodMode === 'MONTHLY') {
+      const mb = getMonthDateBounds(fiscalYear, month);
+      return {
+        startDate: mb.startDate,
+        endDate: mb.endDate,
+        defaultDates: mb.checkpointDates
+      };
+    }
+    const qb = getQuarterDateBounds(fiscalYear, effectiveQuarter);
+    return {
+      startDate: qb.startDate,
+      endDate: qb.endDate,
+      defaultDates: qb.monthEndDates
+    };
+  }, [periodMode, fiscalYear, month, effectiveQuarter]);
 
   const targetRemaining = Math.round((100 - validation.totalTargetWeight) * 100) / 100;
   const milestoneRemaining = Math.round((100 - validation.totalMilestoneWeight) * 100) / 100;
@@ -244,7 +332,7 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
         titleLo: '',
         titleEn: '',
         quarterMonth: nextMonth,
-        dueDate: quarterBounds.monthEndDates[nextMonth - 1],
+        dueDate: periodBounds.defaultDates[nextMonth - 1],
         deliverableTarget: '',
         weightPercent: remainder > 0 ? remainder : 20,
         status: 'PENDING',
@@ -287,14 +375,26 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
       return;
     }
 
-    const docId = matchedExistingPlan?.id || getEmployeeKpiTargetDocId(selectedEmployee.id, fiscalYear, quarter);
+    const isMonthly = periodMode === 'MONTHLY' || isMonthlyCycleLabel(matchedExistingPlan?.cycleLabel);
+    const baseDocId = isMonthly
+      ? getEmployeeMonthlyKpiTargetDocId(selectedEmployee.id, fiscalYear, month)
+      : getEmployeeKpiTargetDocId(selectedEmployee.id, fiscalYear, effectiveQuarter);
+    const archivedCollision =
+      !matchedExistingPlan &&
+      existingTargets.some((r) => r.id === baseDocId && r.status === 'ARCHIVED');
+    const docId =
+      matchedExistingPlan?.id ||
+      (archivedCollision
+        ? `${baseDocId.slice(0, 56)}-${Date.now().toString(36).slice(-5)}`
+        : baseDocId);
     const payload = sanitizeEmployeeKpiTargetPayload({
       id: docId,
       departmentId: selectedEmployee.departmentId,
       employeeId: selectedEmployee.id,
       linkedUserId: selectedEmployee.linkedUserId,
       fiscalYear,
-      quarter,
+      quarter: effectiveQuarter,
+      cycleLabel: matchedExistingPlan?.cycleLabel || effectiveCycleLabel,
       targets,
       milestones,
       status,
@@ -313,13 +413,13 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
           totalMilestoneWeightPercent: payload.totalMilestoneWeightPercent,
           overallAttainmentPercent: payload.overallAttainmentPercent,
           milestoneProgressPercent: payload.milestoneProgressPercent,
+          notes: payload.notes ?? '',
           status: payload.status,
           updatedAt: payload.updatedAt,
           updatedBy: payload.updatedBy,
           version: payload.version
         };
         if (payload.linkedUserId) updatePayload.linkedUserId = payload.linkedUserId;
-        if (payload.notes) updatePayload.notes = payload.notes;
         if (payload.approvedBy) updatePayload.approvedBy = payload.approvedBy;
 
         await updateScopedDoc('employee_kpi_targets', docId, updatePayload);
@@ -344,8 +444,12 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
             selectedEmployee.linkedUserId,
             selectedEmployee.departmentId,
             'HR',
-            `ມອບໝາຍເປົ້າໝາຍ KPI ປະຈຳໄຕມາດ ${payload.cycleLabel}`,
-            `Quarterly KPI Targets Assigned (${payload.cycleLabel})`,
+            isMonthly
+              ? `ມອບໝາຍເປົ້າໝາຍ KPI ປະຈຳເດືອນ ${payload.cycleLabel}`
+              : `ມອບໝາຍເປົ້າໝາຍ KPI ປະຈຳໄຕມາດ ${payload.cycleLabel}`,
+            isMonthly
+              ? `Monthly KPI Targets Assigned (${payload.cycleLabel})`
+              : `Quarterly KPI Targets Assigned (${payload.cycleLabel})`,
             'hrm',
             `ekpi_${docId}_v${payload.version}`
           );
@@ -357,8 +461,8 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
       pushToast(
         'success',
         isLo
-          ? `ບັນທຶກເປົ້າໝາຍ KPI ປະຈຳໄຕມາດ ${payload.cycleLabel} ສຳລັບ ${selectedEmployee.fullNameLo} ແລ້ວ`
-          : `Saved ${payload.cycleLabel} quantitative KPI targets & milestones for ${selectedEmployee.fullNameEn || selectedEmployee.fullNameLo}`
+          ? `ບັນທຶກເປົ້າໝາຍ KPI ${isMonthly ? 'ປະຈຳເດືອນ' : 'ປະຈຳໄຕມາດ'} ${payload.cycleLabel} ສຳລັບ ${selectedEmployee.fullNameLo} ແລ້ວ`
+          : `Saved ${payload.cycleLabel} ${isMonthly ? 'monthly' : 'quarterly'} KPI targets & milestones for ${selectedEmployee.fullNameEn || selectedEmployee.fullNameLo}`
       );
       onClose();
     } catch (err) {
@@ -367,8 +471,8 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
         err instanceof Error
           ? err.message
           : isLo
-          ? 'ບໍ່ສາມາດບັນທຶກເປົ້າໝາຍ KPI ປະຈຳໄຕມາດໄດ້'
-          : 'Failed to save quarterly employee KPI targets'
+          ? 'ບໍ່ສາມາດບັນທຶກເປົ້າໝາຍ KPI ໄດ້'
+          : 'Failed to save employee KPI targets'
       );
     } finally {
       setSaving(false);
@@ -381,7 +485,11 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
       onClose={onClose}
       maxWidth="max-w-5xl"
       title={
-        isLo
+        periodMode === 'MONTHLY'
+          ? isLo
+            ? 'ມອບໝາຍ ແລະ ຕິດຕາມເປົ້າໝາຍ KPI ປະຈຳເດືອນ'
+            : 'Assign & Track Monthly Quantitative KPI Targets'
+          : isLo
           ? 'ກຳນົດເປົ້າໝາຍ KPI ເຊີງປະລິມານ ແລະ ນ້ຳໜັກ Milestone ປະຈຳໄຕມາດ'
           : 'Assign Quarterly Quantitative KPI Targets & Milestone Weights'
       }
@@ -389,6 +497,43 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
       <form onSubmit={handleSubmit} className="space-y-5">
         {/* Top Context Banner */}
         <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 space-y-3">
+          {/* Period Cadence Switcher (Monthly vs Quarterly) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/80">
+            <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {isLo ? 'ຮອບເວລາເປົ້າໝາຍ KPI:' : 'Target Tracking Cadence:'}
+            </div>
+            <div
+              role="group"
+              aria-label={isLo ? 'ເລືອກຮອບເປົ້າໝາຍ' : 'Select KPI Target Cadence'}
+              className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900"
+            >
+              <button
+                type="button"
+                disabled={Boolean(editingRecord)}
+                onClick={() => setPeriodMode('MONTHLY')}
+                className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap disabled:opacity-60 ${
+                  periodMode === 'MONTHLY'
+                    ? 'bg-white dark:bg-slate-800 text-[#0B2447] dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {isLo ? 'ປະຈຳເດືອນ (YYYY-MM)' : 'Monthly (YYYY-MM)'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(editingRecord)}
+                onClick={() => setPeriodMode('QUARTERLY')}
+                className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap disabled:opacity-60 ${
+                  periodMode === 'QUARTERLY'
+                    ? 'bg-white dark:bg-slate-800 text-[#0B2447] dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {isLo ? 'ປະຈຳໄຕມາດ (Q1–Q4)' : 'Quarterly (Q1–Q4)'}
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
             <div className="md:col-span-5">
               <Select
@@ -417,16 +562,33 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
             </div>
 
             <div className="md:col-span-2">
-              <Select
-                label={isLo ? 'ໄຕມາດ' : 'Quarter'}
-                value={quarter}
-                disabled={Boolean(editingRecord)}
-                onChange={(e) => setQuarter(e.target.value as KpiQuarter)}
-                options={KPI_QUARTERS.map((q) => ({
-                  value: q,
-                  label: isLo ? `ໄຕມາດ ${q}` : `Quarter ${q}`
-                }))}
-              />
+              {periodMode === 'MONTHLY' ? (
+                <Select
+                  label={isLo ? 'ເດືອນ' : 'Month'}
+                  value={String(month)}
+                  disabled={Boolean(editingRecord)}
+                  onChange={(e) => {
+                    const nextM = Number(e.target.value) || currentMonthInfo.month;
+                    setMonth(nextM);
+                    setQuarter(monthToFiscalQuarter(nextM));
+                  }}
+                  options={KPI_MONTH_OPTIONS.map((opt) => ({
+                    value: String(opt.value),
+                    label: isLo ? opt.labelLo : opt.labelEn
+                  }))}
+                />
+              ) : (
+                <Select
+                  label={isLo ? 'ໄຕມາດ' : 'Quarter'}
+                  value={quarter}
+                  disabled={Boolean(editingRecord)}
+                  onChange={(e) => setQuarter(e.target.value as KpiQuarter)}
+                  options={KPI_QUARTERS.map((q) => ({
+                    value: q,
+                    label: isLo ? `ໄຕມາດ ${q}` : `Quarter ${q}`
+                  }))}
+                />
+              )}
             </div>
 
             <div className="md:col-span-3">
@@ -444,9 +606,9 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400 pt-1 border-t border-slate-200/80 dark:border-slate-700/80">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200 font-mono-tabular tabular-nums">
                 <CalendarClock className="w-3.5 h-3.5 text-[#0755AD] dark:text-sky-400" />
-                {formatCycleLabel(fiscalYear, quarter)} ({quarterBounds.startDate} → {quarterBounds.endDate})
+                {effectiveCycleLabel} ({periodBounds.startDate} → {periodBounds.endDate})
               </span>
               {selectedEmployee && (
                 <span className="font-mono-tabular">
@@ -468,7 +630,13 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
             <div className="flex items-center gap-2">
               <Target className="w-4 h-4 text-[#0755AD] dark:text-sky-400 shrink-0" />
               <h3 className="text-sm font-bold text-[#0B2447] dark:text-white">
-                {isLo ? '1. ເປົ້າໝາຍ KPI ເຊີງປະລິມານປະຈຳໄຕມາດ' : '1. Quarterly Quantitative KPI Targets'}
+                {periodMode === 'MONTHLY'
+                  ? isLo
+                    ? '1. ເປົ້າໝາຍ KPI ເຊີງປະລິມານປະຈຳເດືອນ'
+                    : '1. Monthly Quantitative KPI Targets'
+                  : isLo
+                  ? '1. ເປົ້າໝາຍ KPI ເຊີງປະລິມານປະຈຳໄຕມາດ'
+                  : '1. Quarterly Quantitative KPI Targets'}
               </h3>
               <span
                 className={`text-xs font-mono-tabular font-bold px-2 py-0.5 rounded-md ${
@@ -665,7 +833,13 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
             <div className="flex items-center gap-2">
               <Flag className="w-4 h-4 text-[#0F766E] dark:text-emerald-400 shrink-0" />
               <h3 className="text-sm font-bold text-[#0B2447] dark:text-white">
-                {isLo ? '2. ນ້ຳໜັກ Milestone ຄວາມຄືບໜ້າປະຈຳໄຕມາດ' : '2. Quarterly Milestone Schedule & Weights'}
+                {periodMode === 'MONTHLY'
+                  ? isLo
+                    ? '2. ນ້ຳໜັກ Milestone ຕິດຕາມປະຈຳເດືອນ'
+                    : '2. Monthly Checkpoint Milestones & Weights'
+                  : isLo
+                  ? '2. ນ້ຳໜັກ Milestone ຄວາມຄືບໜ້າປະຈຳໄຕມາດ'
+                  : '2. Quarterly Milestone Schedule & Weights'}
               </h3>
               <span
                 className={`text-xs font-mono-tabular font-bold px-2 py-0.5 rounded-md ${
@@ -683,10 +857,22 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => setMilestones(buildDefaultQuarterlyMilestones(fiscalYear, quarter))}
+                onClick={() =>
+                  setMilestones(
+                    periodMode === 'MONTHLY'
+                      ? buildDefaultMonthlyMilestones(fiscalYear, month)
+                      : buildDefaultQuarterlyMilestones(fiscalYear, effectiveQuarter)
+                  )
+                }
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                {isLo ? 'ຕັ້ງຄ່າ M1-M3 ເລີ່ມຕົ້ນ' : 'Reset M1–M3'}
+                {periodMode === 'MONTHLY'
+                  ? isLo
+                    ? 'ຕັ້ງຄ່າ 3 ໄລຍະເດືອນ'
+                    : 'Reset Monthly Checkpoints'
+                  : isLo
+                  ? 'ຕັ້ງຄ່າ M1-M3 ເລີ່ມຕົ້ນ'
+                  : 'Reset M1–M3'}
               </Button>
               <Button
                 type="button"
@@ -911,6 +1097,10 @@ export const EmployeeKpiTargetModal: React.FC<EmployeeKpiTargetModalProps> = ({
               ? isLo
                 ? 'ກຳລັງບັນທຶກ...'
                 : 'Saving...'
+              : periodMode === 'MONTHLY'
+              ? isLo
+                ? 'ບັນທຶກເປົ້າໝາຍ KPI ປະຈຳເດືອນ'
+                : 'Save Monthly KPI Targets'
               : isLo
               ? 'ບັນທຶກເປົ້າໝາຍ KPI ປະຈຳໄຕມາດ'
               : 'Save Quarterly KPI Targets'}

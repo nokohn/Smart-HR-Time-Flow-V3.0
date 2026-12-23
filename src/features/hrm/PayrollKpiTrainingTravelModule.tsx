@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Award, Banknote, Briefcase, CalendarCheck, CheckCircle2, Clock, Download, Edit3, FileCheck, Flag, GraduationCap, HeartHandshake, LayoutGrid, List, Plus, Printer, Receipt, ShieldAlert, Sliders, Target, TrendingUp } from 'lucide-react';
+import { Award, Banknote, Briefcase, Calendar, CalendarCheck, CheckCircle2, Clock, Download, Edit3, FileCheck, Flag, GraduationCap, HeartHandshake, LayoutGrid, List, Plus, Printer, Receipt, ShieldAlert, Sliders, Target, TrendingUp } from 'lucide-react';
 import {
   Button,
   DataTable,
@@ -25,9 +25,11 @@ import { KpiCheckinReviewModal } from '../portal/KpiCheckinReviewModal';
 import { KpiEvaluationSummaryWidget } from '../../components/hrm/KpiEvaluationSummaryWidget';
 import { EmployeeKpiEvaluationCard } from '../../components/hrm/EmployeeKpiEvaluationCard';
 import { KpiMilestoneProgressBar } from '../../components/hrm/KpiMilestoneProgressBar';
+import { MonthlyKpiDeadlineAlertsPanel } from '../../components/hrm/MonthlyKpiDeadlineAlertsPanel';
 import { useToast } from '../../hooks/useToast';
 import {
   apiFetch,
+  createNotification,
   emitIntegrationEvent,
   exportRowsToCsv,
   formatDepartmentCode,
@@ -48,11 +50,28 @@ import {
   resolveActiveKpiWeightConfig
 } from '../../utils/kpiWeightConfig';
 import { buildKpiEvaluationsCsvExport } from '../../utils/kpiExport';
-import { computeSingleTargetAttainment } from '../../utils/employeeKpiTargets';
+import {
+  computeSingleTargetAttainment,
+  formatCycleLabel,
+  formatMonthlyCycleLabel,
+  getCurrentFiscalMonth,
+  getCurrentFiscalQuarter,
+  getEmployeeMonthlyTargetPlans,
+  isMonthlyCycleLabel,
+  parseMonthlyCycleLabel,
+  type KpiTargetPeriodMode
+} from '../../utils/employeeKpiTargets';
 import {
   buildKpiEvaluationProgressModel,
   findLinkedTargetPlanForEvaluation
 } from '../../utils/kpiEvaluationProgress';
+import {
+  buildMilestoneAlertIdempotencyKey,
+  buildMilestoneAlertNotificationCopy,
+  findApproachingMonthlyKpiMilestones,
+  resolveKpiMilestoneAlertConfig,
+  type MonthlyKpiMilestoneAlert
+} from '../../utils/kpiMilestoneAlerts';
 import { formatLakDisplay, getMoneyParseErrorMessage, parseWholeKipLak } from '../../utils/moneyInput';
 import { getPercentParseErrorMessage, parsePercentRate } from '../../utils/percentInput';
 import { LHSE_PENDING_CONFIRMATIONS } from '../../config/lhseConfig';
@@ -69,6 +88,7 @@ import type {
   OrganizationalUnit,
   PayrollPolicyRecord,
   PayrollRecordItem,
+  SystemSettingRecord,
   TrainingEnrollmentRecord,
   UserProfile
 } from '../../types/enterprise';
@@ -87,6 +107,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   kpiWeightConfigs?: KpiWeightConfigRecord[];
   employeeKpiTargets?: EmployeeKpiTargetRecord[];
   kpiCheckins?: KpiProgressCheckinRecord[];
+  systemSettings?: SystemSettingRecord[];
   trainingEnrollments: TrainingEnrollmentRecord[];
   benefitRequests: BenefitRequestRecord[];
   businessTrips: BusinessTripRecord[];
@@ -104,6 +125,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   kpiWeightConfigs = [],
   employeeKpiTargets = [],
   kpiCheckins = [],
+  systemSettings = [],
   trainingEnrollments,
   benefitRequests,
   businessTrips
@@ -142,13 +164,31 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
   const [kpiStatusFilter, setKpiStatusFilter] = React.useState<string>('ALL');
   const [kpiViewMode, setKpiViewMode] = React.useState<'CARDS' | 'TABLE'>('CARDS');
 
-  // Quarterly Employee Quantitative KPI Targets & Milestone modal/filter state
+  // Quarterly & Monthly Employee Quantitative KPI Targets & Milestone modal/filter state
   const [targetModalOpen, setTargetModalOpen] = React.useState(false);
   const [editingTargetRecord, setEditingTargetRecord] = React.useState<EmployeeKpiTargetRecord | null>(null);
   const [targetModalEmpId, setTargetModalEmpId] = React.useState<string | undefined>(undefined);
+  const [targetModalPeriodMode, setTargetModalPeriodMode] = React.useState<KpiTargetPeriodMode>('QUARTERLY');
+  const [targetModalYear, setTargetModalYear] = React.useState<number | undefined>(undefined);
+  const [targetModalMonth, setTargetModalMonth] = React.useState<number | undefined>(undefined);
+  const [targetPeriodFilter, setTargetPeriodFilter] = React.useState<'ALL' | 'MONTHLY' | 'QUARTERLY'>('ALL');
   const [targetCycleFilter, setTargetCycleFilter] = React.useState<string>('ALL');
   const [targetStatusFilter, setTargetStatusFilter] = React.useState<string>('ALL');
   const [reviewingCheckin, setReviewingCheckin] = React.useState<KpiProgressCheckinRecord | null>(null);
+  const orgMilestoneAlertConfig = React.useMemo(
+    () => resolveKpiMilestoneAlertConfig(systemSettings),
+    [systemSettings]
+  );
+  const [milestoneAlertLeadDays, setMilestoneAlertLeadDays] = React.useState<number>(
+    orgMilestoneAlertConfig.leadDays
+  );
+  const [sendingAlertKeys, setSendingAlertKeys] = React.useState<Set<string>>(() => new Set());
+  const [sentAlertKeys, setSentAlertKeys] = React.useState<Set<string>>(() => new Set());
+  const [bulkSendingAlerts, setBulkSendingAlerts] = React.useState(false);
+
+  React.useEffect(() => {
+    setMilestoneAlertLeadDays(orgMilestoneAlertConfig.leadDays);
+  }, [orgMilestoneAlertConfig.leadDays]);
 
   // Training modal
   const [trnOpen, setTrnOpen] = React.useState(false);
@@ -302,17 +342,45 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
     return Array.from(unique).sort((a, b) => b.localeCompare(a));
   }, [employeeKpiTargets]);
 
+  const openMonthlyTargetModal = React.useCallback(
+    (empId?: string, preferredCycle?: string, existingPlan?: EmployeeKpiTargetRecord | null) => {
+      if (existingPlan) {
+        const parsed = parseMonthlyCycleLabel(existingPlan.cycleLabel);
+        setEditingTargetRecord(existingPlan);
+        setTargetModalEmpId(existingPlan.employeeId);
+        setTargetModalPeriodMode(parsed ? 'MONTHLY' : 'QUARTERLY');
+        setTargetModalYear(existingPlan.fiscalYear);
+        setTargetModalMonth(parsed?.month);
+        setTargetModalOpen(true);
+        return;
+      }
+
+      const parsedPreferred = preferredCycle ? parseMonthlyCycleLabel(preferredCycle) : null;
+      const fallback = getCurrentFiscalMonth();
+      setEditingTargetRecord(null);
+      setTargetModalEmpId(empId);
+      setTargetModalPeriodMode('MONTHLY');
+      setTargetModalYear(parsedPreferred?.fiscalYear ?? fallback.fiscalYear);
+      setTargetModalMonth(parsedPreferred?.month ?? fallback.month);
+      setTargetModalOpen(true);
+    },
+    []
+  );
+
   const filteredEmployeeKpiTargets = React.useMemo(() => {
     return employeeKpiTargets
       .filter((plan) => plan.status !== 'ARCHIVED')
       .filter((plan) => {
         if (selectedDepartment !== 'ALL' && plan.departmentId !== selectedDepartment) return false;
+        const planIsMonthly = isMonthlyCycleLabel(plan.cycleLabel);
+        if (targetPeriodFilter === 'MONTHLY' && !planIsMonthly) return false;
+        if (targetPeriodFilter === 'QUARTERLY' && planIsMonthly) return false;
         if (targetCycleFilter !== 'ALL' && plan.cycleLabel !== targetCycleFilter) return false;
         if (targetStatusFilter !== 'ALL' && plan.status !== targetStatusFilter) return false;
         return true;
       })
       .sort((a, b) => b.cycleLabel.localeCompare(a.cycleLabel));
-  }, [employeeKpiTargets, selectedDepartment, targetCycleFilter, targetStatusFilter]);
+  }, [employeeKpiTargets, selectedDepartment, targetPeriodFilter, targetCycleFilter, targetStatusFilter]);
 
   const scopedPendingKpiCheckins = React.useMemo(() => {
     return kpiCheckins
@@ -320,6 +388,123 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
       .filter((kc) => selectedDepartment === 'ALL' || kc.departmentId === selectedDepartment)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [kpiCheckins, selectedDepartment]);
+
+  const approachingMonthlyMilestones = React.useMemo(
+    () =>
+      findApproachingMonthlyKpiMilestones({
+        targetPlans: employeeKpiTargets,
+        employees,
+        leadDays: milestoneAlertLeadDays,
+        departmentFilter: selectedDepartment
+      }),
+    [employeeKpiTargets, employees, milestoneAlertLeadDays, selectedDepartment]
+  );
+
+  const handleSendMilestoneAlert = async (alert: MonthlyKpiMilestoneAlert) => {
+    if (!canManageHr || !alert.linkedUserId) return;
+    setSendingAlertKeys((prev) => new Set(prev).add(alert.alertKey));
+    try {
+      const copy = buildMilestoneAlertNotificationCopy(alert, true);
+      const idempotencyKey = buildMilestoneAlertIdempotencyKey(
+        alert,
+        alert.linkedUserId,
+        String(Date.now())
+      );
+      await createNotification(
+        profile,
+        alert.linkedUserId,
+        alert.departmentId || profile.departmentId,
+        'KPI_MILESTONE_DEADLINE',
+        copy.titleLo,
+        copy.titleEn,
+        'portal',
+        idempotencyKey
+      );
+      await writeAuditLog(
+        profile,
+        'KPI_MILESTONE_DEADLINE_ALERT_SENT',
+        'EMPLOYEE_KPI_TARGET',
+        alert.planId,
+        'SUCCESS',
+        `Sent deadline reminder for ${alert.cycleLabel} milestone "${alert.milestoneTitleEn}" (due ${alert.dueDate}) to ${alert.employeeCode}`,
+        alert.departmentId
+      );
+      setSentAlertKeys((prev) => new Set(prev).add(alert.alertKey));
+      pushToast(
+        'success',
+        isLo
+          ? `ສົ່ງການແຈ້ງເຕືອນກຳນົດ Milestone ໄປຫາ ${alert.employeeNameLo} ສຳເລັດ`
+          : `Sent milestone deadline alert to ${alert.employeeNameEn}`
+      );
+    } catch {
+      pushToast(
+        'error',
+        isLo ? 'ບໍ່ສາມາດສົ່ງການແຈ້ງເຕືອນໄດ້' : 'Unable to send milestone deadline alert'
+      );
+    } finally {
+      setSendingAlertKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(alert.alertKey);
+        return next;
+      });
+    }
+  };
+
+  const handleSendAllMilestoneAlerts = async () => {
+    if (!canManageHr || bulkSendingAlerts) return;
+    const targets = approachingMonthlyMilestones.filter(
+      (a) => Boolean(a.linkedUserId) && !sentAlertKeys.has(a.alertKey)
+    );
+    if (targets.length === 0) return;
+    setBulkSendingAlerts(true);
+    let sentCount = 0;
+    try {
+      for (const alert of targets.slice(0, 15)) {
+        if (!alert.linkedUserId) continue;
+        const copy = buildMilestoneAlertNotificationCopy(alert, true);
+        const idempotencyKey = buildMilestoneAlertIdempotencyKey(
+          alert,
+          alert.linkedUserId,
+          `${Date.now()}${sentCount}`
+        );
+        try {
+          await createNotification(
+            profile,
+            alert.linkedUserId,
+            alert.departmentId || profile.departmentId,
+            'KPI_MILESTONE_DEADLINE',
+            copy.titleLo,
+            copy.titleEn,
+            'portal',
+            idempotencyKey
+          );
+          setSentAlertKeys((prev) => new Set(prev).add(alert.alertKey));
+          sentCount += 1;
+        } catch {
+          // Continue dispatching remaining alerts
+        }
+      }
+      if (sentCount > 0) {
+        await writeAuditLog(
+          profile,
+          'KPI_MILESTONE_DEADLINE_BULK_ALERTS_SENT',
+          'EMPLOYEE_KPI_TARGET',
+          `bulk-${Date.now()}`,
+          'SUCCESS',
+          `Dispatched ${sentCount} monthly KPI milestone deadline reminders (window=${milestoneAlertLeadDays}d)`,
+          selectedDepartment !== 'ALL' ? selectedDepartment : profile.departmentId
+        );
+        pushToast(
+          'success',
+          isLo
+            ? `ສົ່ງການແຈ້ງເຕືອນກຳນົດ Milestone ໃຫ້ພະນັກງານ ${sentCount} ລາຍການສຳເລັດ`
+            : `Sent ${sentCount} monthly KPI milestone deadline alerts`
+        );
+      }
+    } finally {
+      setBulkSendingAlerts(false);
+    }
+  };
 
   const matchingEvalTargetPlan = React.useMemo(() => {
     const targetEmpId = selectedEvalEmployee?.id;
@@ -1254,7 +1439,22 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
             </div>
           )}
 
-          {/* Employee Quarterly Quantitative KPI Targets & Weighted Milestones Section */}
+          {/* Approaching Monthly KPI Target Milestone Deadline Alerts Panel */}
+          <MonthlyKpiDeadlineAlertsPanel
+            alerts={approachingMonthlyMilestones}
+            leadDays={milestoneAlertLeadDays}
+            onChangeLeadDays={setMilestoneAlertLeadDays}
+            lang={lang}
+            canManageHr={canManageHr}
+            sendingAlertKeys={sendingAlertKeys}
+            sentAlertKeys={sentAlertKeys}
+            bulkSending={bulkSendingAlerts}
+            onSendInAppAlert={(alert) => void handleSendMilestoneAlert(alert)}
+            onSendAllInAppAlerts={() => void handleSendAllMilestoneAlerts()}
+            onUpdatePlan={(plan) => openMonthlyTargetModal(plan.employeeId, plan.cycleLabel, plan)}
+          />
+
+          {/* Employee Monthly & Quarterly Quantitative KPI Targets & Weighted Milestones Section */}
           <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-0.5">
@@ -1262,8 +1462,8 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                   <Target className="w-4 h-4 text-[#0F766E] dark:text-emerald-400 shrink-0" />
                   <h3 className="text-sm font-bold text-[#0B2447] dark:text-white">
                     {isLo
-                      ? 'ແຜນເປົ້າໝາຍ KPI ເຊີງປະລິມານ ແລະ ນ້ຳໜັກ Milestone ລາຍບຸກຄົນ (ປະຈຳໄຕມາດ)'
-                      : 'Quarterly Employee Quantitative KPI Targets & Weighted Milestones'}
+                      ? 'ແຜນເປົ້າໝາຍ KPI ເຊີງປະລິມານ ແລະ Milestone ລາຍບຸກຄົນ (ປະຈຳເດືອນ & ໄຕມາດ)'
+                      : 'Employee Quantitative KPI Targets & Milestones (Monthly & Quarterly)'}
                   </h3>
                   <span className="text-xs font-mono-tabular font-semibold text-slate-500 dark:text-slate-400">
                     ({filteredEmployeeKpiTargets.length})
@@ -1271,19 +1471,29 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400">
                   {isLo
-                    ? 'ກຳນົດເປົ້າໝາຍຕົວເລກ (100%) ພ້ອມນ້ຳໜັກ Milestone 3 ໄລຍະ (100%) ໃຫ້ພະນັກງານແຕ່ລະຄົນ ແລະ ເຊື່ອມໂຍງເຂົ້າການປະເມີນ'
-                    : 'Assign per-employee numeric targets (100% weight) and weighted quarterly milestones (100% weight) linked directly to evaluations'}
+                    ? 'ກຳນົດເປົ້າໝາຍຕົວເລກ (100%) ພ້ອມນ້ຳໜັກ Milestone ລາຍເດືອນ ຫຼື ລາຍໄຕມາດ ໃຫ້ພະນັກງານແຕ່ລະຄົນ ແລະ ຕິດຕາມໂດຍກົງໃນການປະເມີນ'
+                    : 'Assign per-employee monthly or quarterly numeric targets (100% weight) and weighted milestones linked directly to employee evaluations'}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <select
-                  value={targetCycleFilter}
-                  onChange={(e) => setTargetCycleFilter(e.target.value)}
-                  aria-label={isLo ? 'ກອງຕາມໄຕມາດ' : 'Filter by quarter cycle'}
+                  value={targetPeriodFilter}
+                  onChange={(e) => setTargetPeriodFilter(e.target.value as 'ALL' | 'MONTHLY' | 'QUARTERLY')}
+                  aria-label={isLo ? 'ກອງຕາມຮອບໄລຍະ' : 'Filter by target cadence'}
                   className="h-8 px-2.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0755AD]/30"
                 >
-                  <option value="ALL">{isLo ? 'ທຸກໄຕມາດ' : 'All Quarters'}</option>
+                  <option value="ALL">{isLo ? 'ທຸກໄລຍະ (ເດືອນ & ໄຕມາດ)' : 'All Cadences'}</option>
+                  <option value="MONTHLY">{isLo ? 'ປະຈຳເດືອນ (YYYY-MM)' : 'Monthly (YYYY-MM)'}</option>
+                  <option value="QUARTERLY">{isLo ? 'ປະຈຳໄຕມາດ (Q1–Q4)' : 'Quarterly (Q1–Q4)'}</option>
+                </select>
+                <select
+                  value={targetCycleFilter}
+                  onChange={(e) => setTargetCycleFilter(e.target.value)}
+                  aria-label={isLo ? 'ກອງຕາມຮອບເປົ້າໝາຍ' : 'Filter by target cycle'}
+                  className="h-8 px-2.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0755AD]/30"
+                >
+                  <option value="ALL">{isLo ? 'ທຸກຮອບເປົ້າໝາຍ' : 'All Cycles'}</option>
                   {availableTargetCycles.map((cyc) => (
                     <option key={cyc} value={cyc}>
                       {cyc}
@@ -1314,18 +1524,32 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                   {isLo ? 'CSV ເປົ້າໝາຍ' : 'Export Targets'}
                 </Button>
                 {canManageHr && (
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setEditingTargetRecord(null);
-                      setTargetModalEmpId(employees[0]?.id);
-                      setTargetModalOpen(true);
-                    }}
-                    className="whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    {isLo ? 'ມອບໝາຍເປົ້າໝາຍ' : 'Assign Targets'}
-                  </Button>
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openMonthlyTargetModal(employees[0]?.id)}
+                      className="whitespace-nowrap"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      {isLo ? 'ເປົ້າໝາຍປະຈຳເດືອນ' : 'Monthly Target'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setEditingTargetRecord(null);
+                        setTargetModalEmpId(employees[0]?.id);
+                        setTargetModalPeriodMode('QUARTERLY');
+                        setTargetModalYear(undefined);
+                        setTargetModalMonth(undefined);
+                        setTargetModalOpen(true);
+                      }}
+                      className="whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {isLo ? 'ມອບໝາຍເປົ້າໝາຍ' : 'Assign Targets'}
+                    </Button>
+                  </>
                 )}
               </div>
             </div>
@@ -1336,8 +1560,32 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
               columns={[
                 {
                   key: 'cycle',
-                  header: isLo ? 'ໄຕມາດ' : 'Quarter',
-                  render: (r) => <span className="font-mono-tabular font-bold text-[#0755AD] dark:text-sky-400">{r.cycleLabel}</span>
+                  header: isLo ? 'ຮອບເປົ້າໝາຍ' : 'Target Cycle',
+                  render: (r) => {
+                    const monthly = isMonthlyCycleLabel(r.cycleLabel);
+                    return (
+                      <div className="space-y-0.5">
+                        <span
+                          className={`font-mono-tabular tabular-nums font-bold ${
+                            monthly
+                              ? 'text-[#0F766E] dark:text-emerald-400'
+                              : 'text-[#0755AD] dark:text-sky-400'
+                          }`}
+                        >
+                          {r.cycleLabel}
+                        </span>
+                        <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                          {monthly
+                            ? isLo
+                              ? 'ປະຈຳເດືອນ'
+                              : 'Monthly'
+                            : isLo
+                            ? 'ປະຈຳໄຕມາດ'
+                            : 'Quarterly'}
+                        </div>
+                      </div>
+                    );
+                  }
                 },
                 {
                   key: 'emp',
@@ -1419,11 +1667,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => {
-                            setEditingTargetRecord(r);
-                            setTargetModalEmpId(r.employeeId);
-                            setTargetModalOpen(true);
-                          }}
+                          onClick={() => openMonthlyTargetModal(r.employeeId, r.cycleLabel, r)}
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                           {isLo ? 'ແກ້ໄຂ/ອັບເດດ' : 'Edit'}
@@ -1432,7 +1676,7 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                           size="sm"
                           onClick={() => {
                             setKEmpId(r.employeeId);
-                            setKCycleType('QUARTERLY');
+                            setKCycleType(isMonthlyCycleLabel(r.cycleLabel) ? 'MONTHLY' : 'QUARTERLY');
                             setKCycle(r.cycleLabel);
                             setKpiOpen(true);
                           }}
@@ -1564,6 +1808,18 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                 </button>
               </div>
 
+              {canManageHr && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openMonthlyTargetModal(employees[0]?.id, kpiCycleFilter !== 'ALL' ? kpiCycleFilter : undefined)}
+                  className="whitespace-nowrap"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  {isLo ? '+ ເປົ້າໝາຍເດືອນ' : '+ Monthly Target'}
+                </Button>
+              )}
+
               <Button
                 size="sm"
                 variant="outline"
@@ -1588,17 +1844,28 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                     : 'No employee KPI evaluation cards match the current filter. Create an evaluation to track weighted score progress bars and milestone markers.'}
                 </p>
                 {canManageHr && (
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setKEmpId(employees[0]?.id || '');
-                      setKpiOpen(true);
-                    }}
-                    className="whitespace-nowrap"
-                  >
-                    <Plus className="w-4 h-4" />
-                    {isLo ? 'ສ້າງການປະເມີນໃໝ່' : 'New KPI Evaluation'}
-                  </Button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openMonthlyTargetModal(employees[0]?.id)}
+                      className="whitespace-nowrap"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      {isLo ? 'ມອບໝາຍເປົ້າໝາຍປະຈຳເດືອນ' : 'Assign Monthly Target'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setKEmpId(employees[0]?.id || '');
+                        setKpiOpen(true);
+                      }}
+                      className="whitespace-nowrap"
+                    >
+                      <Plus className="w-4 h-4" />
+                      {isLo ? 'ສ້າງການປະເມີນໃໝ່' : 'New KPI Evaluation'}
+                    </Button>
+                  </div>
                 )}
               </div>
             ) : (
@@ -1606,14 +1873,23 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                 {filteredKpiEvaluations.map((rec) => {
                   const emp = employees.find((e) => e.id === rec.employeeId) || null;
                   const linkedPlan = findLinkedTargetPlanForEvaluation(rec, employeeKpiTargets);
+                  const empMonthlyPlans = getEmployeeMonthlyTargetPlans(rec.employeeId, employeeKpiTargets);
                   return (
                     <EmployeeKpiEvaluationCard
                       key={rec.id}
                       evaluation={rec}
                       employee={emp}
                       linkedPlan={linkedPlan}
+                      monthlyPlans={empMonthlyPlans}
+                      milestoneAlertLeadDays={milestoneAlertLeadDays}
                       lang={lang}
                       canManageHr={canManageHr}
+                      onAssignMonthlyTarget={(empId, preferredCycle) =>
+                        openMonthlyTargetModal(empId, preferredCycle)
+                      }
+                      onEditMonthlyPlan={(plan) =>
+                        openMonthlyTargetModal(plan.employeeId, plan.cycleLabel, plan)
+                      }
                       onFinalApprove={(targetEval) =>
                         void commitHrmWorkflowApproval({
                           module: 'KPI',
@@ -1680,25 +1956,50 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                 {
                   key: 'act',
                   header: t('common.actions'),
-                  render: (r) =>
-                    canManageHr && r.status !== 'FINAL_APPROVED' ? (
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          void commitHrmWorkflowApproval({
-                            module: 'KPI',
-                            collection: 'kpi_evaluations',
-                            recordId: r.id,
-                            expectedVersion: r.version || 1,
-                            successMessage: isLo ? 'ອະນຸມັດການປະເມີນ KPI ຂັ້ນສຸດທ້າຍສຳເລັດ' : 'KPI evaluation final approved'
-                          })
-                        }
-                      >
-                        {isLo ? 'ອະນຸມັດຂັ້ນສຸດທ້າຍ' : 'Final Approve'}
-                      </Button>
-                    ) : (
-                      '—'
-                    )
+                  render: (r) => {
+                    if (!canManageHr) return '—';
+                    const empMonthlyPlans = getEmployeeMonthlyTargetPlans(r.employeeId, employeeKpiTargets);
+                    const latestMonthly = empMonthlyPlans[0] || null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            latestMonthly
+                              ? openMonthlyTargetModal(r.employeeId, latestMonthly.cycleLabel, latestMonthly)
+                              : openMonthlyTargetModal(r.employeeId, r.cycleLabel)
+                          }
+                          className="whitespace-nowrap"
+                        >
+                          <Calendar className="w-3.5 h-3.5" />
+                          {latestMonthly
+                            ? isLo
+                              ? `ເປົ້າໝາຍ ${latestMonthly.cycleLabel}`
+                              : `Track ${latestMonthly.cycleLabel}`
+                            : isLo
+                            ? '+ ເປົ້າໝາຍເດືອນ'
+                            : '+ Monthly'}
+                        </Button>
+                        {r.status !== 'FINAL_APPROVED' && (
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              void commitHrmWorkflowApproval({
+                                module: 'KPI',
+                                collection: 'kpi_evaluations',
+                                recordId: r.id,
+                                expectedVersion: r.version || 1,
+                                successMessage: isLo ? 'ອະນຸມັດການປະເມີນ KPI ຂັ້ນສຸດທ້າຍສຳເລັດ' : 'KPI evaluation final approved'
+                              })
+                            }
+                          >
+                            {isLo ? 'ອະນຸມັດຂັ້ນສຸດທ້າຍ' : 'Final Approve'}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  }
                 }
               ]}
             />
@@ -2041,7 +2342,17 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
             <Select
               label={isLo ? 'ປະເພດຮອບ' : 'Cycle Type'}
               value={kCycleType}
-              onChange={(e) => setKCycleType(e.target.value as KpiEvaluationRecord['cycleType'])}
+              onChange={(e) => {
+                const nextType = e.target.value as KpiEvaluationRecord['cycleType'];
+                setKCycleType(nextType);
+                if (nextType === 'MONTHLY' && !isMonthlyCycleLabel(kCycle)) {
+                  const cur = getCurrentFiscalMonth();
+                  setKCycle(formatMonthlyCycleLabel(cur.fiscalYear, cur.month));
+                } else if (nextType === 'QUARTERLY' && isMonthlyCycleLabel(kCycle)) {
+                  const cur = getCurrentFiscalQuarter();
+                  setKCycle(formatCycleLabel(cur.fiscalYear, cur.quarter));
+                }
+              }}
               options={[
                 { value: 'MONTHLY', label: isLo ? 'ປະຈຳເດືອນ' : 'Monthly' },
                 { value: 'QUARTERLY', label: isLo ? 'ປະຈຳໄຕມາດ' : 'Quarterly' },
@@ -2051,7 +2362,13 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
             />
           </div>
 
-          <Input label={isLo ? 'ຮອບການປະເມີນ' : 'Cycle Label'} value={kCycle} onChange={(e) => setKCycle(e.target.value)} required />
+          <Input
+            label={isLo ? 'ຮອບການປະເມີນ' : 'Cycle Label'}
+            placeholder={kCycleType === 'MONTHLY' ? '2026-04' : '2026-Q2'}
+            value={kCycle}
+            onChange={(e) => setKCycle(e.target.value)}
+            required
+          />
 
           {/* Active Weighting Template Context */}
           <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
@@ -2082,11 +2399,17 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
             )}
           </div>
 
-          {matchingEvalTargetPlan && (
+          {matchingEvalTargetPlan ? (
             <div className="p-3 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs text-emerald-900 dark:text-emerald-200">
                 <span className="font-semibold">
-                  {isLo ? `ພົບແຜນເປົ້າໝາຍປະຈຳໄຕມາດ ${matchingEvalTargetPlan.cycleLabel}:` : `Matched Quarterly Target Plan (${matchingEvalTargetPlan.cycleLabel}):`}
+                  {isMonthlyCycleLabel(matchingEvalTargetPlan.cycleLabel)
+                    ? isLo
+                      ? `ພົບແຜນເປົ້າໝາຍປະຈຳເດືອນ ${matchingEvalTargetPlan.cycleLabel}:`
+                      : `Matched Monthly Target Plan (${matchingEvalTargetPlan.cycleLabel}):`
+                    : isLo
+                    ? `ພົບແຜນເປົ້າໝາຍປະຈຳໄຕມາດ ${matchingEvalTargetPlan.cycleLabel}:`
+                    : `Matched Quarterly Target Plan (${matchingEvalTargetPlan.cycleLabel}):`}
                 </span>{' '}
                 <span className="font-mono-tabular">
                   {matchingEvalTargetPlan.targets.length} {isLo ? 'ເປົ້າໝາຍ' : 'targets'} · {matchingEvalTargetPlan.overallAttainmentPercent.toFixed(1)}% {isLo ? 'ບັນລຸ' : 'attained'} · Milestone {matchingEvalTargetPlan.milestoneProgressPercent.toFixed(1)}%
@@ -2102,6 +2425,30 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
                 {isLo ? 'ດຶງຜົນສຳເລັດຕາມເປົ້າໝາຍ' : 'Import Quantitative Attainment'}
               </Button>
             </div>
+          ) : (
+            kCycleType === 'MONTHLY' &&
+            canManageHr &&
+            selectedEvalEmployee && (
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-slate-700 dark:text-slate-300">
+                  {isLo
+                    ? `ຍັງບໍ່ມີແຜນເປົ້າໝາຍ KPI ປະຈຳເດືອນ (${kCycle}) ສຳລັບພະນັກງານນີ້`
+                    : `No monthly KPI target plan assigned for ${kCycle} yet.`}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setKpiOpen(false);
+                    openMonthlyTargetModal(selectedEvalEmployee.id, kCycle);
+                  }}
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  {isLo ? 'ມອບໝາຍເປົ້າໝາຍເດືອນນີ້' : 'Assign Monthly Target'}
+                </Button>
+              </div>
+            )
           )}
 
           {/* Dynamic Weighted Metric Score Inputs */}
@@ -2188,6 +2535,8 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
         onClose={() => {
           setTargetModalOpen(false);
           setEditingTargetRecord(null);
+          setTargetModalYear(undefined);
+          setTargetModalMonth(undefined);
         }}
         profile={profile}
         lang={lang}
@@ -2195,6 +2544,9 @@ export const PayrollKpiTrainingTravelModule: React.FC<{
         kpiWeightConfigs={kpiWeightConfigs}
         existingTargets={employeeKpiTargets}
         initialEmployeeId={targetModalEmpId}
+        initialPeriodMode={targetModalPeriodMode}
+        initialFiscalYear={targetModalYear}
+        initialMonth={targetModalMonth}
         editingRecord={editingTargetRecord}
       />
 

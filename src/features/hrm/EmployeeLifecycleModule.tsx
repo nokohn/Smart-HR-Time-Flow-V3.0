@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowRightLeft, Banknote, Briefcase, CheckCircle2, Clock, Download, FileSignature, FileText, Plus, ShieldCheck, UserCheck, Users } from 'lucide-react';
+import { ArrowRightLeft, Banknote, Briefcase, Calendar, CheckCircle2, Clock, Download, FileSignature, FileText, Plus, ShieldCheck, Target, UserCheck, Users } from 'lucide-react';
 import {
   Button,
   DataTable,
@@ -23,10 +23,17 @@ import {
 } from '../../components/charts/ModuleAnalyticsSection';
 import { EmployeeSkillsMatrix } from '../../components/hrm/EmployeeSkillsMatrix';
 import { KpiMilestoneProgressBar } from '../../components/hrm/KpiMilestoneProgressBar';
+import { EmployeeKpiTargetModal } from './EmployeeKpiTargetModal';
 import {
   buildKpiEvaluationProgressModel,
   findLinkedTargetPlanForEvaluation
 } from '../../utils/kpiEvaluationProgress';
+import {
+  getCurrentFiscalMonth,
+  isMonthlyCycleLabel,
+  parseMonthlyCycleLabel,
+  type KpiTargetPeriodMode
+} from '../../utils/employeeKpiTargets';
 import { useToast } from '../../hooks/useToast';
 import {
   exportRowsToCsv,
@@ -63,6 +70,7 @@ import type {
   EmploymentStatus,
   JobPosition,
   KpiEvaluationRecord,
+  KpiWeightConfigRecord,
   LanguageCode,
   LeaveRequestRecord,
   OrganizationalUnit,
@@ -95,6 +103,7 @@ export const EmployeeLifecycleModule: React.FC<{
   leaveRequests: LeaveRequestRecord[];
   payrollRecords: PayrollRecordItem[];
   kpiEvaluations: KpiEvaluationRecord[];
+  kpiWeightConfigs?: KpiWeightConfigRecord[];
   employeeKpiTargets?: EmployeeKpiTargetRecord[];
   trainingEnrollments: TrainingEnrollmentRecord[];
   employeeSkills?: EmployeeSkillRecord[];
@@ -119,6 +128,7 @@ export const EmployeeLifecycleModule: React.FC<{
   leaveRequests,
   payrollRecords,
   kpiEvaluations,
+  kpiWeightConfigs = [],
   employeeKpiTargets = [],
   trainingEnrollments,
   employeeSkills = [],
@@ -148,6 +158,29 @@ export const EmployeeLifecycleModule: React.FC<{
   const [editingEmp, setEditingEmp] = React.useState<EmployeeRecord | null>(null);
   const [detailEmp, setDetailEmp] = React.useState<EmployeeRecord | null>(null);
   const [detailTab, setDetailTab] = React.useState('overview');
+  const [kpiTargetModalOpen, setKpiTargetModalOpen] = React.useState(false);
+  const [editingKpiTarget, setEditingKpiTarget] = React.useState<EmployeeKpiTargetRecord | null>(null);
+  const [kpiTargetModalPeriodMode, setKpiTargetModalPeriodMode] = React.useState<KpiTargetPeriodMode>('MONTHLY');
+  const [kpiTargetModalYear, setKpiTargetModalYear] = React.useState<number | undefined>(undefined);
+  const [kpiTargetModalMonth, setKpiTargetModalMonth] = React.useState<number | undefined>(undefined);
+
+  const openDetailKpiTargetModal = (existingPlan?: EmployeeKpiTargetRecord | null) => {
+    if (existingPlan) {
+      const parsed = parseMonthlyCycleLabel(existingPlan.cycleLabel);
+      setEditingKpiTarget(existingPlan);
+      setKpiTargetModalPeriodMode(parsed ? 'MONTHLY' : 'QUARTERLY');
+      setKpiTargetModalYear(existingPlan.fiscalYear);
+      setKpiTargetModalMonth(parsed?.month);
+      setKpiTargetModalOpen(true);
+      return;
+    }
+    const cur = getCurrentFiscalMonth();
+    setEditingKpiTarget(null);
+    setKpiTargetModalPeriodMode('MONTHLY');
+    setKpiTargetModalYear(cur.fiscalYear);
+    setKpiTargetModalMonth(cur.month);
+    setKpiTargetModalOpen(true);
+  };
 
   const lastHandledFocusRef = React.useRef<string>('');
   React.useEffect(() => {
@@ -1241,23 +1274,133 @@ export const EmployeeLifecycleModule: React.FC<{
             )}
 
             {detailTab === 'kpi' && (
-              <div className="text-xs space-y-3">
+              <div className="text-xs space-y-4">
                 {(() => {
-                  const empTargets = employeeKpiTargets.filter(
-                    (kt) => kt.employeeId === detailEmp.id && kt.status !== 'ARCHIVED'
-                  );
+                  const empTargets = employeeKpiTargets
+                    .filter((kt) => kt.employeeId === detailEmp.id && kt.status !== 'ARCHIVED')
+                    .sort((a, b) => b.cycleLabel.localeCompare(a.cycleLabel));
+                  const empMonthlyTargets = empTargets.filter((kt) => isMonthlyCycleLabel(kt.cycleLabel));
+                  const empQuarterlyTargets = empTargets.filter((kt) => !isMonthlyCycleLabel(kt.cycleLabel));
                   const empEvals = kpiEvaluations.filter((k) => k.employeeId === detailEmp.id);
-                  if (empTargets.length === 0 && empEvals.length === 0) {
-                    return <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>;
-                  }
+
                   return (
                     <>
-                      {empTargets.length > 0 && (
-                        <div className="space-y-2">
+                      {/* Monthly KPI Targets & Tracking Section */}
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 font-semibold text-[#0B2447] dark:text-slate-200">
+                            <Calendar className="w-3.5 h-3.5 text-[#0F766E] dark:text-emerald-400 shrink-0" />
+                            <span>
+                              {isLo ? 'ເປົ້າໝາຍ KPI ປະຈຳເດືອນ (ຕິດຕາມລາຍເດືອນ)' : 'Monthly KPI Targets & Tracking'}
+                            </span>
+                            <span className="font-mono-tabular tabular-nums text-slate-500 dark:text-slate-400 font-normal">
+                              ({empMonthlyTargets.length})
+                            </span>
+                          </div>
+                          {canManageHr && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openDetailKpiTargetModal(null)}
+                              className="whitespace-nowrap"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              {isLo ? 'ມອບໝາຍເປົ້າໝາຍເດືອນ' : 'Assign Monthly Target'}
+                            </Button>
+                          )}
+                        </div>
+
+                        {empMonthlyTargets.length === 0 ? (
+                          <p className="text-slate-600 dark:text-slate-400">
+                            {isLo
+                              ? 'ຍັງບໍ່ທັນໄດ້ມອບໝາຍເປົ້າໝາຍ KPI ປະຈຳເດືອນໃຫ້ພະນັກງານນີ້.'
+                              : 'No monthly KPI targets assigned yet for this employee.'}
+                          </p>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {empMonthlyTargets.map((plan) => {
+                              const attainment = Math.max(0, Math.min(100, Number(plan.overallAttainmentPercent) || 0));
+                              const barClass =
+                                attainment >= 85
+                                  ? 'bg-[#15966B] dark:bg-emerald-500'
+                                  : attainment >= 60
+                                  ? 'bg-[#0755AD] dark:bg-sky-500'
+                                  : 'bg-[#D97706] dark:bg-amber-500';
+                              return (
+                                <div
+                                  key={plan.id}
+                                  className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2 bg-white dark:bg-slate-900"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-mono-tabular tabular-nums font-bold text-[#0F766E] dark:text-emerald-400">
+                                        {plan.cycleLabel}
+                                      </span>
+                                      <span aria-hidden="true" className="text-slate-400">·</span>
+                                      <span className="font-mono-tabular tabular-nums text-slate-600 dark:text-slate-400">
+                                        {isLo ? 'ບັນລຸ:' : 'Attainment:'}{' '}
+                                        <strong className="text-slate-900 dark:text-slate-100">
+                                          {attainment.toFixed(1)}%
+                                        </strong>
+                                      </span>
+                                      <span aria-hidden="true" className="text-slate-400">·</span>
+                                      <span className="font-mono-tabular tabular-nums text-slate-600 dark:text-slate-400">
+                                        Milestone:{' '}
+                                        <strong className="text-slate-900 dark:text-slate-100">
+                                          {Number(plan.milestoneProgressPercent || 0).toFixed(1)}%
+                                        </strong>
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      <StatusBadge status={plan.status} />
+                                      {canManageHr && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openDetailKpiTargetModal(plan)}
+                                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0755AD] dark:text-sky-400 hover:underline whitespace-nowrap"
+                                        >
+                                          <Target className="w-3 h-3" />
+                                          {isLo ? 'ອັບເດດຄວາມຄືບໜ້າ' : 'Update Progress'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full transition-all duration-300 ${barClass}`}
+                                      style={{ width: `${attainment}%` }}
+                                    />
+                                  </div>
+
+                                  <div className="space-y-1 pt-0.5">
+                                    {plan.targets.map((tgt) => (
+                                      <div
+                                        key={tgt.id}
+                                        className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-300"
+                                      >
+                                        <span className="truncate pr-2">
+                                          {isLo ? tgt.titleLo : tgt.titleEn || tgt.titleLo}
+                                        </span>
+                                        <span className="font-mono-tabular tabular-nums shrink-0">
+                                          {tgt.actualNumeric ?? 0} / {tgt.targetNumeric} {tgt.unit} ({tgt.weightPercent}%)
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      {empQuarterlyTargets.length > 0 && (
+                        <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
                           <div className="font-semibold text-[#0B2447] dark:text-slate-200">
                             {isLo ? 'ເປົ້າໝາຍ KPI ເຊີງປະລິມານ & Milestone ປະຈຳໄຕມາດ' : 'Quarterly Quantitative KPI Targets & Milestones'}
                           </div>
-                          {empTargets.map((plan) => (
+                          {empQuarterlyTargets.map((plan) => (
                             <div key={plan.id} className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2 bg-slate-50/60 dark:bg-slate-800/30">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2">
@@ -1268,7 +1411,18 @@ export const EmployeeLifecycleModule: React.FC<{
                                     {isLo ? 'ບັນລຸ:' : 'Attainment:'} <strong>{plan.overallAttainmentPercent.toFixed(1)}%</strong> · Milestone: <strong>{plan.milestoneProgressPercent.toFixed(1)}%</strong>
                                   </span>
                                 </div>
-                                <StatusBadge status={plan.status} />
+                                <div className="flex items-center gap-2">
+                                  <StatusBadge status={plan.status} />
+                                  {canManageHr && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openDetailKpiTargetModal(plan)}
+                                      className="text-[11px] font-semibold text-[#0755AD] dark:text-sky-400 hover:underline whitespace-nowrap"
+                                    >
+                                      {isLo ? 'ອັບເດດ' : 'Update'}
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                               <div className="space-y-1">
                                 {plan.targets.map((tgt) => (
@@ -1286,8 +1440,9 @@ export const EmployeeLifecycleModule: React.FC<{
                           ))}
                         </div>
                       )}
-                      {empEvals.length > 0 && (
-                        <div className="space-y-2">
+
+                      {empEvals.length > 0 ? (
+                        <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
                           <div className="font-semibold text-[#0B2447] dark:text-slate-200">
                             {isLo ? 'ປະຫວັດການປະເມີນຜົນງານ' : 'KPI Evaluations'}
                           </div>
@@ -1330,6 +1485,10 @@ export const EmployeeLifecycleModule: React.FC<{
                             );
                           })}
                         </div>
+                      ) : (
+                        empTargets.length === 0 && (
+                          <p className="text-slate-700 dark:text-slate-300">{t('common.noData')}</p>
+                        )
                       )}
                     </>
                   );
@@ -1511,6 +1670,26 @@ export const EmployeeLifecycleModule: React.FC<{
           </div>
         </form>
       </Modal>
+
+      <EmployeeKpiTargetModal
+        open={kpiTargetModalOpen}
+        onClose={() => {
+          setKpiTargetModalOpen(false);
+          setEditingKpiTarget(null);
+          setKpiTargetModalYear(undefined);
+          setKpiTargetModalMonth(undefined);
+        }}
+        profile={profile}
+        lang={lang}
+        employees={employees}
+        kpiWeightConfigs={kpiWeightConfigs}
+        existingTargets={employeeKpiTargets}
+        initialEmployeeId={detailEmp?.id}
+        initialPeriodMode={kpiTargetModalPeriodMode}
+        initialFiscalYear={kpiTargetModalYear}
+        initialMonth={kpiTargetModalMonth}
+        editingRecord={editingKpiTarget}
+      />
     </div>
   );
 };

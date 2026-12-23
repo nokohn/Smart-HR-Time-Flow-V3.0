@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   Banknote,
   CalendarCheck,
+  CalendarClock,
   CalendarDays,
   CheckCircle2,
   Clock,
@@ -43,6 +44,11 @@ import {
   buildWorkflowTransitionPayload,
   LeaveTransactionError
 } from '../../utils/leaveTransaction';
+import { isMonthlyCycleLabel } from '../../utils/employeeKpiTargets';
+import {
+  findApproachingMonthlyKpiMilestones,
+  formatMilestoneDeadlineCountdown
+} from '../../utils/kpiMilestoneAlerts';
 import type {
   AssetRecord,
   AttendanceEventRecord,
@@ -801,7 +807,7 @@ export const UnifiedPortalAndInbox: React.FC<{
             <div className="flex items-center gap-2">
               <Target className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
               <h3 className="text-sm font-bold text-[#0B2447] dark:text-slate-100">
-                {isLo ? 'ເປົ້າໝາຍ KPI ປະຈຳໄຕມາດ ແລະ ປະຫວັດລາຍງານຄວາມຄືບໜ້າ' : 'My Quarterly KPI Targets & Check-Ins'}
+                {isLo ? 'ເປົ້າໝາຍ KPI (ປະຈຳເດືອນ & ໄຕມາດ) ແລະ ປະຫວັດລາຍງານຄວາມຄືບໜ້າ' : 'My Monthly & Quarterly KPI Targets & Check-Ins'}
               </h3>
             </div>
             <Button
@@ -822,20 +828,42 @@ export const UnifiedPortalAndInbox: React.FC<{
           {myTargets.length === 0 ? (
             <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800/40 text-xs text-slate-600 dark:text-slate-300">
               {isLo
-                ? 'ຍັງບໍ່ມີແຜນເປົ້າໝາຍ KPI ປະຈຳໄຕມາດທີ່ HR ຫຼື ຫົວໜ້າພະແນກມອບໝາຍໃຫ້ບັນຊີນີ້.'
-                : 'No quarterly KPI target plans have been assigned to your profile yet.'}
+                ? 'ຍັງບໍ່ມີແຜນເປົ້າໝາຍ KPI ປະຈຳເດືອນ ຫຼື ປະຈຳໄຕມາດທີ່ HR ຫຼື ຫົວໜ້າພະແນກມອບໝາຍໃຫ້ບັນຊີນີ້.'
+                : 'No monthly or quarterly KPI target plans have been assigned to your profile yet.'}
             </div>
           ) : (
             <div className="space-y-3">
-              {myTargets.map((plan) => (
+              {myTargets.map((plan) => {
+                const isMonthly = isMonthlyCycleLabel(plan.cycleLabel);
+                const urgentAlert = isMonthly
+                  ? findApproachingMonthlyKpiMilestones({ targetPlans: [plan] })[0]
+                  : undefined;
+
+                return (
                 <div
                   key={plan.id}
                   className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 space-y-2.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono-tabular text-xs font-bold text-[#0755AD] dark:text-sky-400">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span
+                        className={`font-mono-tabular tabular-nums font-bold ${
+                          isMonthly
+                            ? 'text-[#0F766E] dark:text-emerald-400'
+                            : 'text-[#0755AD] dark:text-sky-400'
+                        }`}
+                      >
                         {plan.cycleLabel}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-400">·</span>
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        {isMonthly
+                          ? isLo
+                            ? 'ປະຈຳເດືອນ'
+                            : 'Monthly'
+                          : isLo
+                          ? 'ປະຈຳໄຕມາດ'
+                          : 'Quarterly'}
                       </span>
                       <StatusBadge status={plan.status} />
                     </div>
@@ -852,6 +880,29 @@ export const UnifiedPortalAndInbox: React.FC<{
                       {isLo ? 'ອັບເດດຄວາມຄືບໜ້າ' : 'Log Check-In'}
                     </Button>
                   </div>
+
+                  {urgentAlert && (
+                    <div
+                      className={`pt-1.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center gap-1.5 text-[11px] font-mono-tabular tabular-nums ${
+                        urgentAlert.severity === 'OVERDUE'
+                          ? 'text-[#DC2626] dark:text-rose-400'
+                          : 'text-[#D97706] dark:text-amber-400'
+                      }`}
+                    >
+                      <CalendarClock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <strong className="font-semibold">
+                        {formatMilestoneDeadlineCountdown(urgentAlert.daysUntilDue, lang)}
+                      </strong>
+                      <span aria-hidden="true" className="text-slate-400">·</span>
+                      <span className="text-slate-700 dark:text-slate-300 font-sans">
+                        {isLo ? urgentAlert.milestoneTitleLo : urgentAlert.milestoneTitleEn}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-400">·</span>
+                      <span className="text-slate-600 dark:text-slate-400">
+                        {isLo ? 'ກຳນົດ' : 'Due'} {urgentAlert.dueDate}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div className="space-y-1">
@@ -888,7 +939,8 @@ export const UnifiedPortalAndInbox: React.FC<{
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

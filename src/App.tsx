@@ -25,6 +25,7 @@ import {
   getSmartNoticeSettingsSnapshot
 } from './utils/smartNotice';
 import { useBiometricAutoSyncRunner } from './hooks/useBiometricAutoSyncRunner';
+import { useKpiMilestoneDeadlineMonitor } from './hooks/useKpiMilestoneDeadlineMonitor';
 import type {
   AssetRecord,
   AttendanceCorrectionRecord,
@@ -286,6 +287,16 @@ export default function App() {
     devices,
     attendanceEvents,
     employees,
+    suspended: Boolean(sessionRevokedReason)
+  });
+
+  // Automated in-app notification monitor for approaching monthly KPI target milestone deadlines
+  useKpiMilestoneDeadlineMonitor({
+    profile,
+    employeeKpiTargets,
+    employees,
+    notifications,
+    systemSettings,
     suspended: Boolean(sessionRevokedReason)
   });
 
@@ -1491,7 +1502,11 @@ export default function App() {
       theme={theme}
       onToggleTheme={toggleTheme}
       notifications={notifications}
-      onMarkNotificationRead={(id) => void updateScopedDoc('notifications', id, { isRead: true })}
+      onMarkNotificationRead={(id) =>
+        void updateScopedDoc('notifications', id, { isRead: true }).catch(() => {
+          // Non-blocking: ignore transient offline or duplicate read updates
+        })
+      }
       onSignOut={() => void handleSignOut(null)}
     >
       {profile.departmentId === 'UNASSIGNED' && (
@@ -1634,6 +1649,7 @@ export default function App() {
             kpiWeightConfigs={kpiWeightConfigs}
             employeeKpiTargets={employeeKpiTargets}
             kpiCheckins={kpiCheckins}
+            systemSettings={systemSettings}
             trainingEnrollments={trainingEnrollments}
             employeeSkills={employeeSkills}
             benefitRequests={benefitRequests}

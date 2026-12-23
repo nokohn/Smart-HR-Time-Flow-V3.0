@@ -70,6 +70,7 @@ import type {
   PayrollRecordItem,
   ReportingRelationship,
   ShiftTemplateRecord,
+  SystemSettingRecord,
   TrainingEnrollmentRecord,
   UserProfile
 } from '../../types/enterprise';
@@ -108,6 +109,7 @@ export const HrmModule: React.FC<{
   kpiWeightConfigs: KpiWeightConfigRecord[];
   employeeKpiTargets?: EmployeeKpiTargetRecord[];
   kpiCheckins?: KpiProgressCheckinRecord[];
+  systemSettings?: SystemSettingRecord[];
   trainingEnrollments: TrainingEnrollmentRecord[];
   employeeSkills?: EmployeeSkillRecord[];
   benefitRequests: BenefitRequestRecord[];
@@ -240,6 +242,7 @@ export const HrmModule: React.FC<{
         leaveRequests={leaveRequests}
         payrollRecords={payrollRecords}
         kpiEvaluations={kpiEvaluations}
+        kpiWeightConfigs={props.kpiWeightConfigs || []}
         employeeKpiTargets={props.employeeKpiTargets || []}
         trainingEnrollments={props.trainingEnrollments}
         employeeSkills={props.employeeSkills || []}
@@ -296,6 +299,7 @@ export const HrmModule: React.FC<{
         kpiWeightConfigs={props.kpiWeightConfigs}
         employeeKpiTargets={props.employeeKpiTargets || []}
         kpiCheckins={props.kpiCheckins || []}
+        systemSettings={props.systemSettings || []}
         trainingEnrollments={props.trainingEnrollments}
         benefitRequests={props.benefitRequests}
         businessTrips={props.businessTrips}
