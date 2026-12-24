@@ -3,6 +3,7 @@ build/
 dist/
 dist-worker/
 coverage/
+backups/
 .DS_Store
 *.log
 .env*

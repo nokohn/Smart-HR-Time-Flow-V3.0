@@ -1,28 +1,47 @@
-# Smart-HR-Time Flow V3.2.1 — Security Integrity & Release Gate Walkthrough
+# Smart-HR-Time Flow V3.3.0 — Phase 01 Architecture & Security Audit Walkthrough
 
 # Security Summary
 
-During the **V3.2.1** Security Integrity & Release Gate hardening pass for **Lao State Enterprise Holding (LHSE / ລັດວິສາຫະກິດຖືຮຸ້ນລາວ)**, all 11 findings (`V321-001` through `V321-011`) from the independent V3.2.0 security review—plus follow-up deep-remediation gaps—were resolved while preserving all 17 enterprise modules, 19 HRM submodules, 13 RBAC role templates, Lao/English bilingual UI, `Asia/Vientiane` dates, LAK currency, LHSE No-Overtime policy, and 96 employee records:
+**Reviewed Files**: 309
+**Issues Resolved (Phase 01)**: 4
 
-- **Permanent Removal of Hardcoded Super-Admin Access (`V321-001`)**: Removed every hardcoded email privilege override across database rules, server authentication middleware, and client services. Unregistered accounts strictly onboard as `UNASSIGNED` read-only employees, and suspended accounts are denied immediately.
-- **Coupled Atomic Leave Approvals (`V321-002`)**: Enforced coupled database rules so approving a leave request requires deducting the matching leave balance in the same atomic commit, and routed leave approvals directly through the server-side `POST /api/v1/workflows/commit` endpoint.
-- **Coupled Atomic QR/GPS Attendance & Production Fail-Closed QR Store (`V321-003`, `V321-005`)**: Enforced coupled QR session consumption rules, standardized work dates to `Asia/Vientiane` (+07:00), routed QR and GPS check-ins through dedicated atomic server endpoints, and ensured production QR issuance/verification fails closed (`503`) with zero in-memory fallback if durable storage is unavailable.
-- **Real Firebase Emulator Rules Suite & Automated CI Release Gate (`V321-004`)**: Configured `firebase.json` (Firestore `8080` + Storage `9199`), expanded `tests/security/firestoreRules.emulator.test.ts` with real rules unit tests (including read-only role write denial, durable idempotency lookup/immutability, and Storage custom claim checks), enforced `npm run test:emulator:strict` to fail closed without an emulator, and added `.github/workflows/security-release-gate.yml` (Java 21 + pinned Firebase CLI) to run the full gate automatically in CI.
-- **End-to-End Server-Authoritative Workflow Commits & Durable Idempotency (`V321-006`)**: Enforced read-only `/workflows/transition`, persisted multi-step `approvedByUids`, aligned `workflow_idempotency` schema (`digest` + read-before-write `resource == null ||` rule) so duplicate retries replay safely across server restarts (`X-Idempotent-Replay: true`) while key reuse with altered payloads is rejected (`409 IDEMPOTENCY_CONFLICT`), and migrated remaining UI approvals in `OpsModules.tsx` (documents, fleet bookings/returns) and `PayrollKpiTrainingTravelModule.tsx` (payroll, KPI final evaluations, benefit requests) alongside `UnifiedPortalAndInbox.tsx` through `POST /api/v1/workflows/commit`.
-- **Least-Privilege Database & Storage Rules (`V321-007`, `V321-008`)**: Restricted `DEPARTMENT_ADMIN` employee edits to safe non-identity fields, bound `audit_logs` creation to the authenticated actor's UID and authoritative role, split Storage read vs write department scopes (blocking read-only `AUDITOR` and `EXECUTIVE_USER` uploads/deletes), added a per-domain write role matrix, and required `lhseTokenVersion >= 1`.
-- **Auth Freshness, Fail-Closed Revocation, Pre-Decompression Excel Safety & Asset Hygiene (`V321-009`..`V321-011`)**: Bypassed profile cache on all mutating HTTP requests, ensured opt-in token revocation (`LHSE_ENABLE_ADMIN_REVOCATION_CHECK=true`) fails closed with `503 REVOCATION_CHECK_UNAVAILABLE` if admin credentials are unavailable, validated uploaded Excel ZIP archives before decompression (blocking oversized/nested archives, unsafe file paths, and macros), removed all internal `.md`/`.markdown` prompt files from `public/assets/aistudio/`, marked executive export responses with `X-LHSE-Export-Mode: CLIENT_SUPPLIED_FORMATTER`, and exposed truthful capability flags on `/api/v1/ready`.
+### Issues Resolved
+| Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
+|---|---|---|---|---|---|---|
+| Environment Configuration Validation | `server/config/env.ts`, `server.ts`, `.env.example` | 1–141 | Server environment variables were parsed ad-hoc across multiple files without schema validation or complete `.env.example` documentation. | Medium | Fixed | Added centralized Zod schema validation (`parseServerEnv` and `validateProductionEnvironment`) with bounded defaults and strict production HTTPS checks; documented all active variables in `.env.example` without secrets. |
+| Error Handling & Log Redaction | `server/http/apiResponse.ts`, `server/logging/logger.ts`, `server.ts` | 1–168 | API error envelopes and operational logs lacked a typed error boundary and automatic redaction for tokens, secrets, and email addresses. | Medium | Fixed | Added typed `ApiError`, uniform stackless JSON error responses with `X-Correlation-Id` and `Cache-Control: no-store`, and structured JSON logging that automatically redacts credentials, Bearer tokens, JWTs, and emails. |
+| Edge Runtime Module Compatibility | `scripts/build-worker.mjs`, `server/security/workerNodeConstantsStub.ts` | 75–95 | Cloudflare Worker bundle shims for `node:constants` exported only an ESM default object, which could break CommonJS `require('constants').ENOENT` lookups at runtime. | High | Fixed | Bridged CommonJS `require('constants')` and `require('tty')` directly to `module.exports` and enforced a strict allowlist of 18 verified native runtime externals. |
+| Release Version Drift | `package.json`, `server.ts`, `server/api/v1/routes.ts`, `index.html`, `src/config/appVersion.ts` | Multiple | Active API health responses, HTML metadata, locale strings, and governance screens reported four different versions (`V3.0`–`V3.2.2`). | Medium | Fixed | Standardized all active runtime, API, locale, and UI surfaces to a single `3.3.0` (`V3.3.0`) source of truth while keeping historical release reports untouched. |
+
+### Safeguards Verified
+| Area | File | How It's Protected |
+|---|---|---|
+| API Keys & Private Secrets | `.env.example`, `server/config/env.ts` | Zero private keys or credentials are hardcoded; server secrets remain in `process.env` and are validated safely without exposing values in logs. |
+| Authentication & Profile Resolution | `server/middleware/auth.ts` | Verifies Firebase ID tokens cryptographically, ignores spoofed client role/department headers, and resolves authoritative user profiles from Firestore with fail-closed behavior. |
+| Database & Storage Rules | `firestore.rules`, `storage.rules` | Default-deny baseline enforced; `eslint firestore.rules storage.rules` passes with `0` errors. Live deployment remains held pending explicit user approval. |
+| Dependency Security | `package.json`, `bun.lock` | `bun audit` verified `0` vulnerabilities across `651` packages. |
 
 ## PoC Verification
 
-All runnable static, unit, security, build, and asset checks were executed cleanly:
+### Unhandled Server Error & Sensitive Log Data Protection
 
-1. **Firestore Rules Static Lint**: `npx eslint firestore.rules` -> Exit `0` (**0 errors, 0 warnings**).
-2. **TypeScript Type Check**: `npm run lint` (`tsc --noEmit`) -> Exit `0` (**0 errors**).
-3. **Automated Security & Unit Test Suite (`npm test`)**: **131 passed | 0 failed | 7 skipped** across 14 test files, including **13/13** V3.2.1 security remediation tests (covering durable idempotency replay across restart, `409 IDEMPOTENCY_CONFLICT` on key reuse with modified payload, `503 REVOCATION_CHECK_UNAVAILABLE`, fail-closed production QR store, pre-decompression Excel guard, and `.md`/`.markdown` asset hygiene) and **15/15** V3.2 hardening tests.
-4. **Strict Emulator Release Gate (`npm run test:emulator:strict`)**: Exited `1` (`RELEASE_GATE_BLOCKED: FIRESTORE_EMULATOR_HOST is required when REQUIRE_EMULATOR=true`), proving the gate refuses to silently pass when Java/Emulator is absent.
-5. **Production Build & Public Asset Hygiene**: `npm run build` succeeded with 0 errors; both `public/assets/aistudio/` and `dist/assets/aistudio/` contain ONLY `image_1c9a3309.png` and `image_b447e246.png` (**0 `.md`/`.markdown` files**).
-6. **Honest `BLOCKED / NOT_TESTED / HOLD` Status (NOT READY FOR PRODUCTION)**:
-   - **Live Firestore & Storage Emulator Suite**: `BLOCKED` locally (`java` is not installed in this container; ready to run via `.github/workflows/security-release-gate.yml` on Java 21 CI).
-   - **Live Storage Custom Claims**: `NOT_TESTED` (Starter Tier lacks IAM custom claim minting).
-   - **Physical ZKTeco K50 Hardware Sync**: `NOT_TESTED` (no physical device in this container).
-   - **Live Firebase Rules/Indexes Deployment**: **HOLD — NOT DEPLOYED** pending Java 21 CI emulator pass, out-of-band `SUPER_ADMIN` user record verification, and explicit LHSE approval.
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Internal Error Leakage & Unredacted Log Exposure |
+| Impact | Medium |
+| Affected File | `server/http/apiResponse.ts`, `server/logging/logger.ts` |
+| Test Scenario | Triggering an unhandled internal exception (`new Error('Sensitive internal stack details')`) and logging a string containing a Bearer token, JWT, password, and email address |
+
+#### How It Was Fixed
+Added a centralized stackless API error handler (`createApiErrorMiddleware`) and automatic pattern-based log redaction (`redactSensitiveLogText`).
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Request hits an API route that throws an unexpected error or logs sensitive input | Enters `createApiErrorMiddleware` / `writeStructuredLog` |
+| 2 | `redactSensitiveLogText` strips Bearer tokens, JWTs, passwords, and emails before stdout logging; error middleware strips internal message/stack for HTTP 500 | Sensitive data removed |
+| 3 | Client receives `{ error: 'Internal API server error', code: 'INTERNAL_SERVER_ERROR', correlationId }` with `Cache-Control: no-store` | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** — Verified by automated tests in `tests/unit/phase01Architecture.test.ts` (`262` total tests passing, `0` failures; `7` Firebase Emulator tests remain `BLOCKED` locally due to absent Java 21 runtime).

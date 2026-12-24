@@ -8,7 +8,47 @@ const outFile = path.resolve(rootDir, 'dist-worker/worker.mjs');
 const bodyParserShimPath = path.resolve(rootDir, 'server/security/workerBodyParserStub.ts');
 const rawBodyShimPath = path.resolve(rootDir, 'server/security/workerRawBody.ts');
 const iconvShimPath = path.resolve(rootDir, 'server/security/workerIconvLite.ts');
+const ttyShimPath = path.resolve(rootDir, 'server/security/workerNodeTtyStub.ts');
+const constantsShimPath = path.resolve(rootDir, 'server/security/workerNodeConstantsStub.ts');
 const emptyStubPath = path.resolve(rootDir, 'server/security/workerModuleStub.ts');
+
+// Verified native modules exposed directly by Cloudflare `workerd` under `nodejs_compat`
+// (compatibility_date >= 2026-01-01) when `no_bundle: true` is active.
+const WORKERD_NATIVE_EXTERNALS = new Set([
+  'cloudflare:node',
+  'node:assert',
+  'node:assert/strict',
+  'node:async_hooks',
+  'node:buffer',
+  'node:crypto',
+  'node:diagnostics_channel',
+  'node:dns',
+  'node:dns/promises',
+  'node:events',
+  'node:fs',
+  'node:fs/promises',
+  'node:http',
+  'node:https',
+  'node:net',
+  'node:os',
+  'node:path',
+  'node:path/posix',
+  'node:path/win32',
+  'node:process',
+  'node:querystring',
+  'node:stream',
+  'node:stream/consumers',
+  'node:stream/promises',
+  'node:stream/web',
+  'node:string_decoder',
+  'node:timers',
+  'node:timers/promises',
+  'node:tls',
+  'node:url',
+  'node:util',
+  'node:util/types',
+  'node:zlib'
+]);
 
 const nodeBuiltinSet = new Set(
   builtinModules.flatMap((m) => (m.startsWith('node:') ? [m, m.slice(5)] : [m, `node:${m}`]))
@@ -30,6 +70,28 @@ const cloudflareWorkerPlugin = {
 
     build.onResolve({ filter: /^iconv-lite(\/.*)?$/ }, () => ({
       path: iconvShimPath
+    }));
+
+    // Replace Node-only modules not natively built into workerd on 2026-01-01 (`node:tty`, `node:constants`)
+    // so `wrangler deploy` with `no_bundle: true` never throws Error 10021 ("No such module").
+    // Bridge CJS `require('constants')` / `require('tty')` via module.exports = default so
+    // callers like `graceful-fs` (`require('constants').ENOENT`) work identically to Node.js.
+    build.onResolve({ filter: /^(node:)?tty$/ }, (args) =>
+      args.kind === 'require-call'
+        ? { path: ttyShimPath, namespace: 'lhse-cjs-default-shim' }
+        : { path: ttyShimPath }
+    );
+
+    build.onResolve({ filter: /^(node:)?constants$/ }, (args) =>
+      args.kind === 'require-call'
+        ? { path: constantsShimPath, namespace: 'lhse-cjs-default-shim' }
+        : { path: constantsShimPath }
+    );
+
+    build.onLoad({ filter: /.*/, namespace: 'lhse-cjs-default-shim' }, (args) => ({
+      contents: `import __shim from ${JSON.stringify(args.path)}; module.exports = __shim;`,
+      loader: 'js',
+      resolveDir: rootDir
     }));
 
     // Stub unused optional Node-only modules (unzipper optional S3 reader, dev vite, dotenv, firebase-admin, debug optional supports-color)
@@ -99,11 +161,11 @@ if (leakedInputs.length > 0) {
 const metaOutputs = Object.values(buildResult.metafile.outputs);
 const externalImports = metaOutputs.flatMap((o) => o.imports.filter((imp) => imp.external));
 const invalidExternals = externalImports.filter(
-  (imp) => !imp.path.startsWith('node:') && !imp.path.startsWith('cloudflare:')
+  (imp) => !WORKERD_NATIVE_EXTERNALS.has(imp.path)
 );
 if (invalidExternals.length > 0) {
   throw new Error(
-    `WORKER_BUILD_ERROR: Unbundled external imports found in Worker bundle: ${invalidExternals.map((i) => i.path).join(', ')}`
+    `WORKER_BUILD_ERROR: Unsupported Cloudflare workerd external imports found in Worker bundle: ${[...new Set(invalidExternals.map((i) => i.path))].join(', ')}`
   );
 }
 
@@ -112,11 +174,13 @@ const forbiddenMarkers = [
   'require_streams',
   'iconv-lite/lib/index',
   'node_modules/raw-body',
-  'node_modules/body-parser'
+  'node_modules/body-parser',
+  '"node:tty"',
+  '"node:constants"'
 ];
 for (const marker of forbiddenMarkers) {
   if (builtCode.includes(marker)) {
-    throw new Error(`WORKER_BUILD_ERROR: Forbidden legacy stream dependency "${marker}" leaked into dist-worker/worker.mjs`);
+    throw new Error(`WORKER_BUILD_ERROR: Forbidden legacy/unsupported dependency "${marker}" leaked into dist-worker/worker.mjs`);
   }
 }
 

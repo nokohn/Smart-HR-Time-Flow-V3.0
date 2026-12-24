@@ -8,6 +8,8 @@ import type { Request, Response } from 'express';
 import iconvShim from '../../server/security/workerIconvLite.ts';
 import getRawBody from '../../server/security/workerRawBody.ts';
 import bodyParserShim from '../../server/security/workerBodyParserStub.ts';
+import ttyShim from '../../server/security/workerNodeTtyStub.ts';
+import constantsShim from '../../server/security/workerNodeConstantsStub.ts';
 
 function collectStreamToString(stream: Readable): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -37,6 +39,10 @@ describe('Cloudflare Workers esbuild bundle & Node stream polyfills', () => {
     expect(code).not.toContain('raw-body');
     expect(code).not.toContain('body-parser');
     expect(code).not.toContain('supports-color');
+    expect(code).not.toContain('"node:tty"');
+    expect(code).not.toContain("'node:tty'");
+    expect(code).not.toContain('"node:constants"');
+    expect(code).not.toContain("'node:constants'");
     expect(code).toContain('cloudflare:node');
 
     const wranglerCfg = fs.readFileSync(path.resolve(rootDir, 'wrangler.jsonc'), 'utf8');
@@ -111,5 +117,17 @@ describe('Cloudflare Workers esbuild bundle & Node stream polyfills', () => {
     );
     expect(formRes.err).toBeUndefined();
     expect(formRes.body).toEqual({ dept: 'HR', action: 'sync' });
+  });
+
+  it('provides Workers-safe node:tty and node:constants shims with direct POSIX constants and non-TTY streams', () => {
+    expect(ttyShim.isatty()).toBe(false);
+    const rs = new ttyShim.ReadStream();
+    const ws = new ttyShim.WriteStream();
+    expect(rs.isTTY).toBe(false);
+    expect(ws.isTTY).toBe(false);
+    expect(ws.hasColors()).toBe(false);
+
+    expect(typeof constantsShim.O_RDONLY).toBe('number');
+    expect(typeof constantsShim.ENOENT).toBe('number');
   });
 });

@@ -22,6 +22,7 @@ import {
   Tabs
 } from '../../components/ui';
 import { SmartNoticeAudioSettingsPanel } from '../../components/ui/SmartNoticeAudioSettingsPanel';
+import { APP_VERSION_LABEL } from '../../config/appVersion';
 import { CARD_GRID_TONES } from '../../config/moduleIcons';
 import { useToast } from '../../hooks/useToast';
 import {
@@ -106,10 +107,10 @@ export const SystemSettingsModule: React.FC<{
   const [notifRetentionDays, setNotifRetentionDays] = React.useState(() => getSetting('notif_retention_days', '90'));
   const [notifDigestMode, setNotifDigestMode] = React.useState(() => getSetting('notif_digest_mode', 'REALTIME'));
   const [notifBannerLo, setNotifBannerLo] = React.useState(() =>
-    getSetting('notif_banner_lo', 'ລະບົບບໍລິຫານບຸກຄະລາກອນ ແລະ ເວລາເຮັດວຽກ LHSE V3.1')
+    getSetting('notif_banner_lo', `ລະບົບບໍລິຫານບຸກຄະລາກອນ ແລະ ເວລາເຮັດວຽກ LHSE ${APP_VERSION_LABEL}`)
   );
   const [notifBannerEn, setNotifBannerEn] = React.useState(() =>
-    getSetting('notif_banner_en', 'LHSE Smart-HR-Time Flow V3.1 Enterprise Platform')
+    getSetting('notif_banner_en', `LHSE Smart-HR-Time Flow ${APP_VERSION_LABEL} Enterprise Platform`)
   );
   const [kpiMilestoneAlertsEnabled, setKpiMilestoneAlertsEnabled] = React.useState(
     () => getSetting('kpi_milestone_alerts_enabled', 'true') !== 'false'
@@ -146,8 +147,8 @@ export const SystemSettingsModule: React.FC<{
     setQrDefaultTtl(getSetting('qr_default_ttl_minutes', '5'));
     setNotifRetentionDays(getSetting('notif_retention_days', '90'));
     setNotifDigestMode(getSetting('notif_digest_mode', 'REALTIME'));
-    setNotifBannerLo(getSetting('notif_banner_lo', 'ລະບົບບໍລິຫານບຸກຄະລາກອນ ແລະ ເວລາເຮັດວຽກ LHSE V3.1'));
-    setNotifBannerEn(getSetting('notif_banner_en', 'LHSE Smart-HR-Time Flow V3.1 Enterprise Platform'));
+    setNotifBannerLo(getSetting('notif_banner_lo', `ລະບົບບໍລິຫານບຸກຄະລາກອນ ແລະ ເວລາເຮັດວຽກ LHSE ${APP_VERSION_LABEL}`));
+    setNotifBannerEn(getSetting('notif_banner_en', `LHSE Smart-HR-Time Flow ${APP_VERSION_LABEL} Enterprise Platform`));
     setKpiMilestoneAlertsEnabled(getSetting('kpi_milestone_alerts_enabled', 'true') !== 'false');
     setKpiMilestoneAlertDays(getSetting('kpi_milestone_alert_days', '3'));
   }, [getSetting]);
@@ -314,7 +315,11 @@ export const SystemSettingsModule: React.FC<{
           <div className="px-3 py-1.5 rounded-md bg-white/95 dark:bg-slate-900/95 border border-white/40 dark:border-slate-700 shadow-xs">
             <StatusBadge
               status="ENFORCED"
-              label={isLo ? 'Smart-HR-Time Flow V3.1 · ບໍ່ມີ OT' : 'Smart-HR-Time Flow V3.1 · No-OT'}
+              label={
+                isLo
+                  ? `Smart-HR-Time Flow ${APP_VERSION_LABEL} · ບໍ່ມີ OT`
+                  : `Smart-HR-Time Flow ${APP_VERSION_LABEL} · No-OT`
+              }
             />
           </div>
         }
@@ -694,7 +699,7 @@ export const SystemSettingsModule: React.FC<{
               <div>
                 <div className="text-slate-500 dark:text-slate-400">{isLo ? 'ລຸ້ນລະບົບ' : 'Platform Version'}</div>
                 <div className="font-mono-tabular font-bold text-slate-900 dark:text-white mt-0.5">
-                  Smart-HR-Time Flow V3.1
+                  Smart-HR-Time Flow {APP_VERSION_LABEL}
                 </div>
               </div>
               <div>

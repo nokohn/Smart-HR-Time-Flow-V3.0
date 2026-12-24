@@ -1,7 +1,7 @@
 {
   "app": {
     "name": "Smart-HR-Time Flow",
-    "edition": "3.1 Enterprise Edition",
+    "edition": "3.3.0 Enterprise Edition",
     "orgName": "Lao State Enterprise Holding (LHSE)",
     "orgShort": "LHSE",
     "timezone": "Asia/Vientiane",
@@ -9,7 +9,7 @@
   },
   "auth": {
     "signInTitle": "Enterprise System Sign In",
-    "signInSubtitle": "Smart-HR-Time Flow V3.1 for Lao State Enterprise Holding (LHSE)",
+    "signInSubtitle": "Smart-HR-Time Flow V3.3.0 for Lao State Enterprise Holding (LHSE)",
     "signInGoogle": "Sign in with Google",
     "signingIn": "Verifying credentials...",
     "signOut": "Sign out",

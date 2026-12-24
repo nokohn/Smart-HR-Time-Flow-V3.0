@@ -6,47 +6,34 @@ import express from 'express';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { apiV1Router } from './server/api/v1/routes.ts';
+import {
+  APP_VERSION_LABEL,
+  normalizeOrigin,
+  parseServerEnv,
+  resolvePrimaryAppOrigin,
+  resolveTrustProxyHops,
+  validateProductionEnvironment
+} from './server/config/env.ts';
+import { createApiErrorMiddleware, createApiNotFoundMiddleware, sendApiError } from './server/http/apiResponse.ts';
+import { createApiRequestLoggerMiddleware, logError, logInfo, logWarn } from './server/logging/logger.ts';
 import { createWorkerSafeRateLimitStore } from './server/security/lazyRateLimitStore.ts';
 import { recordSecurityEvent } from './server/security/securityAuditTrail.ts';
 
-const PORT = (() => {
-  const parsed = Number(process.env.PORT);
-  return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 3000;
-})();
-
-function normalizeOrigin(raw: string | undefined): string | null {
-  if (!raw) return null;
-  try {
-    const u = new URL(raw.trim());
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
-    return u.origin;
-  } catch {
-    return null;
-  }
-}
-
-export function resolveTrustProxyHops(): number {
-  const raw = Number(process.env.TRUST_PROXY_HOPS ?? '0');
-  if (!Number.isInteger(raw)) return 0;
-  return Math.max(0, Math.min(5, raw));
-}
-
-function resolvePrimaryAppOrigin(): string | null {
-  return normalizeOrigin(process.env.APP_URL) || normalizeOrigin(process.env.RENDER_EXTERNAL_URL);
-}
+export { resolveTrustProxyHops };
 
 export function buildAllowedCorsOrigins(isProduction: boolean): Set<string> {
   const allowed = new Set<string>();
+  const env = parseServerEnv();
   const appOrigin = resolvePrimaryAppOrigin();
   if (appOrigin && (!isProduction || appOrigin.startsWith('https://'))) {
     allowed.add(appOrigin);
   }
 
-  const extra = (process.env.ALLOWED_CORS_ORIGINS || '')
-    .split(',')
-    .map((s) => normalizeOrigin(s))
-    .filter((s): s is string => typeof s === 'string' && (!isProduction || s.startsWith('https://')));
-  for (const origin of extra) allowed.add(origin);
+  for (const origin of env.ALLOWED_CORS_ORIGINS) {
+    if (!isProduction || origin.startsWith('https://')) {
+      allowed.add(origin);
+    }
+  }
 
   if (!isProduction) {
     allowed.add('http://localhost:3000');
@@ -211,7 +198,11 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
         correlationId: (req as express.Request & { correlationId?: string }).correlationId,
         detail: `Rejected disallowed CORS origin on ${req.method} ${req.path}`
       });
-      res.status(403).json({ error: 'CORS origin not allowed', code: 'CORS_ORIGIN_DENIED' });
+      sendApiError(req, res, {
+        status: 403,
+        code: 'CORS_ORIGIN_DENIED',
+        error: 'CORS origin not allowed'
+      });
       return;
     }
 
@@ -221,6 +212,9 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
     }
     next();
   });
+
+  // Structured operational HTTP telemetry for /api/* requests (zero PII/tokens logged)
+  app.use('/api', createApiRequestLoggerMiddleware());
 
   // Rate limiting on /api endpoints
   if (!options?.disableRateLimit) {
@@ -245,33 +239,10 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
   app.use('/api/v1', apiV1Router);
 
   // Explicit JSON 404 for unknown /api/* paths (never fall through to SPA index.html)
-  app.use('/api', (req, res) => {
-    const correlationId = (req as express.Request & { correlationId?: string }).correlationId;
-    res.status(404).json({
-      error: 'API endpoint not found',
-      code: 'NOT_FOUND',
-      correlationId
-    });
-  });
+  app.use('/api', createApiNotFoundMiddleware());
 
-  app.use('/api', (err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    const errObj = err as { status?: number; statusCode?: number; type?: string };
-    const rawStatus = typeof errObj?.status === 'number' ? errObj.status : errObj?.statusCode;
-    const status = typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
-    const message =
-      errObj?.type === 'entity.too.large'
-        ? 'Request payload exceeds allowed size limit'
-        : errObj?.type === 'entity.parse.failed'
-        ? 'Malformed JSON payload'
-        : status >= 500
-        ? 'Internal API server error'
-        : 'API request error';
-    res.status(status).json({
-      error: message,
-      code: status >= 500 ? 'INTERNAL_SERVER_ERROR' : 'API_REQUEST_ERROR',
-      correlationId: (req as express.Request & { correlationId?: string }).correlationId
-    });
-  });
+  // Centralized stackless JSON error contract for /api/*
+  app.use('/api', createApiErrorMiddleware());
 
   return app;
 }
@@ -279,18 +250,22 @@ export function createEnterpriseApp(options?: { isProduction?: boolean; disableR
 async function startServer() {
   const dotenvSpecifier = 'dotenv/config';
   await import(dotenvSpecifier);
-  const isProduction = process.env.NODE_ENV === 'production';
+  const validatedEnv = parseServerEnv();
+  const isProduction = validatedEnv.NODE_ENV === 'production';
   if (isProduction) {
-    const appOrigin = resolvePrimaryAppOrigin();
-    if (!appOrigin || !appOrigin.startsWith('https://')) {
-      throw new Error('PRODUCTION_CONFIG_ERROR: APP_URL must be configured as an exact HTTPS origin in production');
+    const prodCheck = validateProductionEnvironment();
+    for (const warning of prodCheck.warnings) {
+      logWarn('SERVER_ENV_WARNING', warning);
+    }
+    if (!prodCheck.valid) {
+      throw new Error(`PRODUCTION_CONFIG_ERROR: ${prodCheck.errors.join('; ')}`);
     }
   }
   const app = createEnterpriseApp({ isProduction });
   const httpServer = http.createServer(app);
 
   if (!isProduction) {
-    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    const hmrDisabled = validatedEnv.DISABLE_HMR === true;
     const viteSpecifier = 'vite';
     const { createServer: createViteServer } = (await import(viteSpecifier)) as typeof import('vite');
     const vite = await createViteServer({
@@ -312,12 +287,15 @@ async function startServer() {
     });
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Smart-HR-Time Flow V3.2.2 listening on http://0.0.0.0:${PORT} (env=${isProduction ? 'production' : 'development'})`);
+  httpServer.listen(validatedEnv.PORT, '0.0.0.0', () => {
+    logInfo(
+      'SERVER_STARTED',
+      `Smart-HR-Time Flow ${APP_VERSION_LABEL} listening on http://0.0.0.0:${validatedEnv.PORT} (env=${isProduction ? 'production' : 'development'})`
+    );
   });
 
   const shutdown = (signal: string) => {
-    console.log(`Received ${signal}; shutting down Smart-HR-Time Flow V3.2.2 gracefully...`);
+    logInfo('SERVER_SHUTDOWN', `Received ${signal}; shutting down Smart-HR-Time Flow ${APP_VERSION_LABEL} gracefully...`);
     httpServer.close(() => process.exit(0));
     setTimeout(() => process.exit(1), 5000).unref();
   };
@@ -334,7 +312,7 @@ const isMainEntry =
 
 if (isMainEntry) {
   startServer().catch((err) => {
-    console.error('Failed to start server:', err);
+    logError('SERVER_START_FAILED', err instanceof Error ? err.message : String(err));
     process.exit(1);
   });
 }

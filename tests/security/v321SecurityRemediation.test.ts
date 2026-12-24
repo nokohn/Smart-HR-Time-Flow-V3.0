@@ -693,15 +693,15 @@ describe('Smart-HR-Time Flow V3.2.1 — Security Integrity & Release Gate Remedi
   // V321-011: Honest /ready Capabilities & Clean Public Assets
   // =========================================================================
   describe('V321-011: Honest Readiness Reporting & Public Asset Hygiene', () => {
-    it('reports version 3.2.2 and honest capabilities without leaking secrets on /api/v1/ready', async () => {
+    it('reports version 3.3.0 and honest capabilities without leaking secrets on /api/v1/ready', async () => {
       const app = await startTestApp();
       try {
         const health = await reqJson(app.baseUrl, 'GET', '/api/v1/health');
         expect(health.status).toBe(200);
-        expect(health.body.version).toBe('3.2.2');
+        expect(health.body.version).toBe('3.3.0');
 
         const ready = await reqJson(app.baseUrl, 'GET', '/api/v1/ready');
-        expect(ready.body.version).toBe('3.2.2');
+        expect(ready.body.version).toBe('3.3.0');
         expect(ready.body.checks.storageCustomClaims).toBe('NOT_CONFIGURED_STARTER_TIER');
         expect(ready.body.checks.namedDatabaseConfigured).toBe(true);
         expect(['ENABLED', 'DISABLED_STARTER_TIER']).toContain(ready.body.checks.tokenRevocationCheck);

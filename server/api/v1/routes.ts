@@ -77,6 +77,7 @@ import {
   verifyStepUpChallenge
 } from '../../security/authLoginGuard.ts';
 import { createWorkerSafeRateLimitStore } from '../../security/lazyRateLimitStore.ts';
+import { APP_VERSION } from '../../config/env.ts';
 
 export const apiV1Router = express.Router();
 
@@ -152,7 +153,7 @@ apiV1Router.get('/health', (_req: Request, res: Response) => {
   res.json({
     status: 'OK',
     service: 'smart-hr-time-flow-api',
-    version: '3.2.2',
+    version: APP_VERSION,
     timezone: 'Asia/Vientiane',
     noOvertimePolicy: true,
     timestampUtc: new Date().toISOString()
@@ -174,7 +175,7 @@ apiV1Router.get('/ready', (_req: Request, res: Response) => {
   const ready = firebaseReady && qrSecretReady && appUrlHttpsReady && chainStatus.valid;
   res.status(ready ? 200 : 503).json({
     status: ready ? 'READY' : 'DEGRADED',
-    version: '3.2.2',
+    version: APP_VERSION,
     configLevelOnly: true,
     checks: {
       firebaseConfig: firebaseReady ? 'OK' : 'MISSING',

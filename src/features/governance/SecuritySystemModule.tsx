@@ -1,5 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { APP_VERSION_LABEL } from '../../config/appVersion';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -780,8 +781,8 @@ export const SecuritySystemModule: React.FC<{
         title={t('modules.security-system')}
         subtitle={
           isLo
-            ? 'ສູນຄວບຄຸມຄວາມປອດໄພ V3.1, ຕິດຕາມເຫດການປະຕິເສດສິດ, ຈັດການ MFA/Token ແລະ ນະໂຍບາຍຄວາມປອດໄພອົງກອນ'
-            : 'V3.1 Security Posture, Live Threat & Denial Feed, Account Hardening & Policy Controls'
+            ? `ສູນຄວບຄຸມຄວາມປອດໄພ ${APP_VERSION_LABEL}, ຕິດຕາມເຫດການປະຕິເສດສິດ, ຈັດການ MFA/Token ແລະ ນະໂຍບາຍຄວາມປອດໄພອົງກອນ`
+            : `${APP_VERSION_LABEL} Security Posture, Live Threat & Denial Feed, Account Hardening & Policy Controls`
         }
         rightContent={
           <div className="flex flex-wrap items-center gap-2">
@@ -811,7 +812,7 @@ export const SecuritySystemModule: React.FC<{
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          title={isLo ? 'ມາດຕະການປ້ອງກັນ V3.1' : 'Active V3.1 Guards'}
+          title={isLo ? `ມາດຕະການປ້ອງກັນ ${APP_VERSION_LABEL}` : `Active ${APP_VERSION_LABEL} Guards`}
           value={`${V31_SECURITY_CONTROLS.length} / ${V31_SECURITY_CONTROLS.length}`}
           subtitle={isLo ? 'ບັງຄັບໃຊ້ຄົບທຸກຊັ້ນຄວາມປອດໄພ' : 'All enterprise controls enforced'}
           tone="success"
@@ -865,8 +866,8 @@ export const SecuritySystemModule: React.FC<{
           {
             id: 'posture',
             label: isLo
-              ? `ສະຖານະການປ້ອງກັນ V3.2.2 (${V31_SECURITY_CONTROLS.length})`
-              : `V3.2.2 Security Posture (${V31_SECURITY_CONTROLS.length})`
+              ? `ສະຖານະການປ້ອງກັນ ${APP_VERSION_LABEL} (${V31_SECURITY_CONTROLS.length})`
+              : `${APP_VERSION_LABEL} Security Posture (${V31_SECURITY_CONTROLS.length})`
           },
           { id: 'events', label: isLo ? `ເຫດການຄວາມປອດໄພ (${combinedEvents.length})` : `Security Events (${combinedEvents.length})` },
           { id: 'reconcile', label: isLo ? 'ກວດສອບ ID ລົງເວລາ & Pre-Migration' : 'Attendance ID Reconciliation' },

@@ -612,10 +612,10 @@ describe('Smart-HR-Time Flow V3.2.0 — Security Hardening Regression Suite (V32
         expect(getBadOrigin.body.code).toBe('CORS_ORIGIN_DENIED');
         expect(getBadOrigin.headers['cache-control']).toBe('no-store');
 
-        // /api/v1/health reports version 3.2.2 with Cache-Control: no-store
+        // /api/v1/health reports version 3.3.0 with Cache-Control: no-store
         const health = await reqJson(app.baseUrl, 'GET', '/api/v1/health');
         expect(health.status).toBe(200);
-        expect(health.body.version).toBe('3.2.2');
+        expect(health.body.version).toBe('3.3.0');
         expect(health.headers['cache-control']).toBe('no-store');
       } finally {
         await app.close();
