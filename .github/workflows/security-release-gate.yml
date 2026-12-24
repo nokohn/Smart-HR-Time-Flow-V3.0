@@ -1,4 +1,4 @@
-name: LHSE V3.2.1 Security Release Gate
+name: LHSE V3.3 Security Release Gate
 
 on:
   push:
@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main, staging]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-release-gate-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   security-release-gate:
@@ -40,8 +47,8 @@ jobs:
       - name: Static TypeScript Check
         run: npm run lint
 
-      - name: Firestore Security Rules ESLint Gate
-        run: npx eslint firestore.rules
+      - name: Firestore & Storage Security Rules ESLint Gate
+        run: npm run lint:rules
 
       - name: Unit & API Security Test Suite
         run: npm test

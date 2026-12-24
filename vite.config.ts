@@ -25,6 +25,15 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          // Security hygiene: never ship internal markdown audit/prompt documents in public Hosting output.
+          const distAiStudioAssets = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(distAiStudioAssets)) {
+            for (const entry of fs.readdirSync(distAiStudioAssets)) {
+              if (/\.(md|markdown)$/i.test(entry)) {
+                fs.rmSync(path.resolve(distAiStudioAssets, entry), {force: true});
+              }
+            }
+          }
         },
       },
     ],

@@ -4,6 +4,7 @@ dist/
 dist-worker/
 coverage/
 backups/
+*.zip
 .DS_Store
 *.log
 .env*

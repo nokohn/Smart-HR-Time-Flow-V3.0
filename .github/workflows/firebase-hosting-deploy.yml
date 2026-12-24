@@ -1,25 +1,178 @@
-name: Deploy to Firebase Hosting (Optional)
+name: LHSE Firebase Hosting Release (Staging / Production)
 
 on:
   workflow_dispatch:
+    inputs:
+      deployment_target:
+        description: 'Select the deployment environment'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      production_confirmation:
+        description: 'For Production only, enter exactly DEPLOY-PRODUCTION. Leave blank for Staging.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firebase-hosting-${{ inputs.deployment_target }}
+  cancel-in-progress: false
 
 jobs:
-  build_and_deploy:
+  release-preflight:
+    name: Release safety preflight
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate deployment target and production confirmation
+        shell: bash
+        env:
+          TARGET: ${{ inputs.deployment_target }}
+          PRODUCTION_CONFIRMATION: ${{ inputs.production_confirmation }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" != "staging" && "$TARGET" != "production" ]]; then
+            echo "Invalid deployment target."
+            exit 1
+          fi
+          if [[ "$TARGET" == "production" && "$PRODUCTION_CONFIRMATION" != "DEPLOY-PRODUCTION" ]]; then
+            echo "Production deployment blocked: explicit confirmation is missing."
+            exit 1
+          fi
+          if [[ "$TARGET" == "staging" && -n "$PRODUCTION_CONFIRMATION" ]]; then
+            echo "Do not provide production confirmation for a Staging release."
+            exit 1
+          fi
+
+  verify-release-gate:
+    name: Pre-deploy Security, Rules, Test & Build Gate
+    needs: release-preflight
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '22'
 
-      - name: Install dependencies
-        run: npm install --include=dev --legacy-peer-deps
+      - name: Setup Java 21 (Required for Firebase Local Emulator Suite)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
-      - name: Build production bundle
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Firebase CLI (pinned)
+        run: npm install -g firebase-tools@15.39.0
+
+      - name: Static TypeScript Check
+        run: npm run lint
+
+      - name: Firestore & Storage Security Rules ESLint Gate
+        run: npm run lint:rules
+
+      - name: Unit & API Security Test Suite
+        run: npm test
+
+      - name: Strict Firestore & Storage Rules Emulator Suite (MUST NOT SKIP)
+        run: firebase emulators:exec --config firebase.emulator.json --project demo-lhse-rules --only firestore,storage "npm run test:emulator:strict"
+
+      - name: Production Build & Public Asset Hygiene Check
+        run: |
+          npm run build
+          if find dist/assets/aistudio -type f \( -name '*.md' -o -name '*.markdown' \) 2>/dev/null | grep -q .; then
+            echo "RELEASE_GATE_FAILED: Internal markdown files detected in dist/assets/aistudio"
+            exit 1
+          fi
+
+  deploy-staging:
+    name: Deploy Firebase Hosting Preview (Staging)
+    needs: [release-preflight, verify-release-gate]
+    if: ${{ inputs.deployment_target == 'staging' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build application
         run: npm run build
+
+      - name: Verify public asset hygiene before Staging deploy
+        run: |
+          if find dist/assets/aistudio -type f \( -name '*.md' -o -name '*.markdown' \) 2>/dev/null | grep -q .; then
+            echo "RELEASE_GATE_FAILED: Internal markdown files detected in dist/assets/aistudio"
+            exit 1
+          fi
+
+      - name: Deploy to Firebase Hosting staging preview channel
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_ALGEBRAIC_LAMBDA_2SZP9 }}
+          channelId: staging
+          expires: 7d
+          projectId: algebraic-lambda-2szp9
+
+  deploy-production:
+    name: Deploy Firebase Hosting Live (Production)
+    needs: [release-preflight, verify-release-gate]
+    if: ${{ inputs.deployment_target == 'production' && inputs.production_confirmation == 'DEPLOY-PRODUCTION' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build application
+        run: npm run build
+
+      - name: Verify public asset hygiene before Production deploy
+        run: |
+          if find dist/assets/aistudio -type f \( -name '*.md' -o -name '*.markdown' \) 2>/dev/null | grep -q .; then
+            echo "RELEASE_GATE_FAILED: Internal markdown files detected in dist/assets/aistudio"
+            exit 1
+          fi
 
       - name: Deploy to Firebase Hosting live channel
         uses: FirebaseExtended/action-hosting-deploy@v0
