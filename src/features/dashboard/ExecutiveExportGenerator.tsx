@@ -12,6 +12,7 @@ import { formatCurrencyLak, translateRole } from '../../utils/laoLabels';
 import type { DepartmentBudgetTrackingResult, BudgetTrackingStatus } from '../../utils/budgetTracking';
 import type { KpiScorecardsResult, KpiScoreStatus } from '../../utils/kpiScorecards';
 import type { DepartmentalKpiTrendResult } from '../../utils/kpiTrends';
+import { ROLE_ACTION_MATRIX } from '../../types/rbac';
 import type { LanguageCode, UserProfile } from '../../types/enterprise';
 
 export interface ExecutiveExportDataset {
@@ -147,7 +148,10 @@ export const ExecutiveExportActions: React.FC<{
     };
   }, [menuOpen]);
 
+  const canExport = ROLE_ACTION_MATRIX[profile.roleTemplate]?.includes('EXPORT') ?? false;
+
   const handleExportCsv = async () => {
+    if (!canExport) return;
     setMenuOpen(false);
     const csv = buildExecutiveSummaryCsvExport({ dataset, profile, lang });
     exportRowsToCsv(csv.filename, csv.headers, csv.rows);
@@ -195,7 +199,7 @@ export const ExecutiveExportActions: React.FC<{
   };
 
   const handleExportExcel = async () => {
-    if (exportingExcel) return;
+    if (!canExport || exportingExcel) return;
     setExportingExcel(true);
     try {
       const nowIso = new Date().toISOString();
@@ -332,6 +336,10 @@ export const ExecutiveExportActions: React.FC<{
       setExportingExcel(false);
     }
   };
+
+  if (!canExport) {
+    return null;
+  }
 
   return (
     <div ref={containerRef} className="relative inline-flex items-center">

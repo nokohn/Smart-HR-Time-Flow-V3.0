@@ -529,11 +529,14 @@ export const AccessPermissionsModule: React.FC<AccessPermissionsModuleProps> = (
     let syncedAccount = false;
     if (linked && syncLinkedUser && isSuperAdmin && !(isSelfSuperSession && roleTemplate !== 'SUPER_ADMIN')) {
       const targetDept = emp.departmentId && emp.departmentId !== 'UNASSIGNED' ? emp.departmentId : linked.departmentId;
+      const sanitizedScopes = (departmentScopes.includes('ALL') ? [targetDept] : departmentScopes)
+        .filter((s) => Boolean(s) && s !== 'ALL' && s !== '*' && s !== 'UNASSIGNED')
+        .slice(0, 32);
       await updateScopedDoc('users', linked.uid, {
         departmentId: targetDept,
         category: accessTier,
         roleTemplate,
-        departmentScopes: departmentScopes.includes('ALL') ? [targetDept] : departmentScopes,
+        departmentScopes: targetDept === 'UNASSIGNED' ? [] : sanitizedScopes,
         allowedModules: allowedModules.length > 0 ? allowedModules : ROLE_MODULE_MATRIX[roleTemplate],
         canViewSensitive,
         updatedAt: now,

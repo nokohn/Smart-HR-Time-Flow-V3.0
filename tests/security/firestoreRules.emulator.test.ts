@@ -193,6 +193,69 @@ describe('Firestore & Storage Security Rules — Real @firebase/rules-unit-testi
     );
   });
 
+  itWithEmulator('V33-P02-001: rejects malformed roles, wildcard/ALL scopes, invalid tokenVersion, and privileged UNASSIGNED assignment', async () => {
+    await testEnv!.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', 'uid-super-p02'), {
+        uid: 'uid-super-p02',
+        email: 'super.p02@lhse.la',
+        organizationId: 'LHSE',
+        departmentId: 'BOD',
+        category: 'ADMIN',
+        roleTemplate: 'SUPER_ADMIN',
+        status: 'ACTIVE',
+        tokenVersion: 1,
+        createdAt: '2026-12-24T00:00:00.000Z',
+        version: 1,
+        departmentScopes: ['ADM-FIN', 'B-PLAN', 'FLY-ASH', 'DEV', 'AUDIT', 'BOD'],
+        allowedModules: ['hub', 'dashboard'],
+        canViewSensitive: true
+      });
+    });
+
+    const adminDb = testEnv!
+      .authenticatedContext('uid-super-p02', { email: 'super.p02@lhse.la', email_verified: true })
+      .firestore();
+    const profileRef = doc(adminDb, 'users', 'uid-super-p02');
+
+    await assertFails(updateDoc(profileRef, { roleTemplate: 'ROOT', version: 2 }));
+    await assertFails(updateDoc(profileRef, { departmentId: '../BOD', version: 2 }));
+    await assertFails(updateDoc(profileRef, { departmentId: 'ALL', version: 2 }));
+    await assertFails(updateDoc(profileRef, { departmentId: 'UNASSIGNED', version: 2 }));
+    await assertFails(updateDoc(profileRef, { tokenVersion: 0, version: 2 }));
+    await assertFails(updateDoc(profileRef, { departmentScopes: ['*'], version: 2 }));
+    await assertFails(updateDoc(profileRef, { departmentScopes: ['ALL'], version: 2 }));
+    await assertFails(updateDoc(profileRef, { departmentScopes: ['UNASSIGNED'], version: 2 }));
+  });
+
+  itWithEmulator('V33-P02-002: allows valid UNASSIGNED EMPLOYEE_USER with empty departmentScopes to update own displayName only', async () => {
+    await testEnv!.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', 'uid-unassigned-emp'), {
+        uid: 'uid-unassigned-emp',
+        email: 'new.staff@lhse.la',
+        organizationId: 'LHSE',
+        departmentId: 'UNASSIGNED',
+        category: 'USER',
+        roleTemplate: 'EMPLOYEE_USER',
+        status: 'ACTIVE',
+        tokenVersion: 1,
+        createdAt: '2026-12-24T00:00:00.000Z',
+        version: 1,
+        departmentScopes: [],
+        allowedModules: ['hub', 'portal'],
+        canViewSensitive: false
+      });
+    });
+
+    const empDb = testEnv!
+      .authenticatedContext('uid-unassigned-emp', { email: 'new.staff@lhse.la', email_verified: true })
+      .firestore();
+    const selfRef = doc(empDb, 'users', 'uid-unassigned-emp');
+
+    await assertSucceeds(updateDoc(selfRef, { displayName: 'New LHSE Staff', updatedAt: '2026-12-24T00:05:00.000Z' }));
+    await assertFails(updateDoc(selfRef, { roleTemplate: 'HR_ADMIN', updatedAt: '2026-12-24T00:06:00.000Z' }));
+    await assertFails(updateDoc(selfRef, { departmentId: 'ADM-FIN', updatedAt: '2026-12-24T00:07:00.000Z' }));
+  });
+
   itWithEmulator('V321-002: enforces coupled getAfter() leave_requests + leave_balances atomic approval & blocks standalone approval', async () => {
     await testEnv!.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();

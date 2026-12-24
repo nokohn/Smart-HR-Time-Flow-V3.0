@@ -182,6 +182,22 @@ export function evaluateWorkflowTransition(input: WorkflowTransitionInput): Work
     return deny('ACCOUNT_INACTIVE', 'Account is not active');
   }
 
+  // 2b. V3.3 Phase 04 (V33-P04-001): AUDITOR is strictly read-only (VIEW + EXPORT only) and cannot mutate workflows
+  if (input.actor.roleTemplate === 'AUDITOR') {
+    return deny(
+      'AUDITOR_READ_ONLY',
+      'AUDITOR role is strictly read-only and cannot perform workflow transitions or mutations'
+    );
+  }
+
+  // 2c. V3.3 Phase 04 (V33-P04-001): UNASSIGNED accounts cannot submit or mutate departmental workflows
+  if (input.actor.departmentId === 'UNASSIGNED') {
+    return deny(
+      'UNASSIGNED_WORKFLOW_BLOCKED',
+      'UNASSIGNED accounts cannot initiate or modify departmental workflows until assigned by HR/Admin'
+    );
+  }
+
   // 3. Terminal state lock (no modifying completed/archived/closed/locked/paid/cancelled records except ARCHIVE from COMPLETED/CLOSED/REJECTED/CANCELLED)
   if (TERMINAL_STATUSES.has(input.currentStatus)) {
     const canArchiveCompleted =

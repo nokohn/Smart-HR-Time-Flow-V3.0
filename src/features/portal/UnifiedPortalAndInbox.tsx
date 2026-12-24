@@ -153,9 +153,11 @@ export const UnifiedPortalAndInbox: React.FC<{
   const [editingCheckin, setEditingCheckin] = React.useState<KpiProgressCheckinRecord | null>(null);
   const [reviewingCheckin, setReviewingCheckin] = React.useState<KpiProgressCheckinRecord | null>(null);
 
-  const isReadOnlyUnassigned = profile.departmentId === 'UNASSIGNED' && profile.roleTemplate === 'EMPLOYEE_USER';
+  // V3.3 Phase 04 (V33-P04-003): Block any UNASSIGNED account and strictly exclude read-only AUDITOR from approval mutations
+  const isReadOnlyUnassigned = profile.departmentId === 'UNASSIGNED';
   const isApprover =
     !isReadOnlyUnassigned &&
+    profile.roleTemplate !== 'AUDITOR' &&
     (profile.category === 'ADMIN' ||
       profile.roleTemplate === 'EXECUTIVE_USER' ||
       profile.roleTemplate === 'FINANCE_REVIEWER');

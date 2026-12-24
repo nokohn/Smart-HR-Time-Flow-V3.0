@@ -240,7 +240,6 @@ const DOMAIN_ENUM_MAP: Record<string, { lo: string; en: string }> = {
   // Approval inbox module labels
   TRANSFER: { lo: 'ການໂອນຍ້າຍ', en: 'Transfer' },
   LEAVE: { lo: 'ການລາພັກ', en: 'Leave' },
-  OVERTIME: { lo: 'ລ່ວງເວລາ (OT)', en: 'Overtime' },
   DOCUMENT: { lo: 'ເອກະສານ', en: 'Document' },
   PROCUREMENT: { lo: 'ຈັດຊື້-ຈັດຈ້າງ', en: 'Procurement' },
   FLEET: { lo: 'ພາຫະນະ', en: 'Fleet' },

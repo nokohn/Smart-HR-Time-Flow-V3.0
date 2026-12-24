@@ -102,7 +102,7 @@ function formatVientianeHourLabel(utcMs: number): string {
 function classifyCategoryGroup(category: string): ActivityDomainGroup {
   const upper = (category || '').toUpperCase();
   if (upper === 'ATTENDANCE') return 'ATTENDANCE';
-  if (['LEAVE', 'OVERTIME', 'KPI', 'TRAINING', 'BENEFITS', 'TRAVEL', 'HRM'].includes(upper)) {
+  if (['LEAVE', 'KPI', 'TRAINING', 'BENEFITS', 'TRAVEL', 'HRM'].includes(upper)) {
     return 'WORKFLOW';
   }
   return 'OPERATIONS';

@@ -36,6 +36,7 @@ import type {
   VehicleRecord
 } from '../../types/enterprise';
 
+import { ROLE_ACTION_MATRIX } from '../../types/rbac';
 import { CARD_GRID_TONES, getCardGridTone } from '../../config/moduleIcons';
 
 export const ReportsModule: React.FC<{
@@ -115,8 +116,11 @@ export const ReportsModule: React.FC<{
   const scopedPrs = scope(purchaseRequests);
   const scopedCtrs = scope(contracts);
   const scopedAsts = scope(assets);
+  const scopedVehicles = scope(vehicles);
+  const canExport = ROLE_ACTION_MATRIX[profile.roleTemplate]?.includes('EXPORT') ?? false;
 
   const exportWithAudit = async (name: string, headers: string[], rows: Array<Array<unknown>>) => {
+    if (!canExport) return;
     exportRowsToCsv(name, headers, rows);
     await writeAuditLog(profile, 'REPORT_EXPORTED', 'REPORT', name, 'SUCCESS', `Exported ${rows.length} rows`);
   };
@@ -215,14 +219,14 @@ export const ReportsModule: React.FC<{
     },
     {
       title: isLo ? 'ລາຍງານຊັບສິນ ແລະ ຍານພາຫະນະ' : 'Assets & Fleet Inventory Report',
-      count: scopedAsts.length + vehicles.length,
+      count: scopedAsts.length + scopedVehicles.length,
       action: () =>
         exportWithAudit(
           'lhse-report-assets-fleet.csv',
           ['Kind', 'Identifier', 'Label', 'Department', 'Status'],
           [
             ...scopedAsts.map((a) => ['ASSET', a.assetCode, a.name, formatDepartmentCode(a.departmentId), a.status]),
-            ...vehicles.map((v) => ['VEHICLE', v.registrationPlate, `${v.brand} ${v.model}`, formatDepartmentCode(v.departmentId), v.status])
+            ...scopedVehicles.map((v) => ['VEHICLE', v.registrationPlate, `${v.brand} ${v.model}`, formatDepartmentCode(v.departmentId), v.status])
           ]
         )
     }
@@ -405,7 +409,7 @@ export const ReportsModule: React.FC<{
         <KpiCard tone="primary" icon={<Users className="w-4 h-4" />} title={isLo ? 'ພະນັກງານໃນຂອບເຂດ' : 'Scoped Employees'} value={scopedEmps.length} />
         <KpiCard tone="info" icon={<FileText className="w-4 h-4" />} title={isLo ? 'ເອກະສານໃນຂອບເຂດ' : 'Scoped Documents'} value={scopedDocs.length} />
         <KpiCard tone="warning" icon={<ShoppingCart className="w-4 h-4" />} title={isLo ? 'ຈັດຊື້ & ສັນຍາ' : 'Procurement & Contracts'} value={scopedPrs.length + scopedCtrs.length} />
-        <KpiCard tone="success" icon={<Package className="w-4 h-4" />} title={isLo ? 'ຊັບສິນ & ພາຫະນະ' : 'Assets & Fleet'} value={scopedAsts.length + vehicles.length} />
+        <KpiCard tone="success" icon={<Package className="w-4 h-4" />} title={isLo ? 'ຊັບສິນ & ພາຫະນະ' : 'Assets & Fleet'} value={scopedAsts.length + scopedVehicles.length} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -419,7 +423,7 @@ export const ReportsModule: React.FC<{
             { name: isLo ? 'ປະເມີນ KPI' : 'KPI', value: scopedKpi.length },
             { name: isLo ? 'ເອກະສານ' : 'Docs', value: scopedDocs.length },
             { name: isLo ? 'ຈັດຊື້/ສັນຍາ' : 'PR/Ctr', value: scopedPrs.length + scopedCtrs.length },
-            { name: isLo ? 'ຊັບສິນ/ລົດ' : 'Assets', value: scopedAsts.length + vehicles.length }
+            { name: isLo ? 'ຊັບສິນ/ລົດ' : 'Assets', value: scopedAsts.length + scopedVehicles.length }
           ].filter((d) => d.value > 0)}
         />
         <ModulePieChartCard
@@ -445,7 +449,7 @@ export const ReportsModule: React.FC<{
                   {c.subtitle ? c.subtitle : isLo ? `${c.count} ລາຍການໃນຂອບເຂດ` : `${c.count} scoped records`}
                 </div>
               </div>
-              <Button size="sm" variant="outline" disabled={c.disabled} onClick={c.action}>
+              <Button size="sm" variant="outline" disabled={!canExport || c.disabled} onClick={c.action}>
                 <Download className="w-4 h-4" /> {isLo ? 'ສົ່ງອອກ CSV' : 'CSV'}
               </Button>
             </div>

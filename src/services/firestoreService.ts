@@ -167,7 +167,7 @@ export function formatLak(amount?: number | null): string {
 
 export function sanitizeCsvCell(value: unknown): string {
   const str = value === null || value === undefined ? '' : String(value);
-  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  const safe = /^[\s\u00A0]*[=+\-@|]|^[\t\r\n]/.test(str) ? `'${str}` : str;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 

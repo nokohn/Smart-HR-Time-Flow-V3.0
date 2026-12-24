@@ -76,7 +76,6 @@ const COLLECTION_ACTIVITY_LABELS: Record<string, { lo: string; en: string; categ
   leave_requests: { lo: 'ຄຳຮ້ອງລາພັກ', en: 'Leave Request', category: 'LEAVE' },
   leave_balances: { lo: 'ຍອດວັນລາຄົງເຫຼືອ', en: 'Leave Balance', category: 'LEAVE' },
   leave_types: { lo: 'ນະໂຍບາຍປະເພດການລາ', en: 'Leave Policy', category: 'LEAVE' },
-  overtime_requests: { lo: 'ຄຳຮ້ອງເຮັດວຽກລ່ວງເວລາ (OT)', en: 'Overtime Request', category: 'OVERTIME' },
   payroll_records: { lo: 'ບັນຊີເງິນເດືອນ', en: 'Payroll Record', category: 'PAYROLL' },
   payroll_policies: { lo: 'ນະໂຍບາຍເງິນເດືອນ', en: 'Payroll Policy', category: 'PAYROLL' },
   kpi_evaluations: { lo: 'ການປະເມີນຜົນງານ KPI', en: 'KPI Evaluation', category: 'KPI' },
@@ -734,9 +733,31 @@ export function markAllSmartNoticesRead(): void {
   emitStoreChange();
 }
 
+const DEFAULT_SMART_NOTICE_DEDUPE_WINDOW_MS = 3_000;
+const MAX_SMART_NOTICE_DEDUPE_CACHE = 100;
+const recentNoticeTimestamps = new Map<string, number>();
+
+function pruneRecentNoticeCache(nowMs: number, maxWindowMs: number): void {
+  for (const [key, seenAt] of recentNoticeTimestamps.entries()) {
+    if (nowMs - seenAt >= maxWindowMs) {
+      recentNoticeTimestamps.delete(key);
+    }
+  }
+  while (recentNoticeTimestamps.size > MAX_SMART_NOTICE_DEDUPE_CACHE) {
+    const oldestKey = recentNoticeTimestamps.keys().next().value;
+    if (!oldestKey) break;
+    recentNoticeTimestamps.delete(oldestKey);
+  }
+}
+
+export function resetSmartNoticeDedupeCache(): void {
+  recentNoticeTimestamps.clear();
+}
+
 export function clearSmartNoticeFeed(): void {
   const hadItems = currentFeed.length > 0;
   currentFeed = [];
+  recentNoticeTimestamps.clear();
   purgeLegacyFeedStorage();
   if (hadItems) {
     emitStoreChange();
@@ -751,6 +772,8 @@ export function dispatchSmartNotice(params: {
   showBanner?: boolean;
   playSound?: boolean;
   speakAnnouncement?: boolean;
+  dedupeKey?: string;
+  dedupeWindowMs?: number;
 }): SmartNoticeItem {
   const {
     kind,
@@ -759,43 +782,49 @@ export function dispatchSmartNotice(params: {
     source = 'LOCAL',
     showBanner = true,
     playSound = true,
-    speakAnnouncement = true
+    speakAnnouncement = true,
+    dedupeKey,
+    dedupeWindowMs = DEFAULT_SMART_NOTICE_DEDUPE_WINDOW_MS
   } = params;
 
   const trimmed = message.trim();
+  const nowMs = Date.now();
   // Cancel any pending generic Firestore write fallback because an explicit message arrived
   if (pendingWriteFallbackTimer) {
     clearTimeout(pendingWriteFallbackTimer);
     pendingWriteFallbackTimer = null;
   }
-  lastDirectNoticeAt = Date.now();
+  lastDirectNoticeAt = nowMs;
 
   const item: SmartNoticeItem = {
-    id: `sn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `sn-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
     kind,
     source,
     category,
     message: trimmed,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(nowMs).toISOString(),
     isRead: false
   };
 
-  // Deduplicate rapid identical notices within 1.5s
-  const latest = currentFeed[0];
+  // V3.3 Phase 04 (V33-P04-002): Multi-key bounded deduplication (catches interleaved A -> B -> A bursts)
+  const effectiveWindowMs = Math.max(0, dedupeWindowMs);
+  const resolvedDedupeKey = (dedupeKey && dedupeKey.trim()) || `${source}:${category}:${kind}:${trimmed}`;
+  pruneRecentNoticeCache(nowMs, Math.max(effectiveWindowMs, DEFAULT_SMART_NOTICE_DEDUPE_WINDOW_MS));
+  const lastSeenAt = recentNoticeTimestamps.get(resolvedDedupeKey);
   const isDuplicate =
-    latest &&
-    latest.message === item.message &&
-    latest.kind === item.kind &&
-    Date.now() - Date.parse(latest.createdAt) < 1500;
+    effectiveWindowMs > 0 &&
+    lastSeenAt !== undefined &&
+    nowMs - lastSeenAt < effectiveWindowMs;
 
   if (!isDuplicate) {
+    recentNoticeTimestamps.set(resolvedDedupeKey, nowMs);
     currentFeed = [item, ...currentFeed].slice(0, MAX_FEED_ITEMS);
     persistFeed(currentFeed);
     emitStoreChange();
   }
 
   let soundPlayed = false;
-  if (playSound) {
+  if (playSound && !isDuplicate) {
     soundPlayed = playSmartNoticeSound(kind, { source });
   }
 

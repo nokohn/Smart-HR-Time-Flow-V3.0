@@ -133,14 +133,16 @@ const ZEBRA_FILL = 'FFF8FAFC';
 const TOTAL_FILL = 'FFEFF6FF';
 const BORDER_COLOR = 'FFCBD5E1';
 
-/** Prevent spreadsheet formula injection on string cells. */
-function safeText(value: string | null | undefined): string {
+/** Prevent spreadsheet formula injection on string cells (including leading whitespace/newline/pipe bypasses). */
+export function sanitizeExcelText(value: string | null | undefined): string {
   const str = value ?? '';
-  if (/^[=+\-@\t\r]/.test(str)) {
+  if (/^[\s\u00A0]*[=+\-@|]|^[\t\r\n]/.test(str)) {
     return `'${str}`;
   }
   return str;
 }
+
+const safeText = sanitizeExcelText;
 
 function translateKpiStatus(status: z.infer<typeof kpiScoreStatusSchema>, isLo: boolean): string {
   switch (status) {

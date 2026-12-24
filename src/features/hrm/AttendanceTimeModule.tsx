@@ -40,15 +40,15 @@ import {
 } from '../../utils/liveAttendanceStatus';
 import { evaluateLeaveApprovalGuard } from '../../utils/leaveApprovalWorkflow';
 import { AttendancePunctualityChart } from '../../components/charts/AttendancePunctualityChart';
-import { AttendanceOvertimeChart } from '../../components/charts/AttendanceOvertimeChart';
+import { AttendanceNormalHoursChart } from '../../components/charts/AttendanceNormalHoursChart';
 import {
   buildAttendancePunctualitySummary,
   type PunctualityFilter
 } from '../../utils/attendancePunctuality';
 import {
-  buildAttendanceOvertimeSummary,
-  type OvertimeTrendWindow
-} from '../../utils/attendanceOvertime';
+  buildAttendanceWorkingHoursSummary,
+  type WorkingHoursTrendWindow
+} from '../../utils/attendanceWorkingHours';
 import {
   computeAttendanceDatePreset,
   filterAttendanceEventsByDateRange,
@@ -165,9 +165,9 @@ export const AttendanceTimeModule: React.FC<{
   const [geoCoordInput, setGeoCoordInput] = React.useState<string>(LHSE_HQ_GEOFENCE_DEFAULT.dmsLabel);
   const [geoRadius, setGeoRadius] = React.useState<string>(String(LHSE_HQ_GEOFENCE_DEFAULT.radiusMeters));
 
-  // Attendance sub-view, history date range, punctuality & overtime filter state
+  // Attendance sub-view, history date range, punctuality & normal working hours filter state
   const [attViewTab, setAttViewTab] = React.useState<'summary' | 'records' | 'devices'>('summary');
-  const [otTrendWindow, setOtTrendWindow] = React.useState<OvertimeTrendWindow>('6M');
+  const [hoursTrendWindow, setHoursTrendWindow] = React.useState<WorkingHoursTrendWindow>('6M');
   const [attDatePreset, setAttDatePreset] = React.useState<AttendanceDatePreset>('ALL');
   const [attFromDate, setAttFromDate] = React.useState<string>('');
   const [attToDate, setAttToDate] = React.useState<string>('');
@@ -318,17 +318,16 @@ export const AttendanceTimeModule: React.FC<{
     [filteredAttendanceEvents, shifts]
   );
 
-  const attendanceOvertimeSummary = React.useMemo(
+  const attendanceWorkingHoursSummary = React.useMemo(
     () =>
-      buildAttendanceOvertimeSummary({
+      buildAttendanceWorkingHoursSummary({
         events: filteredAttendanceEvents,
         shifts,
-        holidays,
         units,
-        trendWindow: otTrendWindow,
+        trendWindow: hoursTrendWindow,
         anchorDate: attToDate || getVientianeWorkDate()
       }),
-    [filteredAttendanceEvents, shifts, holidays, units, otTrendWindow, attToDate]
+    [filteredAttendanceEvents, shifts, units, hoursTrendWindow, attToDate]
   );
 
   const attDateRangeLabel =
@@ -1288,8 +1287,8 @@ export const AttendanceTimeModule: React.FC<{
                     <h3 className="text-sm font-bold text-[#0B2447] dark:text-slate-100">
                       {attViewTab === 'summary'
                         ? isLo
-                          ? 'ກອງຊ່ວງເວລາສະຫຼຸບການເຂົ້າ-ອອກ ແລະ ຊົ່ວໂມງລ່ວງເວລາ'
-                          : 'Attendance & Overtime Summary Period'
+                          ? 'ກອງຊ່ວງເວລາສະຫຼຸບການເຂົ້າ-ອອກ ແລະ ຊົ່ວໂມງເຮັດວຽກປົກກະຕິ'
+                          : 'Attendance & Normal Working Hours Period'
                         : isLo
                         ? 'ປະຫວັດການລົງເວລາເຂົ້າ-ອອກວຽກ'
                         : 'Attendance Check-In History'}
@@ -1386,12 +1385,12 @@ export const AttendanceTimeModule: React.FC<{
 
           {attViewTab === 'summary' && (
             <div className="space-y-6">
-              {/* Overtime Hours Breakdown & Monthly Trend Visualization */}
-              <AttendanceOvertimeChart
+              {/* Normal Working Hours & Monthly Compliance Visualization (LHSE No-Overtime Policy) */}
+              <AttendanceNormalHoursChart
                 lang={lang}
-                summary={attendanceOvertimeSummary}
-                trendWindow={otTrendWindow}
-                onChangeTrendWindow={setOtTrendWindow}
+                summary={attendanceWorkingHoursSummary}
+                trendWindow={hoursTrendWindow}
+                onChangeTrendWindow={setHoursTrendWindow}
                 hasDateFilter={hasActiveAttDateFilter}
                 dateRangeLabel={attDateRangeLabel}
                 onResetDateFilter={handleResetAttDateFilter}

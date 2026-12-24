@@ -309,9 +309,16 @@ export async function fetchTrustedUserProfileFromFirestore(
       return { status: 'INVALID', reason: 'MISSING_PROFILE_FIELDS' };
     }
 
+    // Phase 02 (V3.3): Treat the Firestore user profile as a strict security principal,
+    // requiring verified identity binding, LHSE tenant isolation, bounded department scopes,
+    // no privileged UNASSIGNED assignment, and strict integer tokenVersion >= 1.
     const docUid = extractFirestoreString(fields, 'uid');
-    if (docUid && docUid !== decoded.uid) {
+    if (!docUid || docUid !== decoded.uid) {
       return { status: 'INVALID', reason: 'PROFILE_UID_MISMATCH' };
+    }
+    const organizationId = extractFirestoreString(fields, 'organizationId');
+    if (organizationId !== 'LHSE') {
+      return { status: 'INVALID', reason: 'PROFILE_ORGANIZATION_MISMATCH' };
     }
 
     const roleTemplate = normalizeRoleTemplate(extractFirestoreString(fields, 'roleTemplate'));
@@ -320,10 +327,49 @@ export async function fetchTrustedUserProfileFromFirestore(
       return { status: 'INVALID', reason: 'UNKNOWN_ROLE_OR_STATUS' };
     }
 
-    const departmentId = extractFirestoreString(fields, 'departmentId') || 'UNASSIGNED';
+    const departmentId = extractFirestoreString(fields, 'departmentId')?.trim();
+    if (!departmentId || departmentId === 'ALL' || departmentId === '*' || (departmentId !== 'UNASSIGNED' && !SAFE_UID_REGEX.test(departmentId))) {
+      return { status: 'INVALID', reason: 'INVALID_PROFILE_DEPARTMENT' };
+    }
+
+    // Cloud Firestore REST API v1 serializes an empty array [] as { arrayValue: {} } (omitting `values`).
+    // Accept { arrayValue: {} } as valid empty scopes while rejecting malformed or wildcard scope arrays.
+    if (fields.departmentScopes !== undefined) {
+      const rawScopes = fields.departmentScopes as { arrayValue?: unknown } | null;
+      if (!rawScopes || typeof rawScopes !== 'object' || !rawScopes.arrayValue || typeof rawScopes.arrayValue !== 'object') {
+        return { status: 'INVALID', reason: 'INVALID_PROFILE_DEPARTMENT_SCOPES' };
+      }
+      const rawScopeValues = (rawScopes.arrayValue as { values?: unknown }).values;
+      if (rawScopeValues !== undefined) {
+        if (
+          !Array.isArray(rawScopeValues) ||
+          rawScopeValues.length > 32 ||
+          rawScopeValues.some((entry) => {
+            const val = (entry as { stringValue?: unknown } | null)?.stringValue;
+            if (typeof val !== 'string') return true;
+            const trimmed = val.trim();
+            return !SAFE_UID_REGEX.test(trimmed) || trimmed === 'UNASSIGNED' || trimmed === 'ALL' || trimmed === '*';
+          })
+        ) {
+          return { status: 'INVALID', reason: 'INVALID_PROFILE_DEPARTMENT_SCOPES' };
+        }
+      }
+    }
+
     const scopes = extractFirestoreStringArray(fields, 'departmentScopes');
+    if (departmentId === 'UNASSIGNED' && (roleTemplate !== 'EMPLOYEE_USER' || scopes.length > 0)) {
+      return { status: 'INVALID', reason: 'UNASSIGNED_PROFILE_PRIVILEGE_MISMATCH' };
+    }
+
     const explicitSensitive = extractFirestoreBool(fields, 'canViewSensitive');
-    const tokenVersion = extractFirestoreNumber(fields, 'tokenVersion') ?? 1;
+    let tokenVersion = 1;
+    if (fields.tokenVersion !== undefined) {
+      const storedTokenVersion = extractFirestoreNumber(fields, 'tokenVersion');
+      if (storedTokenVersion === undefined || !Number.isSafeInteger(storedTokenVersion) || storedTokenVersion < 1) {
+        return { status: 'INVALID', reason: 'INVALID_PROFILE_TOKEN_VERSION' };
+      }
+      tokenVersion = storedTokenVersion;
+    }
 
     const sensitiveEligibleRole =
       roleTemplate === 'SUPER_ADMIN' ||

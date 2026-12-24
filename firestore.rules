@@ -32,6 +32,40 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidDepartmentId(departmentId) {
+      return isValidId(departmentId) && !(departmentId in ['ALL', '*']);
+    }
+
+    function isValidRoleTemplate(roleTemplate) {
+      return roleTemplate in [
+        'SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'PAYROLL_ADMIN',
+        'DOCUMENT_ADMIN', 'PROCUREMENT_ADMIN', 'CONTRACT_ADMIN', 'ASSET_ADMIN',
+        'FLEET_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER', 'AUDITOR', 'EMPLOYEE_USER'
+      ];
+    }
+
+    function isValidUserProfileIntegrity(data) {
+      return isValidDepartmentId(data.departmentId) &&
+        data.category in ['ADMIN', 'USER'] &&
+        isValidRoleTemplate(data.roleTemplate) &&
+        data.status in ['ACTIVE', 'DISABLED', 'SUSPENDED', 'INVITED'] &&
+        data.tokenVersion is int && data.tokenVersion >= 1 &&
+        data.version is int && data.version >= 1 &&
+        (!('departmentScopes' in data) || (
+          data.departmentScopes is list &&
+          data.departmentScopes.size() <= 32 &&
+          !data.departmentScopes.hasAny(['*', 'ALL', 'UNASSIGNED'])
+        )) &&
+        (!('allowedModules' in data) || (data.allowedModules is list && data.allowedModules.size() <= 32)) &&
+        (
+          data.departmentId != 'UNASSIGNED' ||
+          (
+            data.roleTemplate == 'EMPLOYEE_USER' &&
+            (!('departmentScopes' in data) || data.departmentScopes.size() == 0)
+          )
+        );
+    }
+
     function isValidIsoDate(val) {
       return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
     }
@@ -199,12 +233,9 @@ service cloud.firestore {
         incoming().uid is string && incoming().uid == userId &&
         incoming().email is string && incoming().email.size() <= 200 &&
         incoming().organizationId == 'LHSE' &&
-        incoming().departmentId is string && incoming().departmentId.size() <= 64 &&
-        incoming().status in ['ACTIVE', 'DISABLED', 'SUSPENDED', 'INVITED'] &&
-        incoming().tokenVersion is number &&
-        incoming().version is number &&
+        isValidUserProfileIntegrity(incoming()) &&
         (
-          (isSuperAdmin() && incoming().roleTemplate in ['SUPER_ADMIN', 'HR_ADMIN', 'DEPARTMENT_ADMIN', 'PAYROLL_ADMIN', 'DOCUMENT_ADMIN', 'PROCUREMENT_ADMIN', 'CONTRACT_ADMIN', 'ASSET_ADMIN', 'FLEET_ADMIN', 'FINANCE_REVIEWER', 'EXECUTIVE_USER', 'AUDITOR', 'EMPLOYEE_USER']) ||
+          (isSuperAdmin() && isValidRoleTemplate(incoming().roleTemplate)) ||
           (
             userId == request.auth.uid &&
             incoming().roleTemplate == 'EMPLOYEE_USER' &&
@@ -222,7 +253,7 @@ service cloud.firestore {
         incoming().uid == existing().uid &&
         incoming().organizationId == existing().organizationId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().status in ['ACTIVE', 'DISABLED', 'SUSPENDED', 'INVITED'] &&
+        isValidUserProfileIntegrity(incoming()) &&
         (
           (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['departmentId', 'category', 'roleTemplate', 'displayName', 'departmentScopes', 'allowedModules', 'canViewSensitive', 'status', 'tokenVersion', 'mfaEnforced', 'updatedAt', 'version'])) ||
           (userId == request.auth.uid && existing().status == 'ACTIVE' && incoming().status == 'ACTIVE' && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))

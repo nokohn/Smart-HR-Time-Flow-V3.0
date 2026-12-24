@@ -199,7 +199,8 @@ export const ExecutiveDashboard: React.FC<{
   const activeContracts = scopedContracts.filter((c) => c.status === 'ACTIVE');
 
   const scopedAssets = filterByDept(assets);
-  const availableVehicles = vehicles.filter((v) => v.status === 'AVAILABLE');
+  const scopedVehicles = filterByDept(vehicles);
+  const availableVehicles = scopedVehicles.filter((v) => v.status === 'AVAILABLE');
 
   const kpiSparklines = React.useMemo(
     () =>
@@ -254,9 +255,9 @@ export const ExecutiveDashboard: React.FC<{
       { name: lang === 'lo' ? 'ຈັດຊື້-ຈັດຈ້າງ' : 'Procurement', value: scopedPrs.length },
       { name: lang === 'lo' ? 'ສັນຍາ' : 'Contracts', value: scopedContracts.length },
       { name: lang === 'lo' ? 'ຊັບສິນ' : 'Assets', value: scopedAssets.length },
-      { name: lang === 'lo' ? 'ພາຫະນະ' : 'Vehicles', value: vehicles.length }
+      { name: lang === 'lo' ? 'ພາຫະນະ' : 'Vehicles', value: scopedVehicles.length }
     ].filter((x) => x.value > 0);
-  }, [scopedDocs.length, scopedPrs.length, scopedContracts.length, scopedAssets.length, vehicles.length, lang]);
+  }, [scopedDocs.length, scopedPrs.length, scopedContracts.length, scopedAssets.length, scopedVehicles.length, lang]);
 
   const genderBreakdown = React.useMemo(() => {
     const male = scopedEmployees.filter((e) => e.gender === 'MALE').length;
@@ -383,7 +384,7 @@ export const ExecutiveDashboard: React.FC<{
         totalContracts: scopedContracts.length,
         scopedAssets: scopedAssets.length,
         availableVehicles: availableVehicles.length,
-        totalVehicles: vehicles.length
+        totalVehicles: scopedVehicles.length
       },
       workforceByDepartment: deptChartData,
       genderBreakdown,
@@ -424,7 +425,7 @@ export const ExecutiveDashboard: React.FC<{
     scopedContracts.length,
     scopedAssets.length,
     availableVehicles.length,
-    vehicles.length,
+    scopedVehicles.length,
     deptChartData,
     genderBreakdown
   ]);
@@ -534,7 +535,7 @@ export const ExecutiveDashboard: React.FC<{
           icon={<Package className="w-4 h-4" />}
           title={lang === 'lo' ? 'ຊັບສິນ & ພາຫະນະພ້ອມໃຊ້' : 'Assets & Available Fleet'}
           value={`${scopedAssets.length} / ${availableVehicles.length}`}
-          subtitle={`${vehicles.length} ${lang === 'lo' ? 'ພາຫະນະທັງໝົດ' : 'total vehicles'}`}
+          subtitle={`${scopedVehicles.length} ${lang === 'lo' ? 'ພາຫະນະທັງໝົດ' : 'total vehicles'}`}
           sparkline={kpiSparklines.assetsFleet}
         />
       </div>
