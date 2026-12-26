@@ -17,10 +17,16 @@ import {
   ChevronDown,
   ChevronRight,
   LogOut,
-  Building2,
   PanelLeftClose,
   PanelLeftOpen,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Search,
+  Smartphone,
+  Tablet,
+  Laptop,
+  Monitor,
+  MonitorSmartphone,
+  RotateCcw
 } from 'lucide-react';
 import type {
   HrmSubmoduleId,
@@ -38,6 +44,12 @@ import { HRM_SUBMODULE_ICONS, MAIN_MODULE_ICONS } from '../config/moduleIcons';
 import { formatDepartmentCode, formatVientianeDateTime } from '../services/firestoreService';
 import { translateDomainEnum, translateRole } from '../utils/laoLabels';
 import { DepartmentQuickSelect } from './DepartmentQuickSelect';
+import { MobileBottomNav } from './MobileBottomNav';
+import {
+  PREVIEW_FRAME_WIDTHS,
+  useDeviceViewport,
+  type DisplayLayoutMode
+} from '../hooks/useDeviceViewport';
 import {
   clearSmartNoticeFeed,
   dispatchSmartNotice,
@@ -140,19 +152,56 @@ export const AppShell: React.FC<{
   children
 }) => {
   const { t } = useTranslation();
-  const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false);
+  const viewport = useDeviceViewport();
+  const { effectiveDevice, detectedDevice, layoutMode, setLayoutMode } = viewport;
+  const isSmartphone = effectiveDevice === 'smartphone';
+  const isTablet = effectiveDevice === 'tablet';
+  const isNotebook = effectiveDevice === 'notebook';
+  const isDesktop = effectiveDevice === 'desktop';
+
+  const [sidebarCollapsed, setSidebarCollapsed] = React.useState(() => effectiveDevice === 'tablet');
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
   const [hrmExpanded, setHrmExpanded] = React.useState(true);
   const [notifOpen, setNotifOpen] = React.useState(false);
   const [notifDrawerView, setNotifDrawerView] = React.useState<'FEED' | 'AUDIO_SETTINGS'>('FEED');
   const [notifTab, setNotifTab] = React.useState<'ALL' | 'ACTIVITY' | 'SYSTEM'>('ALL');
   const [profileMenuOpen, setProfileMenuOpen] = React.useState(false);
+  const profileMenuRef = React.useRef<HTMLDivElement>(null);
   const [smartSettings, setSmartSettings] = React.useState<SmartNoticeSettings>(() =>
     getSmartNoticeSettingsSnapshot()
   );
   const [smartFeed, setSmartFeed] = React.useState<SmartNoticeItem[]>(() =>
     getSmartNoticeFeedSnapshot()
   );
+
+  // Adapt default sidebar density automatically when switching between Tablet, Notebook, and Desktop PC
+  React.useEffect(() => {
+    if (effectiveDevice === 'tablet') {
+      setSidebarCollapsed(true);
+    } else if (effectiveDevice === 'notebook' || effectiveDevice === 'desktop') {
+      setSidebarCollapsed(false);
+      setMobileMenuOpen(false);
+    }
+  }, [effectiveDevice]);
+
+  React.useEffect(() => {
+    if (!profileMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProfileMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [profileMenuOpen]);
 
   React.useEffect(() => {
     return subscribeSmartNoticeStore(() => {
@@ -173,6 +222,41 @@ export const AppShell: React.FC<{
   const ActiveModuleIcon = activeModuleMeta.icon;
   const activeSubMeta = HRM_SUBMODULE_ICONS[activeHrmSub];
   const ActiveSubIcon = activeSubMeta.icon;
+
+  const previewTargetWidth = layoutMode !== 'auto' ? PREVIEW_FRAME_WIDTHS[layoutMode] : null;
+  const isPreviewFramed =
+    previewTargetWidth !== null && viewport.width > previewTargetWidth + 24;
+
+  const deviceOptions: Array<{
+    id: DisplayLayoutMode;
+    labelLo: string;
+    labelEn: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'auto', labelLo: 'ອັດຕະໂນມັດ', labelEn: 'Auto', icon: MonitorSmartphone },
+    { id: 'smartphone', labelLo: 'ໂທລະສັບ', labelEn: 'Phone', icon: Smartphone },
+    { id: 'tablet', labelLo: 'ແທັບເລັດ', labelEn: 'Tablet', icon: Tablet },
+    { id: 'notebook', labelLo: 'ໂນດບຸກ', labelEn: 'Notebook', icon: Laptop },
+    { id: 'desktop', labelLo: 'ຄອມ PC', labelEn: 'PC', icon: Monitor }
+  ];
+
+  const deviceLabel = (dev: DisplayLayoutMode) => {
+    const found = deviceOptions.find((d) => d.id === dev);
+    return found ? (lang === 'lo' ? found.labelLo : found.labelEn) : dev;
+  };
+
+  const userInitials = React.useMemo(() => {
+    const raw = (profile.displayName || profile.email || 'U').trim();
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return raw.slice(0, 2).toUpperCase();
+  }, [profile.displayName, profile.email]);
+
+  const sidebarExpandedWidth = isDesktop
+    ? 'w-[284px]'
+    : isNotebook
+    ? 'w-[248px]'
+    : 'w-[260px]';
 
   const renderNavContent = (isMobile: boolean) => (
     <nav aria-label="Primary Navigation" className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
@@ -198,7 +282,9 @@ export const AppShell: React.FC<{
               }}
               className={`group w-full flex items-center ${
                 showLabels ? 'gap-2.5 px-2.5' : 'justify-center px-1.5'
-              } py-2 rounded-lg text-[13px] font-medium transition-all text-left ${
+              } ${
+                isMobile ? 'min-h-[44px] py-2.5 text-sm' : 'py-2 text-[13px]'
+              } rounded-lg font-medium transition-all text-left cursor-pointer ${
                 isActive
                   ? 'bg-gradient-to-r from-[#0755AD] to-[#136BC9] text-white font-semibold shadow-sm ring-1 ring-white/20'
                   : 'text-slate-100 hover:bg-white/10 hover:text-white'
@@ -214,13 +300,12 @@ export const AppShell: React.FC<{
               {showLabels && (
                 <>
                   <span className="flex-1 truncate">{t(`modules.${modId}`)}</span>
-                  {isHrm && (
-                    hrmExpanded ? (
+                  {isHrm &&
+                    (hrmExpanded ? (
                       <ChevronDown className="w-4 h-4 shrink-0 text-white/90" />
                     ) : (
                       <ChevronRight className="w-4 h-4 shrink-0 text-white/90" />
-                    )
-                  )}
+                    ))}
                 </>
               )}
             </button>
@@ -239,7 +324,9 @@ export const AppShell: React.FC<{
                         onNavigate('hrm', sub.id);
                         if (isMobile) setMobileMenuOpen(false);
                       }}
-                      className={`group w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-md text-xs transition-colors ${
+                      className={`group w-full flex items-center gap-2 text-left px-2 ${
+                        isMobile ? 'min-h-[40px] py-2 text-[13px]' : 'py-1.5 text-xs'
+                      } rounded-md transition-colors cursor-pointer ${
                         subActive
                           ? 'bg-[#2196D3]/30 text-white font-semibold ring-1 ring-[#2196D3]/45'
                           : 'text-slate-100/95 hover:text-white hover:bg-white/10'
@@ -264,269 +351,498 @@ export const AppShell: React.FC<{
     </nav>
   );
 
+  const showInlineSearch = isNotebook || isDesktop;
+  const showHeaderDeptSelect = !isSmartphone;
+  const showCollapsibleFilterBar = !showInlineSearch && (mobileSearchOpen || Boolean(globalSearch.trim()));
+
   return (
-    <div className="min-h-screen flex bg-[#F3F6FA] dark:bg-slate-950 text-slate-900 dark:text-slate-50">
-      {/* Desktop / Tablet Sidebar */}
-      <aside
-        className={`hidden md:flex flex-col bg-gradient-to-b from-[#091D3A] via-[#0B2447] to-[#081A33] text-white shrink-0 transition-all duration-200 border-r border-slate-800/90 ${
-          sidebarCollapsed ? 'w-[72px]' : 'w-[284px]'
-        }`}
-      >
-        <div className="h-14 px-3 flex items-center justify-between border-b border-white/15">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-full bg-white ring-1 ring-white/40 shadow-sm flex items-center justify-center shrink-0 p-0.5">
-              <LhseLogo size={32} />
-            </div>
-            {!sidebarCollapsed && (
-              <div className="min-w-0">
-                <span className="block font-bold text-sm text-white tracking-tight truncate leading-tight">
-                  {t('app.name')}
-                </span>
-                <span className="block text-xs text-sky-200 font-medium truncate">
-                  {t('app.orgShort')}
-                </span>
-              </div>
-            )}
+    <div
+      data-device-class={effectiveDevice}
+      className={`min-h-[100dvh] flex flex-col bg-[#F3F6FA] dark:bg-slate-950 text-slate-900 dark:text-slate-50 ${
+        isPreviewFramed ? 'items-center bg-slate-200/80 dark:bg-slate-950 sm:py-4 sm:px-4' : ''
+      }`}
+    >
+      {/* Active Device Layout Preview Strip (only shown when user manually selected a non-Auto preview mode) */}
+      {layoutMode !== 'auto' && (
+        <div
+          className={`w-full ${
+            isPreviewFramed ? 'max-w-[1240px] rounded-lg mb-3 border border-slate-300 dark:border-slate-700' : 'border-b border-slate-200 dark:border-slate-800'
+          } bg-[#0B2447] text-white px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs no-print`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <MonitorSmartphone className="w-4 h-4 text-sky-300 shrink-0" />
+            <span className="font-semibold truncate">
+              {lang === 'lo'
+                ? `ໂໝດສະແດງຜົນ: ${deviceLabel(layoutMode)}`
+                : `Display Mode: ${deviceLabel(layoutMode)}`}
+            </span>
+            <span className="text-sky-200/80 hidden sm:inline font-mono-tabular">
+              · {lang === 'lo' ? `ໜ້າຈໍຈິງ: ${deviceLabel(detectedDevice)}` : `Detected: ${deviceLabel(detectedDevice)}`}
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            aria-label="Toggle sidebar"
-            className="p-1.5 rounded-md hover:bg-white/15 text-slate-100 transition-colors"
-          >
-            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-          </button>
-        </div>
-
-        {renderNavContent(false)}
-
-        {!sidebarCollapsed && (
-          <div className="p-3 border-t border-white/15 text-xs text-slate-100 space-y-0.5 bg-black/15">
-            <div className="font-semibold text-white truncate">{t('app.orgShort')}</div>
-            <div className="truncate text-sky-200 text-xs">{translateRole(profile.roleTemplate, lang)}</div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {deviceOptions
+              .filter((d) => d.id !== 'auto')
+              .map((opt) => {
+                const OptIcon = opt.icon;
+                const active = layoutMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLayoutMode(opt.id)}
+                    className={`h-7 px-2 inline-flex items-center gap-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-white text-[#0B2447]'
+                        : 'bg-white/10 text-slate-100 hover:bg-white/20'
+                    }`}
+                  >
+                    <OptIcon className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{lang === 'lo' ? opt.labelLo : opt.labelEn}</span>
+                  </button>
+                );
+              })}
+            <button
+              type="button"
+              onClick={() => setLayoutMode('auto')}
+              className="h-7 px-2.5 inline-flex items-center gap-1 rounded bg-sky-500/30 hover:bg-sky-500/45 border border-sky-300/40 text-white text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{lang === 'lo' ? 'ກັບສູ່ອັດຕະໂນມັດ' : 'Auto'}</span>
+            </button>
           </div>
-        )}
-      </aside>
-
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex md:hidden bg-slate-950/60" role="dialog" aria-modal="true">
-          <aside className="w-72 bg-gradient-to-b from-[#091D3A] via-[#0B2447] to-[#081A33] text-white flex flex-col h-full">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-white/10">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-white ring-1 ring-white/40 shadow-sm flex items-center justify-center shrink-0 p-0.5">
-                  <LhseLogo size={32} />
-                </div>
-                <span className="font-bold text-sm">{t('app.name')}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                aria-label="Close navigation menu"
-                className="p-1.5 rounded-md hover:bg-white/10"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            {renderNavContent(true)}
-          </aside>
-          <div className="flex-1" onClick={() => setMobileMenuOpen(false)} />
         </div>
       )}
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Navigation Bar */}
-        <header className="sticky top-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-3">
-          {/* Left: Mobile Menu Trigger + Breadcrumbs with Active Module Icon */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              className="md:hidden p-2 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs min-w-0">
-              <span className="font-bold text-[#0B2447] dark:text-slate-100 whitespace-nowrap">
-                {t('app.orgShort')}
-              </span>
-              <span className="text-slate-300 dark:text-slate-600">/</span>
-              <span className="inline-flex items-center gap-1.5 min-w-0">
-                <span
-                  className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${activeModuleMeta.surfaceBadge}`}
-                >
-                  <ActiveModuleIcon className="w-3.5 h-3.5 shrink-0" />
-                </span>
-                <span className="text-slate-800 dark:text-slate-200 truncate font-semibold">
-                  {t(`modules.${activeModule}`)}
-                </span>
-              </span>
-              {activeModule === 'hrm' && (
-                <>
-                  <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">/</span>
-                  <span className={`hidden sm:inline-flex items-center gap-1.5 min-w-0 font-semibold ${activeSubMeta.accentText}`}>
-                    <ActiveSubIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{t(`hrmSub.${activeHrmSub}`)}</span>
-                  </span>
-                </>
-              )}
-            </nav>
-          </div>
-
-          {/* Right: Department Scope + Search + Controls */}
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden lg:block w-52">
-              <SearchBox
-                value={globalSearch}
-                onChange={onGlobalSearchChange}
-                placeholder={t('common.searchPlaceholder')}
-              />
-            </div>
-
-            <div className="hidden sm:block">
-              <DepartmentQuickSelect
-                profile={profile}
-                units={units}
-                selectedDepartment={selectedDepartment}
-                onDepartmentChange={onDepartmentChange}
-                lang={lang}
-                departmentHeadcounts={departmentHeadcounts}
-                moduleCount={authorizedModuleCount}
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={onToggleLang}
-              className="h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 rounded-md border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-            >
-              <Globe className="w-3.5 h-3.5 text-[#0755AD] dark:text-sky-400" />
-              <span>{lang === 'lo' ? 'ລາວ' : 'EN'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label="Toggle light/dark theme"
-              className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
-            >
-              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setNotifOpen(true)}
-              aria-label={`Smart Notice — ${t('common.notifications')}`}
-              title={
-                lang === 'lo'
-                  ? `Smart Notice (${smartSettings.soundEnabled ? 'ເປີດສຽງແລ້ວ' : 'ປິດສຽງ'})`
-                  : `Smart Notice (${smartSettings.soundEnabled ? 'Sound On' : 'Muted'})`
-              }
-              className="relative h-9 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-mono-tabular shrink-0 cursor-pointer"
-            >
-              {smartSettings.soundEnabled ? (
-                <BellRing className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
-              ) : (
-                <Bell className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-              )}
-              {unreadCount > 0 && <span className="text-[#C52828] dark:text-rose-300 font-bold">{unreadCount}</span>}
-            </button>
-
-            {/* Profile Dropdown */}
-            <div className="relative">
+      {/* Responsive App Shell Frame */}
+      <div
+        style={isPreviewFramed && previewTargetWidth ? { maxWidth: `${previewTargetWidth}px` } : undefined}
+        className={`flex-1 flex w-full min-w-0 bg-[#F3F6FA] dark:bg-slate-950 ${
+          isPreviewFramed
+            ? 'rounded-2xl border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden min-h-[calc(100dvh-5.5rem)]'
+            : 'min-h-[100dvh]'
+        }`}
+      >
+        {/* Tablet / Notebook / Desktop PC Sidebar */}
+        {!isSmartphone && (
+          <aside
+            className={`flex flex-col bg-gradient-to-b from-[#091D3A] via-[#0B2447] to-[#081A33] text-white shrink-0 transition-all duration-200 border-r border-slate-800/90 ${
+              sidebarCollapsed ? 'w-[72px]' : sidebarExpandedWidth
+            }`}
+          >
+            <div className="h-14 px-3 flex items-center justify-between border-b border-white/15">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-white ring-1 ring-white/40 shadow-sm flex items-center justify-center shrink-0 p-0.5">
+                  <LhseLogo size={32} />
+                </div>
+                {!sidebarCollapsed && (
+                  <div className="min-w-0">
+                    <span className="block font-bold text-sm text-white tracking-tight truncate leading-tight">
+                      {t('app.name')}
+                    </span>
+                    <span className="block text-xs text-sky-200 font-medium truncate">
+                      {t('app.orgShort')}
+                    </span>
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
-                onClick={() => setProfileMenuOpen((p) => !p)}
-                className="h-9 px-2.5 inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs whitespace-nowrap shrink-0"
+                onClick={() => setSidebarCollapsed((c) => !c)}
+                aria-label="Toggle sidebar"
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md hover:bg-white/15 text-slate-100 transition-colors cursor-pointer"
               >
-                <span className="font-semibold max-w-[120px] truncate">{profile.displayName}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+                {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+              </button>
+            </div>
+
+            {renderNavContent(false)}
+
+            {!sidebarCollapsed && (
+              <div className="p-3 border-t border-white/15 text-xs text-slate-100 space-y-0.5 bg-black/15">
+                <div className="font-semibold text-white truncate">{t('app.orgShort')}</div>
+                <div className="truncate text-sky-200 text-xs">{translateRole(profile.roleTemplate, lang)}</div>
+              </div>
+            )}
+          </aside>
+        )}
+
+        {/* Smartphone Slide-Over Navigation Drawer */}
+        {isSmartphone && mobileMenuOpen && (
+          <div
+            className="fixed inset-0 z-50 flex bg-slate-950/60 backdrop-blur-[2px]"
+            role="dialog"
+            aria-modal="true"
+            aria-label={lang === 'lo' ? 'ເມນູຫຼັກ' : 'Main Navigation'}
+          >
+            <aside className="w-[min(86vw,320px)] bg-gradient-to-b from-[#091D3A] via-[#0B2447] to-[#081A33] text-white flex flex-col h-full shadow-2xl safe-pt safe-pb">
+              <div className="h-14 px-4 flex items-center justify-between border-b border-white/15">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-white ring-1 ring-white/40 shadow-sm flex items-center justify-center shrink-0 p-0.5">
+                    <LhseLogo size={32} />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block font-bold text-sm truncate leading-tight">{t('app.name')}</span>
+                    <span className="block text-[11px] text-sky-200 truncate">{t('app.orgShort')}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-md hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {renderNavContent(true)}
+
+              <div className="p-3.5 border-t border-white/15 bg-black/20 space-y-2.5">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">{profile.displayName}</div>
+                  <div className="text-[11px] text-sky-200 truncate">
+                    {translateRole(profile.roleTemplate, lang)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onSignOut();
+                  }}
+                  className="w-full min-h-[42px] px-3 rounded-lg bg-white/10 hover:bg-rose-600/80 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>{t('auth.signOut')}</span>
+                </button>
+              </div>
+            </aside>
+            <div className="flex-1" onClick={() => setMobileMenuOpen(false)} />
+          </div>
+        )}
+
+        {/* Main Content Area */}
+        <div className="flex-1 flex flex-col min-w-0">
+          {/* Top Navigation Bar */}
+          <header
+            className={`sticky top-0 z-30 ${
+              isSmartphone ? 'h-[52px] px-2.5 gap-2' : 'h-14 px-4 lg:px-6 gap-3'
+            } bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 flex items-center justify-between safe-pt`}
+          >
+            {/* Left: Menu Trigger (Smartphone) + Breadcrumbs */}
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              {isSmartphone && (
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(true)}
+                  aria-label="Open navigation menu"
+                  className="min-h-[44px] min-w-[44px] -ml-1 inline-flex items-center justify-center rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+                >
+                  <Menu className="w-5 h-5" />
+                </button>
+              )}
+
+              <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 sm:gap-2 text-xs min-w-0">
+                {!isSmartphone && (
+                  <>
+                    <span className="font-bold text-[#0B2447] dark:text-slate-100 whitespace-nowrap">
+                      {t('app.orgShort')}
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600">/</span>
+                  </>
+                )}
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${activeModuleMeta.surfaceBadge}`}
+                  >
+                    <ActiveModuleIcon className="w-3.5 h-3.5 shrink-0" />
+                  </span>
+                  <span className="text-slate-900 dark:text-slate-100 truncate font-semibold">
+                    {isSmartphone && activeModule === 'hrm'
+                      ? t(`hrmSub.${activeHrmSub}`)
+                      : t(`modules.${activeModule}`)}
+                  </span>
+                </span>
+                {activeModule === 'hrm' && !isSmartphone && (
+                  <>
+                    <span className="text-slate-300 dark:text-slate-600">/</span>
+                    <span className={`inline-flex items-center gap-1.5 min-w-0 font-semibold ${activeSubMeta.accentText}`}>
+                      <ActiveSubIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{t(`hrmSub.${activeHrmSub}`)}</span>
+                    </span>
+                  </>
+                )}
+              </nav>
+            </div>
+
+            {/* Right: Search + Department Scope + Compact Utility Controls */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {showInlineSearch ? (
+                <div className={isDesktop ? 'w-60' : 'w-48'}>
+                  <SearchBox
+                    value={globalSearch}
+                    onChange={onGlobalSearchChange}
+                    placeholder={t('common.searchPlaceholder')}
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setMobileSearchOpen((o) => !o)}
+                  aria-label={lang === 'lo' ? 'ຄົ້ນຫາ ແລະ ກັ່ນຕອງພະແນກ' : 'Toggle search and department filter'}
+                  aria-expanded={showCollapsibleFilterBar}
+                  className={`relative min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-md border transition-colors shrink-0 cursor-pointer ${
+                    showCollapsibleFilterBar || globalSearch.trim() || selectedDepartment !== 'ALL'
+                      ? 'border-[#0755AD] bg-sky-50 dark:bg-sky-950/50 text-[#0755AD] dark:text-sky-300'
+                      : 'border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+              )}
+
+              {showHeaderDeptSelect && (
+                <DepartmentQuickSelect
+                  profile={profile}
+                  units={units}
+                  selectedDepartment={selectedDepartment}
+                  onDepartmentChange={onDepartmentChange}
+                  lang={lang}
+                  departmentHeadcounts={departmentHeadcounts}
+                  moduleCount={authorizedModuleCount}
+                  compact={isTablet}
+                />
+              )}
+
+              <button
+                type="button"
+                onClick={onToggleLang}
+                aria-label={lang === 'lo' ? 'ປ່ຽນພາສາເປັນອັງກິດ' : 'Switch language to Lao'}
+                className={`${
+                  isSmartphone ? 'min-h-[40px] px-2' : 'h-9 px-2.5'
+                } inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 rounded-md border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer`}
+              >
+                <Globe className="w-3.5 h-3.5 text-[#0755AD] dark:text-sky-400" />
+                <span>{lang === 'lo' ? 'ລາວ' : 'EN'}</span>
               </button>
 
-              {profileMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-68 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-3 z-50 space-y-2.5 shadow-md">
-                  <div className="space-y-0.5 border-b border-slate-200 dark:border-slate-800 pb-2.5">
-                    <div className="text-xs font-bold text-slate-950 dark:text-white truncate">{profile.displayName}</div>
-                    <div className="text-xs text-slate-600 dark:text-slate-300 truncate">{profile.email}</div>
-                    <div className="flex items-center gap-2 pt-1 text-xs font-medium text-slate-700 dark:text-slate-200">
-                      <span>{translateRole(profile.roleTemplate, lang)}</span>
-                      <span>·</span>
-                      <span>{units.find((u) => u.departmentId === profile.departmentId)?.[lang === 'lo' ? 'nameLo' : 'nameEn'] || formatDepartmentCode(profile.departmentId)}</span>
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label="Toggle light/dark theme"
+                className={`${
+                  isSmartphone ? 'min-h-[40px] min-w-[40px]' : 'h-9 w-9'
+                } inline-flex items-center justify-center rounded-md border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0 cursor-pointer`}
+              >
+                {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setNotifOpen(true)}
+                aria-label={`Smart Notice — ${t('common.notifications')}`}
+                title={
+                  lang === 'lo'
+                    ? `Smart Notice (${smartSettings.soundEnabled ? 'ເປີດສຽງແລ້ວ' : 'ປິດສຽງ'})`
+                    : `Smart Notice (${smartSettings.soundEnabled ? 'Sound On' : 'Muted'})`
+                }
+                className={`relative ${
+                  isSmartphone ? 'min-h-[40px] min-w-[40px] px-2' : 'h-9 px-2.5'
+                } inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-mono-tabular shrink-0 cursor-pointer`}
+              >
+                {smartSettings.soundEnabled ? (
+                  <BellRing className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
+                ) : (
+                  <Bell className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                )}
+                {unreadCount > 0 && (
+                  <span className="text-[#C52828] dark:text-rose-300 font-bold">{unreadCount}</span>
+                )}
+              </button>
+
+              {/* Profile & Display Mode Dropdown */}
+              <div ref={profileMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((p) => !p)}
+                  aria-label={profile.displayName}
+                  className={`${
+                    isSmartphone ? 'min-h-[40px] px-2' : 'h-9 px-2.5'
+                  } inline-flex items-center gap-1.5 sm:gap-2 rounded-md border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs whitespace-nowrap shrink-0 cursor-pointer`}
+                >
+                  {isSmartphone ? (
+                    <span className="w-6 h-6 rounded-full bg-[#0755AD] text-white text-[10px] font-bold inline-flex items-center justify-center">
+                      {userInitials}
+                    </span>
+                  ) : (
+                    <span className="font-semibold max-w-[120px] truncate">{profile.displayName}</span>
+                  )}
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+                </button>
+
+                {profileMenuOpen && (
+                  <div className="absolute right-0 mt-1.5 w-[min(92vw,304px)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-3 z-50 space-y-2.5 shadow-lg">
+                    <div className="space-y-0.5 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                      <div className="text-xs font-bold text-slate-950 dark:text-white truncate">
+                        {profile.displayName}
+                      </div>
+                      <div className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                        {profile.email}
+                      </div>
+                      <div className="flex items-center gap-2 pt-1 text-xs font-medium text-slate-700 dark:text-slate-200">
+                        <span className="truncate">{translateRole(profile.roleTemplate, lang)}</span>
+                        <span>·</span>
+                        <span className="truncate">
+                          {units.find((u) => u.departmentId === profile.departmentId)?.[
+                            lang === 'lo' ? 'nameLo' : 'nameEn'
+                          ] || formatDepartmentCode(profile.departmentId)}
+                        </span>
+                      </div>
                     </div>
+
+                    {/* Multi-Device Screen Layout Mode Switcher */}
+                    <div className="border-b border-slate-200 dark:border-slate-800 pb-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                        <span>{t('display.screenMode')}</span>
+                        <span className="font-mono-tabular text-[#0755AD] dark:text-sky-400">
+                          {deviceLabel(effectiveDevice)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1 p-1 rounded-md bg-slate-100 dark:bg-slate-800/90">
+                        {deviceOptions.map((opt) => {
+                          const OptIcon = opt.icon;
+                          const active = layoutMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setLayoutMode(opt.id)}
+                              title={lang === 'lo' ? opt.labelLo : opt.labelEn}
+                              className={`min-h-[38px] px-1 py-1 rounded flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-300 shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                              }`}
+                            >
+                              <OptIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate max-w-full leading-none">
+                                {lang === 'lo' ? opt.labelLo : opt.labelEn}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        if (profile.allowedModules.includes('hrm')) {
+                          onNavigate('hrm', 'personal-profile');
+                        } else {
+                          onNavigate('personal-profile');
+                        }
+                      }}
+                      className="w-full min-h-[40px] text-left px-2.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                    >
+                      <Contact className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
+                      <span>{t('modules.personal-profile')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onNavigate('portal');
+                      }}
+                      className="w-full min-h-[40px] text-left px-2.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                    >
+                      <UserCheck className="w-4 h-4" />
+                      <span>{t('modules.portal')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onSignOut();
+                      }}
+                      className="w-full min-h-[40px] text-left px-2.5 py-2 text-xs font-semibold rounded text-[#C52828] dark:text-rose-300 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center gap-2 cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>{t('auth.signOut')}</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileMenuOpen(false);
-                      if (profile.allowedModules.includes('hrm')) {
-                        onNavigate('hrm', 'personal-profile');
-                      } else {
-                        onNavigate('personal-profile');
-                      }
-                    }}
-                    className="w-full text-left px-2.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-                  >
-                    <Contact className="w-4 h-4 text-[#0755AD] dark:text-sky-400" />
-                    <span>{t('modules.personal-profile')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileMenuOpen(false);
-                      onNavigate('portal');
-                    }}
-                    className="w-full text-left px-2.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-                  >
-                    <UserCheck className="w-4 h-4" />
-                    <span>{t('modules.portal')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileMenuOpen(false);
-                      onSignOut();
-                    }}
-                    className="w-full text-left px-2.5 py-2 text-xs font-semibold rounded text-[#C52828] dark:text-rose-300 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center gap-2"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    <span>{t('auth.signOut')}</span>
-                  </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
-        </header>
+          </header>
 
-        {/* Mobile Search & Dept Filter Strip */}
-        <div className="lg:hidden px-3 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-2 no-print">
-          <div className="flex-1 min-w-[180px]">
-            <SearchBox
-              value={globalSearch}
-              onChange={onGlobalSearchChange}
-              placeholder={t('common.searchPlaceholder')}
-            />
-          </div>
-          <div className="sm:hidden">
-            <DepartmentQuickSelect
+          {/* Collapsible Mobile / Tablet Search & Dept Filter Strip */}
+          {showCollapsibleFilterBar && (
+            <div className="px-3 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 no-print">
+              <div className="flex-1 min-w-[160px]">
+                <SearchBox
+                  value={globalSearch}
+                  onChange={onGlobalSearchChange}
+                  placeholder={t('common.searchPlaceholder')}
+                />
+              </div>
+              {isSmartphone && (
+                <DepartmentQuickSelect
+                  profile={profile}
+                  units={units}
+                  selectedDepartment={selectedDepartment}
+                  onDepartmentChange={onDepartmentChange}
+                  lang={lang}
+                  departmentHeadcounts={departmentHeadcounts}
+                  moduleCount={authorizedModuleCount}
+                  compact
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onGlobalSearchChange('');
+                  setMobileSearchOpen(false);
+                }}
+                aria-label={t('common.close')}
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Main Responsive Viewport (Smartphone -> Tablet -> Notebook -> Wide PC) */}
+          <main
+            className={`flex-1 w-full mx-auto overflow-x-hidden ${
+              isSmartphone
+                ? 'px-3 pt-3 pb-24'
+                : isTablet
+                ? 'p-4 sm:p-5 max-w-[1024px]'
+                : isNotebook
+                ? 'p-5 max-w-[1360px]'
+                : 'p-6 max-w-[1600px] 2xl:max-w-[1720px]'
+            }`}
+          >
+            {children}
+          </main>
+
+          {/* Smartphone Thumb-Zone Bottom Tab Bar */}
+          {isSmartphone && (
+            <MobileBottomNav
               profile={profile}
-              units={units}
-              selectedDepartment={selectedDepartment}
-              onDepartmentChange={onDepartmentChange}
+              activeModule={activeModule}
+              activeHrmSub={activeHrmSub}
               lang={lang}
-              departmentHeadcounts={departmentHeadcounts}
-              moduleCount={authorizedModuleCount}
-              compact
+              unreadCount={unreadCount}
+              isPreviewFrame={isPreviewFramed}
+              onNavigate={onNavigate}
+              onOpenMenu={() => setMobileMenuOpen(true)}
             />
-          </div>
+          )}
         </div>
-
-        {/* Main Viewport */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto overflow-x-hidden">
-          {children}
-        </main>
       </div>
 
       {/* Smart Notice Center Drawer */}

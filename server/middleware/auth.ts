@@ -272,6 +272,13 @@ export async function fetchTrustedUserProfileFromFirestore(
   const encodedUid = encodeURIComponent(decoded.uid);
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodedDb}/documents/users/${encodedUid}`;
 
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutTimer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 8000);
+
   try {
     const resp = await fetchImpl(url, {
       method: 'GET',
@@ -279,9 +286,13 @@ export async function fetchTrustedUserProfileFromFirestore(
         Authorization: `Bearer ${idToken}`,
         Accept: 'application/json'
       },
-      redirect: 'error',
-      signal: AbortSignal.timeout(3500)
+      redirect: 'manual',
+      signal: controller.signal
     });
+
+    if (resp.status >= 300 && resp.status < 400) {
+      return { status: 'UNAVAILABLE', reason: 'FIRESTORE_REDIRECT_REJECTED' };
+    }
 
     if (resp.status === 404) {
       const notFound: ProfileLookupResult = { status: 'CONFIRMED_NOT_FOUND' };
@@ -396,11 +407,15 @@ export async function fetchTrustedUserProfileFromFirestore(
     setCachedLookup(cacheKey, found, PROFILE_CACHE_TTL_MS);
     return found;
   } catch (err) {
-    const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+    const isTimeout =
+      timedOut ||
+      (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError'));
     return {
       status: 'UNAVAILABLE',
       reason: isTimeout ? 'FIRESTORE_LOOKUP_TIMEOUT' : 'FIRESTORE_LOOKUP_NETWORK_ERROR'
     };
+  } finally {
+    clearTimeout(timeoutTimer);
   }
 }
 

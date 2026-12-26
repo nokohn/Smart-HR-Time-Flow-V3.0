@@ -77,6 +77,16 @@ function formatCountdown(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+const NON_BRUTE_FORCE_AUTH_ERROR_CODES = new Set([
+  'auth/popup-closed-by-user',
+  'auth/cancelled-popup-request',
+  'auth/popup-blocked',
+  'auth/operation-not-allowed',
+  'auth/network-request-failed',
+  'auth/configuration-not-found',
+  'auth/unauthorized-domain'
+]);
+
 function mapFirebaseAuthError(err: unknown, lang: LanguageCode): string {
   const isLo = lang === 'lo';
   const code = (err as { code?: string })?.code || '';
@@ -90,10 +100,15 @@ function mapFirebaseAuthError(err: unknown, lang: LanguageCode): string {
       ? 'ບຣາວເຊີບລັອກໜ້າຕ່າງ Popup — ກະລຸນາອະນຸຍາດ Popup ແລ້ວລອງໃໝ່'
       : 'Browser blocked the sign-in popup — please allow popups for this site and retry';
   }
-  if (code === 'auth/operation-not-allowed') {
+  if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
     return isLo
       ? 'ວິທີການເຂົ້າລະບົບນີ້ຍັງບໍ່ທັນໄດ້ເປີດໃຊ້ງານໃນ Firebase Console (Authentication → Sign-in method). ກະລຸນາຕິດຕໍ່ຜູ້ດູແລລະບົບ ຫຼື ໃຊ້ບັນຊີ Google.'
       : 'This sign-in provider is not yet enabled in Firebase Console (Authentication → Sign-in method). Contact your administrator or sign in with Google.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return isLo
+      ? 'ໂດເມນນີ້ຍັງບໍ່ໄດ້ຮັບອະນຸຍາດໃນ Firebase Console (Authentication → Settings → Authorized domains).'
+      : 'This domain is not authorized in Firebase Console (Authentication → Settings → Authorized domains).';
   }
   if (
     code === 'auth/invalid-credential' ||
@@ -164,6 +179,7 @@ export const LoginPage: React.FC<{
   const [method, setMethod] = React.useState<LoginMethodTab>(initialLinkState.method);
   const [loading, setLoading] = React.useState(false);
   const [localError, setLocalError] = React.useState<string | null>(null);
+  const [localErrorIsConfig, setLocalErrorIsConfig] = React.useState(false);
   const [infoMsg, setInfoMsg] = React.useState<string | null>(null);
   const [copiedTestLink, setCopiedTestLink] = React.useState(false);
 
@@ -245,6 +261,7 @@ export const LoginPage: React.FC<{
   };
 
   const runServerPreCheck = async (identifier?: string): Promise<boolean> => {
+    setLocalErrorIsConfig(false);
     try {
       const resp = await fetch(resolveApiUrl('/api/v1/auth/pre-check'), {
         method: 'POST',
@@ -304,9 +321,11 @@ export const LoginPage: React.FC<{
     err?: unknown
   ) => {
     const errCode = (err as { code?: string })?.code || 'AUTH_FAILED';
-    if (errCode === 'auth/popup-closed-by-user' || errCode === 'auth/cancelled-popup-request') {
+    if (NON_BRUTE_FORCE_AUTH_ERROR_CODES.has(errCode)) {
+      setLocalErrorIsConfig(true);
       return;
     }
+    setLocalErrorIsConfig(false);
     try {
       const resp = await fetch(resolveApiUrl('/api/v1/auth/record-attempt'), {
         method: 'POST',
@@ -526,12 +545,12 @@ export const LoginPage: React.FC<{
   }, [sessionNotice, isLo]);
 
   return (
-    <div className="min-h-screen bg-[#F3F6FA] dark:bg-slate-950 flex flex-col">
+    <div className="min-h-[100dvh] bg-[#F3F6FA] dark:bg-slate-950 flex flex-col">
       {/* Top Institutional Utility Bar */}
-      <header className="w-full border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0 text-[#0B2447] dark:text-slate-100">
-            <LhseLogo size={34} className="rounded-full bg-white shadow-xs shrink-0" />
+      <header className="w-full border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm safe-pt">
+        <div className="max-w-7xl mx-auto px-3 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-[#0B2447] dark:text-slate-100">
+            <LhseLogo size={32} className="rounded-full bg-white shadow-xs shrink-0" />
             <div className="min-w-0">
               <div className="font-bold text-sm sm:text-base tracking-tight truncate">
                 {t('app.name')}
@@ -542,10 +561,11 @@ export const LoginPage: React.FC<{
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <Button variant="outline" size="sm" onClick={onToggleLang}>
               <Globe className="w-4 h-4" />
-              <span>{isLo ? 'ພາສາລາວ' : 'English'}</span>
+              <span className="hidden sm:inline">{isLo ? 'ພາສາລາວ' : 'English'}</span>
+              <span className="sm:hidden">{isLo ? 'ລາວ' : 'EN'}</span>
             </Button>
             <Button
               variant="outline"
@@ -560,10 +580,10 @@ export const LoginPage: React.FC<{
       </header>
 
       {/* Main Full-Viewport Split Institutional Container */}
-      <main className="flex-1 flex items-center justify-center px-4 sm:px-8 py-8 lg:py-12">
+      <main className="flex-1 flex items-start sm:items-center justify-center px-3 sm:px-8 py-4 sm:py-8 lg:py-12 safe-pb">
         <div className="max-w-6xl w-full grid grid-cols-1 lg:grid-cols-12 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
-          {/* Left Panel: Institutional Identity & Live System Integration Overview */}
-          <aside className="lg:col-span-5 bg-[#0B2447] text-white p-7 sm:p-9 lg:p-10 flex flex-col justify-between gap-8 relative overflow-hidden">
+          {/* Left Panel on Notebook/PC (moves below Sign-In on Smartphone/Tablet for immediate access) */}
+          <aside className="order-2 lg:order-1 lg:col-span-5 bg-[#0B2447] text-white p-5 sm:p-8 lg:p-10 flex flex-col justify-between gap-6 sm:gap-8 relative overflow-hidden">
             <div className="space-y-6 relative z-10">
               <div className="flex items-center gap-3.5">
                 <div className="p-2 rounded-lg bg-white shrink-0">
@@ -660,9 +680,9 @@ export const LoginPage: React.FC<{
             </div>
           </aside>
 
-          {/* Right Panel: Hardened Authentication Console */}
-          <section className="lg:col-span-7 p-6 sm:p-9 lg:p-10 flex flex-col justify-center">
-            <div className="max-w-lg w-full mx-auto space-y-6">
+          {/* Right Panel on Notebook/PC (first above-the-fold panel on Smartphone/Tablet) */}
+          <section className="order-1 lg:order-2 lg:col-span-7 p-5 sm:p-8 lg:p-10 flex flex-col justify-center">
+            <div className="max-w-lg w-full mx-auto space-y-5 sm:space-y-6">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xl sm:text-2xl font-bold text-[#0B2447] dark:text-white tracking-tight">
@@ -818,7 +838,7 @@ export const LoginPage: React.FC<{
                       setLocalError(null);
                       setInfoMsg(null);
                     }}
-                    className={`px-2.5 py-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 min-h-[40px] ${
+                    className={`px-2 sm:px-2.5 py-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[40px] ${
                       method === 'google'
                         ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-300 shadow-xs'
                         : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
@@ -836,7 +856,7 @@ export const LoginPage: React.FC<{
                       setLocalError(null);
                       setInfoMsg(null);
                     }}
-                    className={`px-2.5 py-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 min-h-[40px] ${
+                    className={`px-2 sm:px-2.5 py-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[40px] ${
                       method === 'employee_email'
                         ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-300 shadow-xs'
                         : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
@@ -854,7 +874,7 @@ export const LoginPage: React.FC<{
                       setLocalError(null);
                       setInfoMsg(null);
                     }}
-                    className={`px-2.5 py-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 min-h-[40px] ${
+                    className={`px-2 sm:px-2.5 py-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[40px] ${
                       method === 'contract_phone'
                         ? 'bg-white dark:bg-slate-900 text-[#0F766E] dark:text-teal-300 shadow-xs'
                         : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
@@ -873,15 +893,39 @@ export const LoginPage: React.FC<{
                   className="p-3.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-medium text-[#C52828] dark:text-rose-200 flex items-start gap-2"
                 >
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
+                  <div className="space-y-2 flex-1 min-w-0">
                     <div>{activeError}</div>
-                    {remainingAttempts !== null && remainingAttempts > 0 && remainingAttempts < 5 && (
-                      <div className="font-mono-tabular text-[11px] opacity-90">
-                        {isLo
-                          ? `ເຫຼືອໂອກາດລອງໃໝ່ ${remainingAttempts} ຄັ້ງກ່ອນລະບົບລັອກຊົ່ວຄາວ`
-                          : `${remainingAttempts} attempt(s) remaining before temporary lockout`}
+                    {localErrorIsConfig && method !== 'google' && !resetMode && (
+                      <div className="pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMethod('google');
+                            setLocalError(null);
+                            setLocalErrorIsConfig(false);
+                            setInfoMsg(null);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#0755AD] hover:bg-[#06458F] text-white text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          <LockKeyhole className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {isLo
+                              ? 'ສະຫຼັບໄປໃຊ້ Google SSO ແທນ'
+                              : 'Switch to Google SSO instead'}
+                          </span>
+                        </button>
                       </div>
                     )}
+                    {!localErrorIsConfig &&
+                      remainingAttempts !== null &&
+                      remainingAttempts > 0 &&
+                      remainingAttempts < 5 && (
+                        <div className="font-mono-tabular text-[11px] opacity-90">
+                          {isLo
+                            ? `ເຫຼືອໂອກາດລອງໃໝ່ ${remainingAttempts} ຄັ້ງກ່ອນລະບົບລັອກຊົ່ວຄາວ`
+                            : `${remainingAttempts} attempt(s) remaining before temporary lockout`}
+                        </div>
+                      )}
                   </div>
                 </div>
               )}

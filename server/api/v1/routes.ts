@@ -331,20 +331,34 @@ async function fetchCallerSessionPolicyAndEmployee(ctx: NonNullable<Authenticate
     Accept: 'application/json'
   };
 
+  const fetchWithManualRedirect = async (url: string, init: RequestInit, timeoutMs = 4000): Promise<globalThis.Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        ...init,
+        redirect: 'manual',
+        signal: controller.signal
+      });
+      if (resp.status >= 300 && resp.status < 400) {
+        throw new Error(`HTTP_${resp.status}_REDIRECT_REJECTED`);
+      }
+      return resp;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   // 1. Read authoritative security settings (sec_session_timeout_min, sec_require_mfa_admins) under caller's verified rules scope
   try {
     const [timeoutResp, mfaResp] = await Promise.all([
-      fetch(`${baseUrl}/system_settings/sec_session_timeout_min`, {
+      fetchWithManualRedirect(`${baseUrl}/system_settings/sec_session_timeout_min`, {
         method: 'GET',
-        headers,
-        redirect: 'error',
-        signal: AbortSignal.timeout(2500)
+        headers
       }),
-      fetch(`${baseUrl}/system_settings/sec_require_mfa_admins`, {
+      fetchWithManualRedirect(`${baseUrl}/system_settings/sec_require_mfa_admins`, {
         method: 'GET',
-        headers,
-        redirect: 'error',
-        signal: AbortSignal.timeout(2500)
+        headers
       })
     ]);
     if (timeoutResp.ok) {
@@ -369,7 +383,7 @@ async function fetchCallerSessionPolicyAndEmployee(ctx: NonNullable<Authenticate
 
   // 2. Resolve caller's linked Employee Registry record (strictly governed by Firestore rules)
   try {
-    const queryResp = await fetch(`${baseUrl}:runQuery`, {
+    const queryResp = await fetchWithManualRedirect(`${baseUrl}:runQuery`, {
       method: 'POST',
       headers: {
         ...headers,
@@ -387,9 +401,7 @@ async function fetchCallerSessionPolicyAndEmployee(ctx: NonNullable<Authenticate
           },
           limit: 1
         }
-      }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(2500)
+      })
     });
     if (queryResp.ok) {
       const rows = (await queryResp.json()) as Array<{

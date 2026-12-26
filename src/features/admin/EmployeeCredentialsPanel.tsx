@@ -1566,6 +1566,12 @@ export const EmployeeCredentialsPanel: React.FC<{
                 </span>
               </label>
 
+              <p className="text-[11px] leading-relaxed text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 rounded px-3 py-2">
+                {isLo
+                  ? 'ໝາຍເຫດ: ການບັນທຶກນີ້ຈະເກັບລະຫັດຜ່ານແບບ scrypt ໄວ້ໃນຖານຂໍ້ມູນພາຍໃນ. ເພື່ອໃຫ້ພະນັກງານເຂົ້າລະບົບດ້ວຍ Email/Password ໄດ້ຈິງ ຜູ້ດູແລລະບົບຕ້ອງເປີດ Email/Password ແລະ ເພີ່ມບັນຊີດຽວກັນໃນ Firebase Console (Authentication → Sign-in method & Users) ຫຼື ໃຫ້ໃຊ້ Google SSO.'
+                  : 'Note: Saving here stores the scrypt hash in the internal credential registry. For live Email/Password sign-in, also enable Email/Password and add the account in Firebase Console (Authentication → Sign-in method & Users), or use Google SSO.'}
+              </p>
+
               {/* Verify existing password hash */}
               {editingRow.credential?.passwordHash && (
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-end gap-2">

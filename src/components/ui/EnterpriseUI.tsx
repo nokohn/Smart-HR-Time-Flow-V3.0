@@ -39,9 +39,9 @@ export const Button: React.FC<ButtonProps> = ({
     ghost: 'bg-transparent text-slate-800 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 border border-transparent'
   };
   const sizes = {
-    sm: 'px-3 py-1.5 text-xs min-h-[36px]',
-    md: 'px-4 py-2 text-sm min-h-[40px]',
-    lg: 'px-5 py-2.5 text-sm min-h-[44px]'
+    sm: 'px-3 py-1.5 text-xs min-h-[40px] sm:min-h-[36px]',
+    md: 'px-4 py-2 text-sm min-h-[44px] sm:min-h-[40px]',
+    lg: 'px-5 py-2.5 text-sm min-h-[48px] sm:min-h-[44px]'
   };
   return (
     <button
@@ -71,7 +71,7 @@ export const Input: React.FC<InputProps> = ({ label, error, id, className = '', 
       )}
       <input
         id={inputId}
-        className={`w-full min-h-[40px] px-3 py-2 text-sm rounded-md bg-white dark:bg-slate-900 border ${
+        className={`w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 text-base sm:text-sm rounded-md bg-white dark:bg-slate-900 border ${
           error ? 'border-[#C52828]' : 'border-slate-300 dark:border-slate-600'
         } text-slate-950 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2196D3]/30 focus:border-[#0755AD] ${className}`}
         {...rest}
@@ -131,7 +131,7 @@ export const Select: React.FC<SelectProps> = ({ label, options, error, id, class
       )}
       <select
         id={selectId}
-        className={`w-full min-h-[40px] px-3 py-2 text-sm rounded-md bg-white dark:bg-slate-900 border ${
+        className={`w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 text-base sm:text-sm rounded-md bg-white dark:bg-slate-900 border ${
           error ? 'border-[#C52828]' : 'border-slate-300 dark:border-slate-600'
         } text-slate-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#2196D3]/30 focus:border-[#0755AD] ${className}`}
         {...rest}
@@ -172,7 +172,7 @@ export const SearchBox: React.FC<{
         onChange={(e) => onChange(e.target.value)}
         placeholder={resolvedPlaceholder}
         aria-label={resolvedPlaceholder}
-        className="w-full min-h-[40px] pl-9 pr-3 py-2 text-sm rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-950 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2196D3]/30 focus:border-[#0755AD]"
+        className="w-full min-h-[44px] sm:min-h-[40px] pl-9 pr-3 py-2 text-base sm:text-sm rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-950 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2196D3]/30 focus:border-[#0755AD]"
       />
     </div>
   );
@@ -485,22 +485,22 @@ export const ModuleBanner: React.FC<{
   tone?: ModuleBannerTone;
   rightContent?: React.ReactNode;
 }> = ({ title, subtitle, icon, tone = 'navy', rightContent }) => (
-  <div className={`relative rounded-xl border px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-xs ${BANNER_TONES[tone]}`}>
+  <div className={`relative rounded-xl border px-4 py-3.5 sm:px-5 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 shadow-xs ${BANNER_TONES[tone]}`}>
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
       <div className="absolute -right-12 -top-12 w-44 h-44 rounded-full bg-white/10 blur-2xl" />
     </div>
-    <div className="relative flex items-center gap-3.5 min-w-0">
+    <div className="relative flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
       {icon && (
-        <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/25 ring-1 ring-inset ring-white/15 shadow-sm backdrop-blur-xs flex items-center justify-center shrink-0 text-white">
+        <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/15 border border-white/25 ring-1 ring-inset ring-white/15 shadow-sm backdrop-blur-xs flex items-center justify-center shrink-0 text-white">
           {icon}
         </div>
       )}
-      <div className="min-w-0">
-        <h2 className="text-lg sm:text-xl font-bold text-white leading-tight truncate">{title}</h2>
-        {subtitle && <p className="text-xs sm:text-sm font-medium text-white/95 mt-0.5 truncate">{subtitle}</p>}
+      <div className="min-w-0 flex-1">
+        <h2 className="text-base sm:text-xl font-bold text-white leading-tight truncate">{title}</h2>
+        {subtitle && <p className="text-xs sm:text-sm font-medium text-white/95 mt-0.5 line-clamp-2 sm:truncate">{subtitle}</p>}
       </div>
     </div>
-    {rightContent && <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">{rightContent}</div>}
+    {rightContent && <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">{rightContent}</div>}
   </div>
 );
 
@@ -544,22 +544,22 @@ export const ChartCard: React.FC<{
 }> = ({ title, subtitle, icon, action, accent = 'blue', children }) => {
   const accentStyle = CHART_ACCENTS[accent] || CHART_ACCENTS.blue;
   return (
-    <div className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 ${accentStyle.border} rounded-lg p-5 space-y-4`}>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-start gap-3 min-w-0">
+    <div className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 ${accentStyle.border} rounded-lg p-3.5 sm:p-5 space-y-3.5 sm:space-y-4`}>
+      <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4">
+        <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
           {icon && (
             <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${accentStyle.iconBox}`}>
               {icon}
             </div>
           )}
           <div className="min-w-0">
-            <h3 className="text-[15px] font-bold text-[#0B2447] dark:text-white">{title}</h3>
+            <h3 className="text-sm sm:text-[15px] font-bold text-[#0B2447] dark:text-white leading-snug">{title}</h3>
             {subtitle && <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-0.5">{subtitle}</p>}
           </div>
         </div>
         {action}
       </div>
-      <div className="w-full min-h-[240px]">{children}</div>
+      <div className="w-full min-h-[220px] sm:min-h-[240px]">{children}</div>
     </div>
   );
 };
@@ -610,7 +610,7 @@ export const Tabs: React.FC<{
   activeId: string;
   onChange: (id: string) => void;
 }> = ({ items, activeId, onChange }) => (
-  <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200 dark:border-slate-700 pb-px">
+  <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar touch-scroll-x border-b border-slate-200 dark:border-slate-700 pb-px">
     {items.map((tab) => {
       const isActive = tab.id === activeId;
       const accentStyle = tab.accent ? TAB_ACCENT_STYLES[tab.accent] : null;
@@ -628,7 +628,7 @@ export const Tabs: React.FC<{
           type="button"
           disabled={tab.disabled}
           onClick={() => onChange(tab.id)}
-          className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-md border-b-2 transition-colors cursor-pointer ${colorClass} disabled:opacity-40 disabled:cursor-not-allowed`}
+          className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-3 sm:px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-md border-b-2 transition-colors cursor-pointer ${colorClass} disabled:opacity-40 disabled:cursor-not-allowed`}
         >
           {accentStyle && (
             <span

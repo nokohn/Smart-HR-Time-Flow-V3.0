@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, ArrowUpDown, RotateCcw } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, LayoutList, RotateCcw, Table as TableIcon } from 'lucide-react';
 import { Button, EmptyState, LoadingSkeleton } from './EnterpriseUI';
 import { MultiSelectStatusFilter } from './MultiSelectStatusFilter';
 import { BulkStatusActionBar } from './BulkStatusActionBar';
@@ -54,7 +54,7 @@ export const Pagination: React.FC<{
   const { t } = useTranslation();
   if (totalPages <= 1) return null;
   return (
-    <div className="flex items-center justify-between pt-3 text-xs font-medium text-slate-700 dark:text-slate-200">
+    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 text-xs font-medium text-slate-700 dark:text-slate-200">
       <span className="font-mono-tabular">
         {t('common.pageOf', { page, total: totalPages })}
       </span>
@@ -107,6 +107,7 @@ export function DataTable<T>({
   const [selectedKeys, setSelectedKeys] = React.useState<string[]>([]);
   const [bulkTargetStatus, setBulkTargetStatus] = React.useState<string>('');
   const [bulkApplying, setBulkApplying] = React.useState(false);
+  const [mobileViewMode, setMobileViewMode] = React.useState<'cards' | 'table'>('cards');
   const selectAllCheckboxRef = React.useRef<HTMLInputElement | null>(null);
 
   const detectedField = React.useMemo(
@@ -254,7 +255,7 @@ export function DataTable<T>({
   return (
     <div className="space-y-2.5">
       {showAutoStatusToolbar && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 sm:px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70">
           <div className="flex flex-wrap items-center gap-2.5">
             <MultiSelectStatusFilter
               size="sm"
@@ -267,7 +268,7 @@ export function DataTable<T>({
               <button
                 type="button"
                 onClick={() => setSelectedStatuses([])}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#0755AD] dark:hover:text-sky-400 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1 min-h-[36px] text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#0755AD] dark:hover:text-sky-400 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{isLo ? 'ລ້າງຕົວກອງ' : 'Reset'}</span>
@@ -319,7 +320,140 @@ export function DataTable<T>({
         </div>
       ) : (
         <>
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto">
+          {/* Smartphone-only Card / Table View Toggle */}
+          <div className="sm:hidden flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+            <span className="font-mono-tabular">
+              {isLo ? `${sortedData.length} ລາຍການ` : `${sortedData.length} records`}
+            </span>
+            <div className="inline-flex items-center p-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setMobileViewMode('cards')}
+                className={`min-h-[34px] px-2.5 inline-flex items-center gap-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                  mobileViewMode === 'cards'
+                    ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <LayoutList className="w-3.5 h-3.5" />
+                <span>{isLo ? 'ແບບກາດ' : 'Cards'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileViewMode('table')}
+                className={`min-h-[34px] px-2.5 inline-flex items-center gap-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                  mobileViewMode === 'table'
+                    ? 'bg-white dark:bg-slate-900 text-[#0755AD] dark:text-sky-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <TableIcon className="w-3.5 h-3.5" />
+                <span>{isLo ? 'ຕາຕະລາງ' : 'Table'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Smartphone Ergonomic Card Stack View (< 640px) */}
+          {mobileViewMode === 'cards' && (
+            <div className="sm:hidden space-y-2.5">
+              {bulkEnabled && selectablePageKeys.length > 0 && (
+                <label className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pageSelectionState.allPageSelected}
+                    disabled={bulkApplying}
+                    onChange={() =>
+                      setSelectedKeys((prev) => togglePageSelection(prev, selectablePageKeys))
+                    }
+                    className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-[#0755AD]"
+                  />
+                  <span>{isLo ? 'ເລືອກທຸກລາຍການໃນໜ້ານີ້' : 'Select all on this page'}</span>
+                </label>
+              )}
+
+              {pagedData.map((row) => {
+                const rowKey = keyExtractor(row);
+                const isSelectable = bulkEnabled
+                  ? bulkStatusAction?.isRowSelectable
+                    ? bulkStatusAction.isRowSelectable(row)
+                    : true
+                  : false;
+                const isSelected = bulkEnabled && selectedKeySet.has(rowKey);
+                const [firstCol, ...restCols] = columns;
+
+                return (
+                  <div
+                    key={rowKey}
+                    onClick={onRowClick ? () => onRowClick(row) : undefined}
+                    className={`rounded-xl border p-3.5 space-y-2.5 transition-colors ${
+                      isSelected
+                        ? 'bg-sky-50/80 dark:bg-sky-950/35 border-[#0755AD]/50 dark:border-sky-500/50'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                    } ${onRowClick ? 'cursor-pointer active:bg-slate-50 dark:active:bg-slate-800/70' : ''}`}
+                  >
+                    {firstCol && (
+                      <div className="flex items-start justify-between gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          {bulkEnabled && (
+                            <div
+                              className="pt-0.5 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                disabled={!isSelectable || bulkApplying}
+                                onChange={() =>
+                                  setSelectedKeys((prev) => toggleRowSelection(prev, rowKey))
+                                }
+                                aria-label={isLo ? `ເລືອກລາຍການ ${rowKey}` : `Select record ${rowKey}`}
+                                className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-[#0755AD]"
+                              />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                              {firstCol.header}
+                            </div>
+                            <div className="text-sm font-semibold text-slate-950 dark:text-white break-words">
+                              {firstCol.render(row)}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      {restCols.map((col) => (
+                        <div
+                          key={col.key}
+                          className="flex items-start justify-between gap-3 text-xs"
+                        >
+                          <span className="font-semibold text-slate-500 dark:text-slate-400 shrink-0 max-w-[42%]">
+                            {col.header}
+                          </span>
+                          <div
+                            className={`text-right min-w-0 flex-1 flex justify-end flex-wrap gap-1 text-slate-900 dark:text-slate-100 ${
+                              col.align === 'right' ? 'font-mono-tabular' : ''
+                            }`}
+                          >
+                            {col.render(row)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Tablet / Notebook / Desktop PC Table (and optional Smartphone table mode) */}
+          <div
+            className={`${
+              mobileViewMode === 'cards' ? 'hidden sm:block' : 'block'
+            } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto touch-scroll-x`}
+          >
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90">
@@ -347,7 +481,7 @@ export function DataTable<T>({
                     return (
                       <th
                         key={col.key}
-                        className={`px-4 py-3 text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap ${
+                        className={`px-3 lg:px-4 py-2.5 lg:py-3 text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap ${
                           col.align === 'right' ? 'text-right' : 'text-left'
                         }`}
                       >
@@ -362,7 +496,7 @@ export function DataTable<T>({
                                 setSortDir('asc');
                               }
                             }}
-                            className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
+                            className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                           >
                             <span>{col.header}</span>
                             {isSorted ? (
@@ -428,7 +562,7 @@ export function DataTable<T>({
                       {columns.map((col) => (
                         <td
                           key={col.key}
-                          className={`px-4 py-2.5 text-sm text-slate-900 dark:text-slate-100 ${
+                          className={`px-3 lg:px-4 py-2 lg:py-2.5 text-sm text-slate-900 dark:text-slate-100 ${
                             col.align === 'right' ? 'text-right font-mono-tabular' : 'text-left'
                           }`}
                         >

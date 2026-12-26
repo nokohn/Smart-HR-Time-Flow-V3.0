@@ -43,6 +43,8 @@ describe('Cloudflare Workers esbuild bundle & Node stream polyfills', () => {
     expect(code).not.toContain("'node:tty'");
     expect(code).not.toContain('"node:constants"');
     expect(code).not.toContain("'node:constants'");
+    expect(code).not.toContain('redirect:"error"');
+    expect(code).not.toContain("redirect:'error'");
     expect(code).toContain('cloudflare:node');
 
     const wranglerCfg = fs.readFileSync(path.resolve(rootDir, 'wrangler.jsonc'), 'utf8');

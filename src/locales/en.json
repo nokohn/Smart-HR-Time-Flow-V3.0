@@ -142,5 +142,13 @@
     "INVALID": "Invalid",
     "DUPLICATE": "Duplicate",
     "WARNING": "Warning"
+  },
+  "display": {
+    "screenMode": "Screen Layout",
+    "auto": "Auto",
+    "smartphone": "Smartphone",
+    "tablet": "Tablet",
+    "notebook": "Notebook",
+    "desktop": "Desktop PC"
   }
 }

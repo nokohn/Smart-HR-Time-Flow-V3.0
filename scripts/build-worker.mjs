@@ -176,7 +176,9 @@ const forbiddenMarkers = [
   'node_modules/raw-body',
   'node_modules/body-parser',
   '"node:tty"',
-  '"node:constants"'
+  '"node:constants"',
+  'redirect:"error"',
+  "redirect:'error'"
 ];
 for (const marker of forbiddenMarkers) {
   if (builtCode.includes(marker)) {

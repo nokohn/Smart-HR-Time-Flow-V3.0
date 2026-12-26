@@ -233,12 +233,19 @@ export async function safeFetchGatewayBatch(
   const maxBytes = Math.min(MAX_RESPONSE_BYTES, Math.max(1024, options.maxBytes ?? MAX_RESPONSE_BYTES));
   const fetchFn = options.fetchImpl ?? fetch;
 
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutTimer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
   try {
     const resp = await fetchFn(validation.normalizedUrl, {
       method: 'GET',
-      redirect: 'error',
+      redirect: 'manual',
       headers: { Accept: 'text/plain, text/csv, application/json' },
-      signal: AbortSignal.timeout(timeoutMs)
+      signal: controller.signal
     });
 
     if (resp.status >= 300 && resp.status < 400) {
@@ -316,7 +323,9 @@ export async function safeFetchGatewayBatch(
       bytesRead: totalBytes
     };
   } catch (err) {
-    const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+    const isTimeout =
+      timedOut ||
+      (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError'));
     const isRedirect = err instanceof TypeError && /redirect/i.test(err.message);
     return {
       ok: false,
@@ -331,5 +340,7 @@ export async function safeFetchGatewayBatch(
         ? `Gateway request failed (${err.message})`
         : 'Gateway unreachable'
     };
+  } finally {
+    clearTimeout(timeoutTimer);
   }
 }

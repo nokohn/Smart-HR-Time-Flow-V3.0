@@ -64,6 +64,35 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Multi-device safe-area insets (iPhone notch / home indicator, Android gesture bar) & touch scroll polish */
+html,
+body {
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.touch-scroll-x {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
 input::placeholder,
 textarea::placeholder {
   opacity: 1;

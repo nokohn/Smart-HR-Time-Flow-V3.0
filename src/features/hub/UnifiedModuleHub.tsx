@@ -235,24 +235,24 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
     : undefined;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Top Live Clock & Search Bar */}
-      <div className="relative rounded-xl border border-[#0B2447]/30 dark:border-slate-700 bg-gradient-to-r from-[#091D3A] via-[#0B2447] to-[#0755AD] px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+      <div className="relative rounded-xl border border-[#0B2447]/30 dark:border-slate-700 bg-gradient-to-r from-[#091D3A] via-[#0B2447] to-[#0755AD] px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 sm:gap-4 shadow-xs">
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
           <div className="absolute -right-12 -top-12 w-44 h-44 rounded-full bg-white/10 blur-2xl" />
         </div>
 
         <div
           aria-live="off"
-          className="relative flex items-center gap-3.5 px-4 py-2.5 rounded-lg bg-white/12 border border-white/25 text-white shrink-0"
+          className="relative flex items-center gap-3 sm:gap-3.5 px-3.5 py-2.5 sm:px-4 rounded-lg bg-white/12 border border-white/25 text-white w-full sm:w-auto shrink-0"
           title={isLo ? 'ເວລາປະຈຸບັນ ນະຄອນຫຼວງວຽງຈັນ (UTC+7)' : 'Current Time — Asia/Vientiane (UTC+7)'}
         >
-          <Clock className="w-6 h-6 text-sky-200 shrink-0" />
-          <div className="leading-tight">
-            <div className="text-2xl sm:text-3xl font-bold font-mono-tabular leading-none tracking-tight text-white whitespace-nowrap">
+          <Clock className="w-5 h-5 sm:w-6 sm:h-6 text-sky-200 shrink-0" />
+          <div className="leading-tight min-w-0">
+            <div className="text-xl sm:text-3xl font-bold font-mono-tabular leading-none tracking-tight text-white whitespace-nowrap">
               {liveClock.timeText}
             </div>
-            <div className="text-sm font-semibold text-sky-100 font-mono-tabular whitespace-nowrap mt-1">
+            <div className="text-xs sm:text-sm font-semibold text-sky-100 font-mono-tabular whitespace-nowrap mt-1 truncate">
               {liveClock.dateText} · UTC+7
             </div>
           </div>
@@ -265,14 +265,14 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
             placeholder={isLo ? 'ຄົ້ນຫາໂມດູນ, ເມນູ ຫຼື ຂໍ້ມູນ...' : 'Filter modules, menus, or records...'}
-            className="w-full h-10 pl-9 pr-8 text-xs rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-white/40 dark:border-slate-700 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400"
+            className="w-full h-11 sm:h-10 pl-9 pr-8 text-base sm:text-xs rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-white/40 dark:border-slate-700 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400"
           />
           {localSearch && (
             <button
               type="button"
               onClick={() => setLocalSearch('')}
               aria-label={t('common.reset')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -285,7 +285,7 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
         <div
           role="tablist"
           aria-label={isLo ? 'ໝວດໝູ່ໂມດູນ' : 'Module categories'}
-          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+          className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto no-scrollbar touch-scroll-x sm:inline-flex sm:flex-wrap"
         >
           {CATEGORY_TABS.map((tab) => {
             const active = category === tab.id;
@@ -296,7 +296,7 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setCategory(tab.id)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[38px] sm:min-h-[32px] px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'bg-white dark:bg-slate-800 text-[#0B2447] dark:text-white shadow-xs'
                     : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
@@ -680,52 +680,92 @@ export const UnifiedModuleHub: React.FC<UnifiedModuleHubProps> = (props) => {
                 </Button>
               </div>
             ) : (
-              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                      <th className="py-2.5 px-3.5">{isLo ? 'ລາຍການຂໍ້ມູນ' : 'Record'}</th>
-                      <th className="py-2.5 px-3.5 hidden md:table-cell">{t('common.department')}</th>
-                      <th className="py-2.5 px-3.5">{t('common.status')}</th>
-                      <th className="py-2.5 px-3.5 text-right">{isLo ? 'ລາຍລະອຽດ / ວັນທີ' : 'Value / Date'}</th>
-                      <th className="py-2.5 px-3.5 text-right w-20">{t('common.actions')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                    {activePreviewRecords.map((row) => (
-                      <tr
-                        key={row.id}
-                        onClick={() => onNavigate(row.targetModule, row.targetHrmSub)}
-                        className="hover:bg-sky-50/50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
-                      >
-                        <td className="py-2.5 px-3.5">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100 truncate max-w-md">
+              <>
+                {/* Smartphone Touch Card List */}
+                <div className="sm:hidden divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+                  {activePreviewRecords.map((row) => (
+                    <button
+                      key={row.id}
+                      type="button"
+                      onClick={() => onNavigate(row.targetModule, row.targetHrmSub)}
+                      className="w-full text-left p-3.5 bg-white dark:bg-slate-900 hover:bg-sky-50/50 dark:hover:bg-slate-800/60 transition-colors space-y-2 cursor-pointer"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                             {row.primary}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-md">
+                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
                             {row.secondary}
                           </div>
-                        </td>
-                        <td className="py-2.5 px-3.5 hidden md:table-cell font-mono-tabular text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {row.departmentCode}
-                        </td>
-                        <td className="py-2.5 px-3.5 whitespace-nowrap">
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[#0755AD] dark:text-sky-400 shrink-0 mt-0.5" />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
                           <StatusBadge status={row.status} label={row.statusLabel} />
-                        </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono-tabular text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {row.departmentCode && (
+                            <span className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                              {row.departmentCode}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono-tabular text-[11px] text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {row.metaRight}
-                        </td>
-                        <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#0755AD] dark:text-sky-400">
-                            <span>{isLo ? 'ເປີດ' : 'Open'}</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </span>
-                        </td>
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Tablet / Notebook / Desktop Table */}
+                <div className="hidden sm:block overflow-x-auto touch-scroll-x border border-slate-200 dark:border-slate-800 rounded-lg">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                        <th className="py-2.5 px-3.5">{isLo ? 'ລາຍການຂໍ້ມູນ' : 'Record'}</th>
+                        <th className="py-2.5 px-3.5 hidden md:table-cell">{t('common.department')}</th>
+                        <th className="py-2.5 px-3.5">{t('common.status')}</th>
+                        <th className="py-2.5 px-3.5 text-right">{isLo ? 'ລາຍລະອຽດ / ວັນທີ' : 'Value / Date'}</th>
+                        <th className="py-2.5 px-3.5 text-right w-20">{t('common.actions')}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                      {activePreviewRecords.map((row) => (
+                        <tr
+                          key={row.id}
+                          onClick={() => onNavigate(row.targetModule, row.targetHrmSub)}
+                          className="hover:bg-sky-50/50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+                        >
+                          <td className="py-2.5 px-3.5">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100 truncate max-w-md">
+                              {row.primary}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-md">
+                              {row.secondary}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3.5 hidden md:table-cell font-mono-tabular text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                            {row.departmentCode}
+                          </td>
+                          <td className="py-2.5 px-3.5 whitespace-nowrap">
+                            <StatusBadge status={row.status} label={row.statusLabel} />
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono-tabular text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                            {row.metaRight}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 font-semibold text-[#0755AD] dark:text-sky-400">
+                              <span>{isLo ? 'ເປີດ' : 'Open'}</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </section>

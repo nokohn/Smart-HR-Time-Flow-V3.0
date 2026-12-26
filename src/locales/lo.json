@@ -142,5 +142,13 @@
     "INVALID": "ບໍ່ຖືກຕ້ອງ",
     "DUPLICATE": "ຊ້ຳຊ້ອນ",
     "WARNING": "ແຈ້ງເຕືອນ"
+  },
+  "display": {
+    "screenMode": "ຂະໜາດໜ້າຈໍ",
+    "auto": "ອັດຕະໂນມັດ",
+    "smartphone": "ໂທລະສັບ",
+    "tablet": "ແທັບເລັດ",
+    "notebook": "ໂນດບຸກ",
+    "desktop": "ຄອມພິວເຕີ PC"
   }
 }
