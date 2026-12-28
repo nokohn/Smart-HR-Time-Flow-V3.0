@@ -54,6 +54,7 @@ describe('Cloudflare Workers esbuild bundle & Node stream polyfills', () => {
     expect(wranglerCfg).toContain('"/api"');
     expect(wranglerCfg).toContain('"/api/*"');
     expect(wranglerCfg).toContain('"nodejs_compat"');
+    expect(wranglerCfg).toContain('"previews"');
   });
 
   it('supports iconv-lite decode, encode, and node:stream Transform decodeStream/encodeStream', async () => {
