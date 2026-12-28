@@ -50,7 +50,9 @@ describe('Cloudflare Workers esbuild bundle & Node stream polyfills', () => {
     const wranglerCfg = fs.readFileSync(path.resolve(rootDir, 'wrangler.jsonc'), 'utf8');
     expect(wranglerCfg).toContain('"main": "dist-worker/worker.mjs"');
     expect(wranglerCfg).toContain('"no_bundle": true');
-    expect(wranglerCfg).toContain('"command": "npm run build:worker"');
+    expect(wranglerCfg).toContain('"command": "npm run build"');
+    expect(wranglerCfg).toContain('"/api"');
+    expect(wranglerCfg).toContain('"/api/*"');
     expect(wranglerCfg).toContain('"nodejs_compat"');
   });
 

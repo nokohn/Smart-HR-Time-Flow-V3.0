@@ -3,7 +3,7 @@
   "main": "dist-worker/worker.mjs",
   "no_bundle": true,
   "build": {
-    "command": "npm run build:worker"
+    "command": "npm run build"
   },
   "compatibility_date": "2026-01-01",
   "compatibility_flags": [
@@ -14,6 +14,7 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": [
+      "/api",
       "/api/*"
     ]
   },
