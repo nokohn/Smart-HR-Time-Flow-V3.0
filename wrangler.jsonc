@@ -23,5 +23,13 @@
     "TRUST_PROXY_HOPS": "1",
     "LHSE_ENABLE_ADMIN_REVOCATION_CHECK": "false",
     "LHSE_STRUCTURED_SECURITY_LOGS": "true"
+  },
+  "previews": {
+    "vars": {
+      "NODE_ENV": "production",
+      "TRUST_PROXY_HOPS": "1",
+      "LHSE_ENABLE_ADMIN_REVOCATION_CHECK": "false",
+      "LHSE_STRUCTURED_SECURITY_LOGS": "true"
+    }
   }
 }
