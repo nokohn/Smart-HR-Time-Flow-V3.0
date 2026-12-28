@@ -256,7 +256,7 @@ describe('Firestore & Storage Security Rules — Real @firebase/rules-unit-testi
     await assertFails(updateDoc(selfRef, { departmentId: 'ADM-FIN', updatedAt: '2026-12-24T00:07:00.000Z' }));
   });
 
-  itWithEmulator('V321-002: enforces coupled getAfter() leave_requests + leave_balances atomic approval & blocks standalone approval', async () => {
+  itWithEmulator('V321-002: enforces HR verification gate and coupled getAfter() leave_requests + leave_balances atomic approval', async () => {
     await testEnv!.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       await setDoc(doc(db, 'leave_requests', 'lr-dev-1'), {
@@ -291,8 +291,9 @@ describe('Firestore & Storage Security Rules — Real @firebase/rules-unit-testi
     });
 
     const deptAdminDb = testEnv!.authenticatedContext('uid-dept-dev', { email_verified: true }).firestore();
+    const hrDb = testEnv!.authenticatedContext('uid-hr', { email_verified: true }).firestore();
 
-    // Standalone approval WITHOUT deducting leave_balances MUST FAIL
+    // DEPARTMENT_ADMIN standalone approval MUST FAIL
     await assertFails(
       updateDoc(doc(deptAdminDb, 'leave_requests', 'lr-dev-1'), {
         status: 'APPROVED',
@@ -302,15 +303,50 @@ describe('Firestore & Storage Security Rules — Real @firebase/rules-unit-testi
       })
     );
 
-    // Coupled atomic batch updating BOTH leave_requests and leave_balances MUST SUCCEED
-    const batch = writeBatch(deptAdminDb);
-    batch.update(doc(deptAdminDb, 'leave_requests', 'lr-dev-1'), {
+    // DEPARTMENT_ADMIN coupled direct approval MUST FAIL (Mandatory HR Verification Gate — V3.3 policy)
+    const deniedDeptBatch = writeBatch(deptAdminDb);
+    deniedDeptBatch.update(doc(deptAdminDb, 'leave_requests', 'lr-dev-1'), {
       status: 'APPROVED',
       approvedBy: 'uid-dept-dev',
       balanceDocId: 'lb-emp-dev-1-ANNUAL-2026',
       version: 2
     });
-    batch.update(doc(deptAdminDb, 'leave_balances', 'lb-emp-dev-1-ANNUAL-2026'), {
+    deniedDeptBatch.update(doc(deptAdminDb, 'leave_balances', 'lb-emp-dev-1-ANNUAL-2026'), {
+      used: 5,
+      remaining: 10,
+      lastLeaveRequestId: 'lr-dev-1',
+      version: 2
+    });
+    await assertFails(deniedDeptBatch.commit());
+
+    // DEPARTMENT_ADMIN forwarding SUBMITTED -> HR_REVIEW MUST SUCCEED
+    await assertSucceeds(
+      updateDoc(doc(deptAdminDb, 'leave_requests', 'lr-dev-1'), {
+        status: 'HR_REVIEW',
+        approvedBy: 'uid-dept-dev',
+        version: 2
+      })
+    );
+
+    // HR_ADMIN standalone approval WITHOUT deducting leave_balances MUST FAIL
+    await assertFails(
+      updateDoc(doc(hrDb, 'leave_requests', 'lr-dev-1'), {
+        status: 'APPROVED',
+        approvedBy: 'uid-hr',
+        balanceDocId: 'lb-emp-dev-1-ANNUAL-2026',
+        version: 3
+      })
+    );
+
+    // HR_ADMIN coupled atomic batch (HR_REVIEW -> APPROVED + leave_balances deduction) MUST SUCCEED
+    const batch = writeBatch(hrDb);
+    batch.update(doc(hrDb, 'leave_requests', 'lr-dev-1'), {
+      status: 'APPROVED',
+      approvedBy: 'uid-hr',
+      balanceDocId: 'lb-emp-dev-1-ANNUAL-2026',
+      version: 3
+    });
+    batch.update(doc(hrDb, 'leave_balances', 'lb-emp-dev-1-ANNUAL-2026'), {
       used: 5,
       remaining: 10,
       lastLeaveRequestId: 'lr-dev-1',
